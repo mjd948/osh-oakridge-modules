@@ -49,6 +49,7 @@ import org.sensorhub.impl.utils.rad.model.Occupancy;
 import org.sensorhub.impl.utils.rad.model.OccupancyExtended;
 import org.sensorhub.impl.utils.rad.webid.WebIdClient;
 import com.botts.impl.service.oscar.webid.WebIdResourceHandler;
+import com.botts.impl.service.oscar.mobile.MobileIngestHandler;
 import org.eclipse.jetty.http.MimeTypes;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.handler.ContextHandler;
@@ -105,6 +106,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
     AdjudicationCodeMarkerBackfill adjudicationCodeBackfill;
     StoragePressureRetention storagePressureRetention;
     WebIdResourceHandler webIdResourceHandler;
+    MobileIngestHandler mobileIngestHandler;
     MediaResourceHandler mediaResourceHandler;
     DailyFileSliceHandler dailyFileSliceHandler;
     DashboardAlarmReadStateHandler dashboardAlarmReadStateHandler;
@@ -279,6 +281,15 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 ? config.webIdApiRoot.trim()
                 : OSCARServiceConfig.DEFAULT_WEBID_API_ROOT;
         WebIdClient webIdClient = new WebIdClient(effectiveWebIdApiRoot);
+        // Phone uploads (/buckets/mobile/...). Registered before the WebID handler so it wins the
+        // routing of every mobile-bucket request.
+        try {
+            bucketService.ensureBucketRegistered(MobileIngestHandler.BUCKET);
+            mobileIngestHandler = new MobileIngestHandler(bucketStore, getParentHub(), webIdClient);
+            bucketService.registerObjectHandler(mobileIngestHandler);
+        } catch (org.sensorhub.api.datastore.DataStoreException e) {
+            throw new SensorHubException("Unable to initialize the phone upload handler", e);
+        }
         webIdResourceHandler = new WebIdResourceHandler(bucketStore, getParentHub(), webIdClient);
         bucketService.registerObjectHandler(webIdResourceHandler);
         mediaResourceHandler = new MediaResourceHandler(retainedMediaStore);
@@ -377,6 +388,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 () -> awaitVideoRetentionStop(deadline));
         failure = runStopStep(failure, "storage-pressure retention",
                 () -> awaitStoragePressureRetentionStop(deadline));
+        failure = runStopStep(failure, "phone upload object handler", this::unregisterMobileIngestHandler);
         failure = runStopStep(failure, "Web ID object handler", this::unregisterWebIdHandler);
         failure = runStopStep(failure, "retained-media object handler", this::unregisterMediaHandler);
         failure = runStopStep(failure, "daily-file slice object handler", this::unregisterDailyFileSliceHandler);
@@ -705,6 +717,14 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
 
     private static long remainingStopNanos(long deadline) {
         return Math.max(1L, deadline - System.nanoTime());
+    }
+
+    void unregisterMobileIngestHandler() {
+        if (mobileIngestHandler == null)
+            return;
+        bucketService.unregisterObjectHandler(mobileIngestHandler);
+        mobileIngestHandler.close();
+        mobileIngestHandler = null;
     }
 
     void unregisterWebIdHandler() {

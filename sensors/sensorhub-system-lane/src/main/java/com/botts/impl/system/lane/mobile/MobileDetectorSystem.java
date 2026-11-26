@@ -19,6 +19,7 @@ import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import net.opengis.sensorml.v20.KeywordList;
@@ -26,12 +27,13 @@ import org.sensorhub.api.common.SensorHubException;
 
 /**
  * Lane system specialization for mobile radiation detectors (RS-350 backpack,
- * Kromek D5 walker). Shares the {@link LaneSystem} runtime and system UID scheme
- * ({@code urn:osh:system:lane:*}) so the OSCAR viewer and ConSys APIs treat it
- * as a first-class lane, while enforcing mobile-only constraints, enabling child
- * GPS {@code location} datastreams, disabling portal Extended Occupancy faults,
- * and advertising {@link #MOBILE_DETECTOR_SYSTEM_DEFINITION} and
- * {@link #MOBILE_DETECTOR_KEYWORD} in SensorML.
+ * Kromek D5 walker, or an OSCAR-MIKE phone that pushes its readings). Shares the
+ * {@link LaneSystem} runtime and system UID scheme ({@code urn:osh:system:lane:*}) so the
+ * OSCAR viewer and ConSys APIs treat it as a first-class lane, while enforcing mobile-only
+ * constraints, enabling child GPS {@code location} datastreams, disabling portal Extended
+ * Occupancy faults, and advertising {@link #MOBILE_DETECTOR_SYSTEM_DEFINITION} and
+ * {@link #MOBILE_DETECTOR_KEYWORD} in SensorML. A phone's driver always registers its
+ * {@code location} output, so it needs no enabling here.
  */
 public class MobileDetectorSystem extends LaneSystem {
 
@@ -53,8 +55,10 @@ public class MobileDetectorSystem extends LaneSystem {
             }
 
             if (cfg.detectorConfig != null
-                    && !(cfg.detectorConfig instanceof RS350RPMConfig || cfg.detectorConfig instanceof D5RPMConfig)) {
-                throw new SensorHubException("Mobile Detector System supports RS-350 or Kromek D5 detectors only");
+                    && !(cfg.detectorConfig instanceof RS350RPMConfig
+                        || cfg.detectorConfig instanceof D5RPMConfig
+                        || cfg.detectorConfig instanceof PhoneRPMConfig)) {
+                throw new SensorHubException("Mobile Detector System supports RS-350, Kromek D5 or OSCAR-MIKE phone detectors only");
             }
 
             if (cfg.laneOptionsConfig != null) {

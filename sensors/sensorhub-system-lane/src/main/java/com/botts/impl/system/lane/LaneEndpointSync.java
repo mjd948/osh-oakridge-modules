@@ -24,6 +24,8 @@ import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanSensor;
 import com.botts.impl.sensor.kromek.d5.D5Config;
 import com.botts.impl.sensor.kromek.d5.D5Sensor;
+import com.botts.impl.sensor.phone.PhonePushConfig;
+import com.botts.impl.sensor.phone.PhonePushSensor;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.sensor.rs350.RS350Sensor;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
@@ -32,6 +34,7 @@ import com.botts.impl.system.lane.config.CustomCameraConfig;
 import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RPMConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
@@ -45,7 +48,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.vast.util.Asserts;
 
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -57,6 +62,10 @@ import java.util.regex.Pattern;
  * ({@link FFMPEGConfig}, {@link RapiscanConfig}, {@link AspectConfig}, {@link RS350Config})
  * consistent whether an administrator edits {@code Lane Options}, edits a child sensor module
  * in the SensorHub Admin UI, or edits either block in {@code config.json}.
+ *
+ * <p>A phone ({@link PhoneRPMConfig} / {@link PhonePushConfig}) has no endpoint: the phone dials
+ * in. Its "endpoint" token is made of its push settings instead (allowed users, silence timeout,
+ * Web-ID), and no host or port is ever pushed down into it.</p>
  */
 public final class LaneEndpointSync {
 
@@ -452,6 +461,18 @@ public final class LaneEndpointSync {
     }
 
     public static SensorConfig createInitialRpmChildConfig(LaneConfig laneConfig, RPMConfig rpmConfig) {
+        // A phone dials in: no endpoint to check or copy
+        if (rpmConfig instanceof PhoneRPMConfig phoneRPMConfig) {
+            PhonePushConfig phoneConfig = new PhonePushConfig();
+            phoneConfig.serialNumber = laneConfig.uniqueID;
+            phoneConfig.moduleClass = PhonePushSensor.class.getCanonicalName();
+            phoneConfig.name = laneConfig.name + " - RPM";
+            phoneConfig.autoStart = true;
+            applyPhoneSettings(phoneRPMConfig, phoneConfig);
+            phoneRPMConfig.markSyncedEndpoint(rpmSyncToken(phoneRPMConfig));
+            return phoneConfig;
+        }
+
         sanitizeSimpleRpmConfig(rpmConfig);
         Asserts.checkNotNull(rpmConfig.remoteHost);
 
@@ -517,7 +538,7 @@ public final class LaneEndpointSync {
             config = d5Config;
         } else {
             throw new IllegalArgumentException(
-                    "RPM Config specified is invalid, config must be AspectRPMConfig, RapiscanRPMConfig, RS350RPMConfig or D5RPMConfig");
+                    "RPM Config specified is invalid, config must be AspectRPMConfig, RapiscanRPMConfig, RS350RPMConfig, D5RPMConfig or PhoneRPMConfig");
         }
 
         config.name = laneConfig.name + " - RPM";
@@ -527,7 +548,7 @@ public final class LaneEndpointSync {
     }
 
     public static void sanitizeSimpleRpmConfig(RPMConfig rpmConfig) {
-        if (rpmConfig == null || rpmConfig.remoteHost == null) {
+        if (rpmConfig == null || rpmConfig instanceof PhoneRPMConfig || rpmConfig.remoteHost == null) {
             return;
         }
         String host = rpmConfig.remoteHost.trim();
@@ -665,7 +686,28 @@ public final class LaneEndpointSync {
             var protocol = ((TCPCommProviderConfig) d5Child.commSettings).protocol;
             protocol.remoteHost = d5Rpm.remoteHost;
             protocol.remotePort = d5Rpm.remotePort;
+        } else if (rpmConfig instanceof PhoneRPMConfig phoneRpm && childConfig instanceof PhonePushConfig phoneChild) {
+            // settings only: a phone has no host or port to push down
+            applyPhoneSettings(phoneRpm, phoneChild);
         }
+    }
+
+    private static void applyPhoneSettings(PhoneRPMConfig phoneRpm, PhonePushConfig phoneChild) {
+        phoneChild.allowedUsers = copyUsers(phoneRpm.allowedUsers);
+        phoneChild.silenceTimeoutSeconds = phoneRpm.silenceTimeoutSeconds > 0
+                ? phoneRpm.silenceTimeoutSeconds
+                : PhonePushConfig.DEFAULT_SILENCE_TIMEOUT_SECONDS;
+        phoneChild.autoWebId = phoneRpm.autoWebId;
+        phoneChild.webIdDrf = phoneRpm.webIdDrf;
+    }
+
+    private static List<String> copyUsers(List<String> users) {
+        List<String> copy = new ArrayList<>();
+        if (users != null)
+            for (String u : users)
+                if (u != null && !u.isBlank())
+                    copy.add(u.trim());
+        return copy;
     }
 
     public static RPMConfig extractSimpleRpmConfig(SensorConfig childConfig, RPMConfig existingSimple) {
@@ -708,6 +750,14 @@ public final class LaneEndpointSync {
             target.remotePort = tcp.protocol.remotePort;
             target.markSyncedEndpoint(rpmSyncToken(target));
             return target;
+        } else if (childConfig instanceof PhonePushConfig phoneChild) {
+            PhoneRPMConfig target = existingSimple instanceof PhoneRPMConfig p ? p : new PhoneRPMConfig();
+            target.allowedUsers = copyUsers(phoneChild.allowedUsers);
+            target.silenceTimeoutSeconds = phoneChild.effectiveSilenceTimeoutSeconds();
+            target.autoWebId = phoneChild.autoWebId;
+            target.webIdDrf = phoneChild.webIdDrf;
+            target.markSyncedEndpoint(rpmSyncToken(target));
+            return target;
         }
         return existingSimple;
     }
@@ -743,7 +793,8 @@ public final class LaneEndpointSync {
         return (rpmConfig instanceof AspectRPMConfig && childConfig instanceof AspectConfig)
                 || (rpmConfig instanceof RapiscanRPMConfig && childConfig instanceof RapiscanConfig)
                 || (rpmConfig instanceof RS350RPMConfig && childConfig instanceof RS350Config)
-                || (rpmConfig instanceof D5RPMConfig && childConfig instanceof D5Config);
+                || (rpmConfig instanceof D5RPMConfig && childConfig instanceof D5Config)
+                || (rpmConfig instanceof PhoneRPMConfig && childConfig instanceof PhonePushConfig);
     }
 
     private static String cameraSyncToken(String connectionString, int bufferSize) {
@@ -764,6 +815,11 @@ public final class LaneEndpointSync {
         if (rpm == null) {
             return "";
         }
+        if (rpm instanceof PhoneRPMConfig phone) {
+            return phoneSyncToken(phone.allowedUsers,
+                    phone.silenceTimeoutSeconds > 0 ? phone.silenceTimeoutSeconds : PhonePushConfig.DEFAULT_SILENCE_TIMEOUT_SECONDS,
+                    phone.autoWebId, phone.webIdDrf);
+        }
         String base = (rpm.remoteHost == null ? "" : rpm.remoteHost.trim()) + ":" + rpm.remotePort;
         if (rpm instanceof AspectRPMConfig a && a.addressRange != null) {
             return base + "|addr=" + a.addressRange.from + "-" + a.addressRange.to;
@@ -774,7 +830,17 @@ public final class LaneEndpointSync {
         return base;
     }
 
+    private static String phoneSyncToken(List<String> users, int silenceTimeoutSeconds, boolean autoWebId, String drf) {
+        return "phone|users=" + String.join(",", copyUsers(users))
+                + "|silence=" + silenceTimeoutSeconds
+                + "|webid=" + autoWebId
+                + "|drf=" + (drf == null ? "" : drf.trim());
+    }
+
     static String childRpmSyncToken(SensorConfig child) {
+        if (child instanceof PhonePushConfig phone) {
+            return phoneSyncToken(phone.allowedUsers, phone.effectiveSilenceTimeoutSeconds(), phone.autoWebId, phone.webIdDrf);
+        }
         if (child instanceof AspectConfig a && a.commSettings != null) {
             String base = (a.commSettings.protocol.remoteHost == null ? "" : a.commSettings.protocol.remoteHost.trim())
                     + ":" + a.commSettings.protocol.remotePort;

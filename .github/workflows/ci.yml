@@ -80,6 +80,7 @@ jobs:
             :sensorhub-driver-rs350:test \
             :sensorhub-driver-kromek-d3s:test \
             :sensorhub-driver-kromek-d5:test \
+            :sensorhub-driver-phone:test \
             :sensorhub-driver-rapiscan:test
 
           ./gradlew --no-parallel \

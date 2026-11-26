@@ -1,5 +1,7 @@
 package com.botts.impl.system.lane.helpers;
 
+import com.botts.impl.sensor.phone.PhonePushConfig;
+import com.botts.impl.sensor.phone.PhonePushSensor;
 import org.junit.Before;
 import org.junit.Test;
 import org.sensorhub.api.common.SensorHubException;
@@ -185,5 +187,29 @@ public class RpmRecoverySupervisorTest {
         assertTrue(supervisor.isRecovering());
         supervisor.close();
         assertFalse(supervisor.isRecovering());
+    }
+
+    @Test
+    public void neverRestartsAPushDriverWhateverItsState() throws Exception {
+        PhonePushSensor phone = new PhonePushSensor();
+        PhonePushConfig config = new PhonePushConfig();
+        config.id = "phone-rpm";
+        config.name = "Phone - RPM";
+        config.autoStart = true;
+        config.serialNumber = "not a lane key!";
+        phone.setConfiguration(config);
+        phone.init(); // a malformed lane key fails init, which the module records as its error
+        assertEquals(ModuleState.LOADED, phone.getCurrentState());
+        assertNotNull(phone.getCurrentError());
+        assertFalse(RpmRecoverySupervisor.needsRecovery(phone));
+
+        RpmRecoverySupervisor phoneSupervisor = new RpmRecoverySupervisor(() -> phone, () -> true, now::get,
+                LoggerFactory.getLogger(RpmRecoverySupervisorTest.class));
+        for (int i = 0; i < 5; i++) {
+            phoneSupervisor.tick();
+            now.addAndGet(RpmRecoverySupervisor.BACKOFF_MS[RpmRecoverySupervisor.BACKOFF_MS.length - 1]);
+        }
+        assertEquals("not re-initialised", ModuleState.LOADED, phone.getCurrentState());
+        assertFalse(phoneSupervisor.isRecovering());
     }
 }
