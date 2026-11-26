@@ -161,7 +161,7 @@ public class BucketService extends AbstractHttpServiceModule<BucketServiceConfig
     public IObjectHandler getObjectHandler(String bucketName, String objectKey, HttpServletRequest request) {
         // check if any handler explicitly wants to handle this request
         var requestHandler = objectHandlers.stream()
-                .filter(handler -> handler.canHandleRequest(request))
+                .filter(handler -> handler.canHandleRequest(bucketName, objectKey, request))
                 .findFirst();
 
         return requestHandler.orElseGet(() -> getObjectHandler(bucketName, objectKey));

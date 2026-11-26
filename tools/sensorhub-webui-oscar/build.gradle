@@ -27,6 +27,7 @@ dependencies {
     testImplementation project(':sensorhub-driver-ffmpeg')
     testImplementation project(':sensorhub-driver-kromek-d3s')
     testImplementation project(':sensorhub-driver-kromek-d5')
+    testImplementation project(':sensorhub-driver-phone')
     testImplementation project(':sensorhub-driver-proximity')
     testImplementation project(':sensorhub-driver-rapiscan')
     testImplementation project(':sensorhub-driver-rs350')

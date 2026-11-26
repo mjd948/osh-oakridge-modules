@@ -9,6 +9,7 @@ dependencies {
     implementation project(':sensorhub-service-bucket')
 
     implementation project(':sensorhub-system-lane') // Lane for loading via spreadsheet
+    implementation project(':sensorhub-driver-phone') // OSCAR-MIKE phone uploads (mobile bucket)
     implementation project(':sensorhub-process-ocr') // Runtime OCR model & engine extensions
     implementation project(':sensorhub-service-bucket') // service for file system
     implementation("org.apache.pdfbox:pdfbox:3.0.8") // vector PDF generation (Apache-2.0)
@@ -28,6 +29,8 @@ dependencies {
 sourceSets {
     test {
         resources.srcDir project(':sensorhub-driver-ffmpeg').file('src/test/resources')
+        // the phone's N42 fixtures
+        resources.srcDir project(':sensorhub-driver-phone').file('src/test/resources')
     }
 }
 

@@ -41,6 +41,7 @@ import com.botts.impl.sensor.ds100.DS100Config;
 import com.botts.impl.sensor.kromek.d3s.D3sConfig;
 import com.botts.impl.sensor.kromek.d5.D5Config;
 import com.botts.impl.sensor.kromek.d5.D5ConfigOutputs;
+import com.botts.impl.sensor.phone.PhonePushConfig;
 import com.botts.impl.sensor.proximity.GpioEnum;
 import com.botts.impl.sensor.proximity.ProximityConfig;
 import com.botts.impl.sensor.rapiscan.EMLConfig;
@@ -78,6 +79,7 @@ public class OakridgeSensorI18nTest
         "/org/sensorhub/impl/sensor/ffmpeg/config/i18n/ConfigMessages",
         "/com/botts/impl/sensor/kromek/d3s/i18n/ConfigMessages",
         "/com/botts/impl/sensor/kromek/d5/i18n/ConfigMessages",
+        "/com/botts/impl/sensor/phone/i18n/ConfigMessages",
         "/com/botts/impl/sensor/proximity/i18n/ConfigMessages",
         "/com/botts/impl/sensor/rapiscan/i18n/ConfigMessages",
         "/com/botts/impl/sensor/rs350/i18n/ConfigMessages",
@@ -110,6 +112,7 @@ public class OakridgeSensorI18nTest
         FFMPEGConfig.class,
         D3sConfig.class,
         D5Config.class,
+        PhonePushConfig.class,
         ProximityConfig.class,
         RapiscanConfig.class,
         RS350Config.class,
@@ -138,6 +141,7 @@ public class OakridgeSensorI18nTest
         FFMPEGConfig.class,
         D3sConfig.class,
         D5Config.class,
+        PhonePushConfig.class,
         ProximityConfig.class,
         RapiscanConfig.class,
         RS350Config.class,
@@ -177,6 +181,7 @@ public class OakridgeSensorI18nTest
         D3sConfig.class,
         D5Config.class,
         D5ConfigOutputs.class,
+        PhonePushConfig.class,
         ProximityConfig.class,
         RapiscanConfig.class,
         SetupGammaConfig.class,

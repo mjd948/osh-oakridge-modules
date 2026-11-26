@@ -1,5 +1,7 @@
 package com.botts.impl.system.lane.helpers;
 
+import com.botts.impl.sensor.phone.PhonePushSensor;
+
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.module.ModuleEvent.ModuleState;
 import org.slf4j.Logger;
@@ -123,11 +125,20 @@ public final class RpmRecoverySupervisor implements AutoCloseable {
     }
 
     static boolean needsRecovery(IModule<?> module) {
+        // A push driver (the OSCAR-MIKE phone) has no connection to rebuild: the phone dials in,
+        // and a phone that goes quiet is shown offline, not failed. Restarting it would only
+        // drop its alarm state, so it is never supervised, whatever state it is in.
+        if (isPushDriver(module))
+            return false;
         var config = module.getConfiguration();
         if (config == null || !config.autoStart || module.getCurrentError() == null)
             return false;
         ModuleState state = module.getCurrentState();
         return state == ModuleState.LOADED || state == ModuleState.STOPPED;
+    }
+
+    static boolean isPushDriver(IModule<?> module) {
+        return module instanceof PhonePushSensor;
     }
 
     private boolean attemptRestart(IModule<?> module) {

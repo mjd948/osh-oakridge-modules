@@ -3,6 +3,8 @@ package com.botts.impl.system.lane;
 import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.kromek.d5.D5Config;
 import com.botts.impl.sensor.kromek.d5.D5Sensor;
+import com.botts.impl.sensor.phone.PhonePushConfig;
+import com.botts.impl.sensor.phone.PhonePushSensor;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
@@ -12,6 +14,7 @@ import com.botts.impl.system.lane.config.CustomCameraConfig;
 import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
@@ -326,5 +329,54 @@ public class LaneEndpointSyncTest {
         assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childEdit.action());
         assertTrue(childEdit.simpleConfig() instanceof D5RPMConfig);
         assertEquals("198.51.100.52", childEdit.simpleConfig().remoteHost);
+    }
+
+    @Test
+    public void phoneLaneHasNoEndpointAndSyncsOnlyItsPushSettings() {
+        LaneConfig lane = new LaneConfig();
+        lane.uniqueID = "mike-phone";
+        lane.name = "Mike phone";
+
+        PhoneRPMConfig phone = new PhoneRPMConfig();
+        phone.allowedUsers.add("mike-phone");
+
+        var init = LaneEndpointSync.reconcileRpm(lane, phone, null);
+        assertEquals(LaneEndpointSync.SyncAction.REGISTER_NEW_CHILD, init.action());
+        PhonePushConfig child = (PhonePushConfig) init.childConfig();
+        assertEquals(PhonePushSensor.class.getCanonicalName(), child.moduleClass);
+        assertEquals("the phone's UID ends with the lane's uniqueID", "mike-phone", child.serialNumber);
+        assertEquals("Mike phone - RPM", child.name);
+        assertTrue(child.autoStart);
+        assertEquals(java.util.List.of("mike-phone"), child.allowedUsers);
+        assertEquals(30, child.silenceTimeoutSeconds);
+        assertNull("no host is ever made up for a phone", phone.remoteHost);
+
+        assertEquals(LaneEndpointSync.SyncAction.NO_OP, LaneEndpointSync.reconcileRpm(lane, phone, child).action());
+
+        phone.silenceTimeoutSeconds = 45;
+        phone.autoWebId = true;
+        var parentEdit = LaneEndpointSync.reconcileRpm(lane, phone, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, parentEdit.action());
+        assertEquals(45, child.silenceTimeoutSeconds);
+        assertTrue(child.autoWebId);
+        assertNull(phone.remoteHost);
+
+        child.allowedUsers.add("spare-phone");
+        var childEdit = LaneEndpointSync.reconcileRpm(lane, phone, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childEdit.action());
+        PhoneRPMConfig back = (PhoneRPMConfig) childEdit.simpleConfig();
+        assertEquals(java.util.List.of("mike-phone", "spare-phone"), back.allowedUsers);
+        assertNull(back.remoteHost);
+        assertEquals(0, back.remotePort);
+
+        // switching a lane from an RS-350 to a phone recreates the driver
+        RS350Config rs350 = new RS350Config();
+        rs350.id = "rpm-1";
+        rs350.commSettings = new TCPCommProviderConfig();
+        rs350.commSettings.protocol.remoteHost = "10.5.5.5";
+        var swap = LaneEndpointSync.reconcileRpm(lane, new PhoneRPMConfig(), rs350);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, swap.action());
+        assertTrue(swap.childConfig() instanceof PhonePushConfig);
+        assertEquals("rpm-1", swap.childConfig().id);
     }
 }

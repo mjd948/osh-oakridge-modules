@@ -29,8 +29,8 @@ public class MobileDetectorDescriptor extends JarModuleProvider implements IModu
 
     @Override
     public String getModuleDescription() {
-        return "Deploys a mobile radiation detector (RS-350 backpack or Kromek D5) as a trackable system. "
-                + "Use this instead of the raw RS-350/D5 drivers or a Lane System.";
+        return "Deploys a mobile radiation detector (RS-350 backpack, Kromek D5 or OSCAR-MIKE phone) as a trackable system. "
+                + "Use this instead of the raw RS-350/D5/phone drivers or a Lane System.";
     }
 
     @Override
