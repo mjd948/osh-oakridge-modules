@@ -217,7 +217,7 @@ public class LaneConfigForm extends GenericConfigForm {
                 addTranslatedType(classList, "AspectRPMConfig", "Aspect");
                 addTranslatedType(classList, "RapiscanRPMConfig", "Rapiscan");
                 addTranslatedType(classList, "RS350RPMConfig", "RS350");
-                addTranslatedType(classList, "D5RPMConfig", "D5");
+                addTranslatedType(classList, "D5RPMConfig", "Kromek D5");
             } catch (ClassNotFoundException e) {
                 getOshLogger().error("Cannot find RPM class", e);
             }

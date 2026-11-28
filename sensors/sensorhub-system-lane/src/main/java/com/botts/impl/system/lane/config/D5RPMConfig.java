@@ -14,11 +14,8 @@
 
 package com.botts.impl.system.lane.config;
 
-
 /**
- * Configuration for automatic setup of a Kromek D5 submodule (mobile detector
- * modeled as a lane, like the RS350 backpack)
+ * Configuration for automatic setup of a Kromek D5 submodule.
  */
 public class D5RPMConfig extends RPMConfig {
-
 }

@@ -9,7 +9,7 @@
   for the specific language governing rights and limitations under the License.
 
   The Initial Developer is Botts Innovative Research Inc. Portions created by the Initial
-  Developer are Copyright (C) 2025 the Initial Developer. All Rights Reserved.
+  Developer are Copyright (C) 2026 the Initial Developer. All Rights Reserved.
 
  ******************************************************************************/
 

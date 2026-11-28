@@ -15,6 +15,7 @@
 
 package com.botts.ui.oscar.forms;
 
+import org.sensorhub.ui.AdminI18n;
 import org.sensorhub.ui.GenericConfigForm;
 import org.sensorhub.ui.data.BaseProperty;
 
@@ -24,13 +25,9 @@ import java.util.Set;
 
 /**
  * Curated form for Mobile Detector System modules: only the detector type and
- * connection are exposed. The fixed-lane options inherited from the lane config
- * (cameras, vehicle OCR, fixed position, raw subsystem list) stay hidden.
- *
- * Register in the Admin UI module's customForms with configClass
- * com.botts.impl.system.lane.mobile.config.MobileDetectorConfig.
- *
- * @since July 2026
+ * connection are exposed while fixed-portal options inherited from LaneConfig
+ * (cameras, vehicle OCR, extended occupancy threshold, WebRelay, fixed position,
+ * and raw subsystem list) remain hidden.
  */
 @SuppressWarnings("serial")
 public class MobileDetectorConfigForm extends GenericConfigForm {
@@ -39,35 +36,36 @@ public class MobileDetectorConfigForm extends GenericConfigForm {
     private static final String PROP_DETECTOR = "detectorConfig";
 
     private static final Set<String> HIDDEN_PROPS = Set.of(
-            "laneOptionsConfig",   // superseded by detectorConfig
-            "ocrConfig",           // vehicle OCR needs lane cameras
-            "location",            // mobile detectors report their own GPS position
+            "laneOptionsConfig",
+            "ocrConfig",
+            "extendedOccupancyThresholdMinutes",
+            "webRelayConfig",
+            "location",
             "orientation",
-            "subsystems",          // managed by the lane runtime
+            "subsystems",
             "sensorML",
             "lastUpdated");
 
     @Override
-    protected boolean isFieldVisible(String propId)
-    {
-        if (HIDDEN_PROPS.contains(propId))
+    protected boolean isFieldVisible(String propId) {
+        if (HIDDEN_PROPS.contains(propId)) {
             return false;
+        }
         return super.isFieldVisible(propId);
     }
 
     @Override
-    public Map<String, Class<?>> getPossibleTypes(String propId, BaseProperty<?> prop)
-    {
-        if (propId.equals(PROP_DETECTOR))
-        {
+    public Map<String, Class<?>> getPossibleTypes(String propId, BaseProperty<?> prop) {
+        if (PROP_DETECTOR.equals(propId)) {
             Map<String, Class<?>> classList = new LinkedHashMap<>();
-            try
-            {
-                classList.put("RS-350 Backpack", Class.forName(LANE_CONFIG_PACKAGE + "RS350RPMConfig"));
-                classList.put("Kromek D5", Class.forName(LANE_CONFIG_PACKAGE + "D5RPMConfig"));
-            }
-            catch (ClassNotFoundException e)
-            {
+            try {
+                String rs350Label = AdminI18n.trConfig(
+                        getLocale(), MobileDetectorConfigForm.class, "ui.detector.rs350Backpack", "RS-350 Backpack");
+                String d5Label = AdminI18n.trConfig(
+                        getLocale(), MobileDetectorConfigForm.class, "ui.detector.kromekD5", "Kromek D5");
+                classList.put(rs350Label, Class.forName(LANE_CONFIG_PACKAGE + "RS350RPMConfig"));
+                classList.put(d5Label, Class.forName(LANE_CONFIG_PACKAGE + "D5RPMConfig"));
+            } catch (ClassNotFoundException e) {
                 getOshLogger().error("Cannot find detector config class", e);
             }
             return classList;

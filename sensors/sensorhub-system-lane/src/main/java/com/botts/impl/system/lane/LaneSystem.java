@@ -26,11 +26,10 @@ import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.aspect.AspectSensor;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProvider;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProviderConfig;
+import com.botts.impl.sensor.kromek.d5.D5Sensor;
 import com.botts.impl.sensor.rapiscan.EMLConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanSensor;
-import com.botts.impl.sensor.kromek.d5.D5Config;
-import com.botts.impl.sensor.kromek.d5.D5Sensor;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.sensor.rs350.RS350Sensor;
 import com.botts.impl.system.lane.helpers.eml.EmlAutoAdjudicationHelper;
@@ -87,7 +86,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
     private static final String URN_PREFIX = "urn:";
     private static final String LANE_SYSTEM_PREFIX = URN_PREFIX + "osh:system:lane:";
     private static final String RAPISCAN_URI = URN_PREFIX + "osh:sensor:rapiscan";
-    // Must match RS350Sensor.doInit's generateUniqueID prefix (urn:osh:sensor:rsi:rs350:)
     private static final String RS350_URI = URN_PREFIX + "osh:sensor:rsi:rs350";
     private static final String D5_URI = URN_PREFIX + "osh:sensor:kromek:d5";
     private static final String ASPECT_URI = URN_PREFIX + "osh:sensor:aspect";
@@ -256,7 +254,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 }
                 catch (Exception e) {
                     // If RPM fails to initialize, then don't load process module
-                    if (module instanceof RapiscanSensor || module instanceof AspectSensor || module instanceof RS350Sensor || module instanceof D5Sensor)
+                    if (module instanceof RapiscanSensor || module instanceof AspectSensor
+                            || module instanceof RS350Sensor || module instanceof D5Sensor)
                         rpmFailedToInit = true;
                     getLogger().error("Cannot initialize system component {}", MsgUtils.moduleString(module), e);
                 }
@@ -291,6 +290,11 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
         synchronized (sensorDescLock) {
             super.updateSensorDescription();
 
+            String defUri = getSystemDefinitionUri();
+            if (defUri != null && sensorDescription != null) {
+                sensorDescription.setDefinition(defUri);
+            }
+
             if (config == null)
                 return;
 
@@ -305,23 +309,28 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                         .map(key -> OPERATIONAL_VIEW_KEYWORD_PREFIX + key)
                         .forEach(keywords::addKeyword);
             }
-            keywords.addKeyword(EXTENDED_OCCUPANCY_THRESHOLD_KEYWORD_PREFIX + getExtendedOccupancyThresholdMinutes());
+            if (isExtendedOccupancyMonitoringEnabled()) {
+                keywords.addKeyword(EXTENDED_OCCUPANCY_THRESHOLD_KEYWORD_PREFIX + getExtendedOccupancyThresholdMinutes());
+            }
             if (getConfiguration().webRelayConfig != null && getConfiguration().webRelayConfig.enabled) {
                 keywords.addKeyword("oscar:webrelay-enabled:true");
             }
+            contributeAdditionalKeywords(keywords);
 
             if (keywords.getNumKeywords() > 0)
                 sensorDescription.addKeywords(keywords);
         }
     }
 
-    /**
-     * Whether this lane raises Extended Occupancy faults and auto-adjudicates long gamma-only
-     * occupancies (Code 9998). Portal lanes do; subclasses whose occupancies are not vehicle
-     * dwell times (mobile detectors) override this to opt out.
-     */
     protected boolean isExtendedOccupancyMonitoringEnabled() {
         return true;
+    }
+
+    protected String getSystemDefinitionUri() {
+        return null;
+    }
+
+    protected void contributeAdditionalKeywords(net.opengis.sensorml.v20.KeywordList keywords) {
     }
 
     public int getExtendedOccupancyThresholdMinutes() {
@@ -443,108 +452,47 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     @Override
     protected void beforeInit() throws SensorHubException {
-        removeStaleOccupancyProcesses();
+        removeOccupancyProcess();
         super.beforeInit();
     }
 
     @Override
     protected void beforeStart() throws SensorHubException {
-        removeStaleOccupancyProcesses();
+        removeOccupancyProcess();
         super.beforeStart();
     }
 
-    /**
-     * Removes occupancy process members that don't match the lane's RPM type,
-     * plus any duplicates. The matching process (at most one) is kept and reused
-     * across restarts; removed members are cleaned up so their event-bus
-     * subscriptions don't keep resurrecting them.
-     */
-    private void removeStaleOccupancyProcesses() throws SensorHubException {
-        var expectedClass = expectedOccupancyProcessClass();
-        boolean keptOne = false;
-        for (var member : this.getMembers().values()) {
-            if (!(member instanceof Rs350OccupancyProcessModule || member instanceof D5OccupancyProcessModule))
-                continue;
-            if (expectedClass != null && expectedClass.isInstance(member) && !keptOne) {
-                keptOne = true;
-                continue;
-            }
-            this.removeSubSystem(member.getConfiguration().id);
-            try {
-                member.cleanup();
-            } catch (Exception ex) {
-                getLogger().warn("Error cleaning up stale occupancy process {}", member.getName(), ex);
+    private void removeOccupancyProcess() throws SensorHubException {
+        for (var member : new ArrayList<>(this.getMembers().values())) {
+            if (member instanceof Rs350OccupancyProcessModule || member instanceof D5OccupancyProcessModule) {
+                this.removeSubSystem(member.getConfiguration().id);
             }
         }
-    }
-
-    // Which occupancy process type this lane needs: keyed off the RPM member if
-    // present, else the configured RPM type (members may not exist yet at beforeInit)
-    private Class<?> expectedOccupancyProcessClass() {
-        for (var member : getMembers().values()) {
-            if (member instanceof RS350Sensor)
-                return Rs350OccupancyProcessModule.class;
-            if (member instanceof D5Sensor)
-                return D5OccupancyProcessModule.class;
-            if (member instanceof RapiscanSensor || member instanceof AspectSensor)
-                return null; // these produce occupancies natively
-        }
-        var laneOptions = getConfiguration().laneOptionsConfig;
-        var rpmConfig = laneOptions != null ? laneOptions.rpmConfig : null;
-        if (rpmConfig instanceof RS350RPMConfig)
-            return Rs350OccupancyProcessModule.class;
-        if (rpmConfig instanceof D5RPMConfig)
-            return D5OccupancyProcessModule.class;
-        return null;
-    }
-
-    private IDataProducerModule<?> findOccupancyProcessMember() {
-        var expectedClass = expectedOccupancyProcessClass();
-        if (expectedClass == null)
-            return null;
-        for (var member : getMembers().values()) {
-            if (expectedClass.isInstance(member))
-                return member;
-        }
-        return null;
-    }
-
-    // Heal identity fields on a reused process member (lane may have been renamed)
-    private void refreshOccupancyProcessConfig(IDataProducerModule<?> process) {
-        var processConfig = process.getConfiguration();
-        if (processConfig.name == null || processConfig.name.isBlank())
-            processConfig.name = getConfiguration().name + " - Occupancy";
-        if (processConfig instanceof Rs350OccupancyProcessConfig rs350Config)
-            rs350Config.serialNumber = getConfiguration().uniqueID;
-        else if (processConfig instanceof D5OccupancyProcessConfig d5Config)
-            d5Config.serialNumber = getConfiguration().uniqueID;
     }
 
     @Override
     protected void afterStart() throws SensorHubException {
         super.afterStart();
         startRpmRecovery();
-        if (existingRPMModule instanceof RS350Sensor || existingRPMModule instanceof D5Sensor) {
-            // Reuse the occupancy process member if one is already attached (persisted
-            // config or previous start); only create one on first setup
-            var existingProcess = findOccupancyProcessMember();
-            if (existingProcess != null) {
-                refreshOccupancyProcessConfig(existingProcess);
-                occupancyProducer = existingProcess;
-            } else {
-                var processConfig = createOccupancyProcessConfig(existingRPMModule);
-                occupancyProducer = (IDataProducerModule<?>) registerSubmodule(processConfig);
-                if (existingRPMModule.getCurrentState() == ModuleEvent.ModuleState.STARTED) {
-                    // The detector is already up, so its STARTED event has passed: initialize
-                    // and start the new process now instead of waiting for one
-                    if (occupancyProducer instanceof Rs350OccupancyProcessModule rs350Process)
-                        rs350Process.getConfiguration().systemUID = existingRPMModule.getUniqueIdentifier();
-                    else if (occupancyProducer instanceof D5OccupancyProcessModule d5Process)
-                        d5Process.getConfiguration().systemUID = existingRPMModule.getUniqueIdentifier();
-                    occupancyProducer.init();
-                    OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
-                            autoStartDispatchComplete, threadPool, getLogger());
-                }
+        if (existingRPMModule instanceof RS350Sensor rs350Module) {
+            var processConfig = createOccupancyProcessConfig(rs350Module);
+            occupancyProducer = (IDataProducerModule<?>) registerSubmodule(processConfig);
+            if (rs350Module.getCurrentState() == ModuleEvent.ModuleState.STARTED
+                    && occupancyProducer instanceof Rs350OccupancyProcessModule rs350Process) {
+                rs350Process.getConfiguration().systemUID = rs350Module.getUniqueIdentifier();
+                occupancyProducer.init();
+                OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
+                        autoStartDispatchComplete, threadPool, getLogger());
+            }
+        } else if (existingRPMModule instanceof D5Sensor d5Module) {
+            var processConfig = createOccupancyProcessConfig(d5Module);
+            occupancyProducer = (IDataProducerModule<?>) registerSubmodule(processConfig);
+            if (d5Module.getCurrentState() == ModuleEvent.ModuleState.STARTED
+                    && occupancyProducer instanceof D5OccupancyProcessModule d5Process) {
+                d5Process.getConfiguration().systemUID = d5Module.getUniqueIdentifier();
+                occupancyProducer.init();
+                OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
+                        autoStartDispatchComplete, threadPool, getLogger());
             }
         } else {
             occupancyProducer = existingRPMModule;
@@ -706,9 +654,9 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 webIdHelper.stop();
             }
         }
-        // The occupancy process member is deliberately kept: it is reused across
-        // restarts (see beforeInit/beforeStart), so removing it here only forced a
-        // re-create and lost its event-bus subscriptions.
+        if (occupancyProducer != null && occupancyProducer != existingRPMModule) {
+            removeSubSystem(occupancyProducer.getConfiguration().id);
+        }
         if (occupancyWrapper != null) {
             occupancyWrapper.removeRpmSensor();
         }
@@ -841,7 +789,10 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             if (event.getParentGroupUID() != null && event.getParentGroupUID().equals(getUniqueIdentifier())) {
 
                 // If RPM is removed, nullify local object
-                if (event.getSystemUID().contains(RAPISCAN_URI) || event.getSystemUID().contains(ASPECT_URI) || event.getSystemUID().contains(RS350_URI) || event.getSystemUID().contains(D5_URI)) {
+                if (event.getSystemUID().contains(RAPISCAN_URI)
+                        || event.getSystemUID().contains(ASPECT_URI)
+                        || event.getSystemUID().contains(RS350_URI)
+                        || event.getSystemUID().contains(D5_URI)) {
                     if (occupancyWrapper != null)
                         occupancyWrapper.removeRpmSensor();
                     existingRPMModule = null;
@@ -883,12 +834,15 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                     }
                 }
 
-                else if ((event.getModule() instanceof RapiscanSensor || event.getModule() instanceof AspectSensor || event.getModule() instanceof RS350Sensor || event.getModule() instanceof D5Sensor)
+                else if ((event.getModule() instanceof RapiscanSensor
+                        || event.getModule() instanceof AspectSensor
+                        || event.getModule() instanceof RS350Sensor
+                        || event.getModule() instanceof D5Sensor)
                 && getMembers().containsValue(event.getModule())) {
                     var state = event.getNewState();
 
                     if (state == ModuleEvent.ModuleState.STARTED) {
-                        if (occupancyProducer != existingRPMModule) {
+                        if (occupancyProducer != existingRPMModule && occupancyProducer != null) {
                             try {
                                 if (occupancyProducer instanceof Rs350OccupancyProcessModule rs350Process) {
                                     rs350Process.getConfiguration().systemUID = existingRPMModule.getUniqueIdentifier();
@@ -899,12 +853,10 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                             } catch (SensorHubException ex) {
                                 throw new RuntimeException(ex);
                             }
-                            // A detector that comes up after the lane's auto-start pass leaves
-                            // the process initialized but never started.
                             OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
                                     autoStartDispatchComplete, threadPool, getLogger());
                         }
-                        if (occupancyWrapper != null)
+                        if (occupancyWrapper != null && occupancyProducer != null)
                             occupancyWrapper.setRpmSensor((IDataProducerModule<?>) occupancyProducer);
                     } else {
                         if (occupancyWrapper != null)
@@ -952,7 +904,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 // Child RPM config changed in Admin UI or API -> sync back to LaneOptionsConfig
                 if ((event.getModule() instanceof RapiscanSensor
                         || event.getModule() instanceof AspectSensor
-                        || event.getModule() instanceof RS350Sensor)
+                        || event.getModule() instanceof RS350Sensor
+                        || event.getModule() instanceof D5Sensor)
                         && getMembers().containsValue(event.getModule())) {
                     var rpmModule = (AbstractSensorModule<?>) event.getModule();
                     syncSubsystemConfigReference(rpmModule);
@@ -1009,77 +962,93 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
     private ModuleConfig createOccupancyProcessConfig(AbstractSensorModule<?> parentRpm) {
         ModuleConfig config = null;
 
-        // Using this structure just in case another type of rpm is added that needs a process
         if (parentRpm instanceof RS350Sensor) {
             var rs350Config = new Rs350OccupancyProcessConfig();
-
             rs350Config.serialNumber = getConfiguration().uniqueID;
             rs350Config.moduleClass = Rs350OccupancyProcessModule.class.getCanonicalName();
             rs350Config.name = getConfiguration().name + " - Occupancy";
             rs350Config.autoStart = true;
-
             config = rs350Config;
         } else if (parentRpm instanceof D5Sensor) {
             var d5Config = new D5OccupancyProcessConfig();
-
             d5Config.serialNumber = getConfiguration().uniqueID;
             d5Config.moduleClass = D5OccupancyProcessModule.class.getCanonicalName();
             d5Config.name = getConfiguration().name + " - Occupancy";
             d5Config.autoStart = true;
-
             config = d5Config;
         }
         return config;
     }
 
+    private SensorConfig createRPMConfig(RPMConfig rpmConfig) {
+        Asserts.checkNotNull(rpmConfig.remoteHost);
 
+        SensorConfig config = null;
 
+        if(rpmConfig instanceof AspectRPMConfig aspectRPMConfig){
+            AspectConfig aspectConfig = new AspectConfig();
+            aspectConfig.serialNumber = getConfiguration().uniqueID;
+            aspectConfig.moduleClass = AspectSensor.class.getCanonicalName();
 
+            // Setup communication config
+            var comm = aspectConfig.commSettings = new ModbusTCPCommProviderConfig();
+            comm.protocol.remoteHost = aspectRPMConfig.remoteHost;
+            comm.protocol.remotePort = aspectRPMConfig.remotePort;
 
-    private FFMPEGConfig createFFmpegConfig(FFMpegConfig ffmpegConfig, int videoIndex) {
-        String defaultAxis = AxisCameraConfig.CodecEndpoint.H264.getPath();
+            comm.protocol.addressRange.from = aspectRPMConfig.addressRange.from;
+            comm.protocol.addressRange.to = aspectRPMConfig.addressRange.to;
+            // Update connection timeout to be 5 seconds instead of 3 seconds by default
+            comm.connection.connectTimeout = 5000;
+            comm.connection.reconnectAttempts = 10;
+            comm.moduleClass = ModbusTCPCommProvider.class.getCanonicalName();
+            config = aspectConfig;
+        } else if(rpmConfig instanceof RapiscanRPMConfig rapiscanRPMConfig){
+            RapiscanConfig rapiscanConfig = new RapiscanConfig();
+            rapiscanConfig.serialNumber = getConfiguration().uniqueID;
+            rapiscanConfig.moduleClass = RapiscanSensor.class.getCanonicalName();
 
-        Asserts.checkNotNull(ffmpegConfig.remoteHost);
+            // add eml for rapiscan
+            if (rapiscanRPMConfig.emlConfig != null) {
+                var eml = rapiscanConfig.emlConfig = new EMLConfig();
+                eml.emlEnabled = rapiscanRPMConfig.emlConfig.emlEnabled;
+                eml.isCollimated = rapiscanRPMConfig.emlConfig.isCollimated;
+                eml.laneWidth = rapiscanRPMConfig.emlConfig.laneWidth;
+            }
 
-        // This is the actual ffmpeg sensor config
-        StringBuilder endpoint = new StringBuilder("rtsp://"); // All streams should be over rtsp
+            // Setup communication config
+            var comm = rapiscanConfig.commSettings = new TCPCommProviderConfig();
+            comm.protocol.remoteHost = rapiscanRPMConfig.remoteHost;
+            comm.protocol.remotePort = rapiscanRPMConfig.remotePort;
+            // Update connection timeout to be 5 seconds instead of 3 seconds by default
+            comm.connection.connectTimeout = 5000;
+            comm.connection.reconnectAttempts = 10;
 
-        // Add username and password if provided
-        if (ffmpegConfig.username != null && !ffmpegConfig.username.isBlank()) {
-            endpoint.append(ffmpegConfig.username);
-            endpoint.append(":");
-            endpoint.append(ffmpegConfig.password);
-            endpoint.append("@");
+            config = rapiscanConfig;
+        } else if (rpmConfig instanceof RS350RPMConfig rS350RPMConfig){
+            RS350Config rs350Config = new RS350Config();
+            rs350Config.serialNumber = getConfiguration().uniqueID;
+            rs350Config.moduleClass = RS350Sensor.class.getCanonicalName();
+
+            var comm = rs350Config.commSettings = new TCPCommProviderConfig();
+
+            comm.protocol.remoteHost = rS350RPMConfig.remoteHost;
+            comm.protocol.remotePort = rS350RPMConfig.remotePort;
+            comm.connection.connectTimeout = 5000;
+            comm.connection.reconnectAttempts = 10;
+
+            config = rs350Config;
+        } else{
+            reportError("RPM Config specified is invalid, config must be of type AspectRPMConfig, RapiscanRPMConfig or RS350RPMConfig", new IllegalArgumentException());
         }
-        endpoint.append(ffmpegConfig.remoteHost);
 
-        FFMPEGConfig config = new FFMPEGConfig();
-
-        String path = defaultAxis;
-
-        if(ffmpegConfig instanceof AxisCameraConfig axisVideoConfig){
-             path = axisVideoConfig.streamPath.getPath();
-        }else if (ffmpegConfig instanceof SonyCameraConfig sonyVideoConfig){
-             path = sonyVideoConfig.streamPath;
-        }else if(ffmpegConfig instanceof CustomCameraConfig customVideoConfig){
-             path = !customVideoConfig.streamPath.isEmpty() ? customVideoConfig.streamPath : defaultAxis;
-        }
-
-        endpoint.append(normalizeStreamPath(path, defaultAxis));
-
-        config.connection.useTCP = true;
-        config.connection.fps = 30;
-        config.name = getConfiguration().name + " - Camera " + videoIndex;
-        config.serialNumber = "lane:" + getConfiguration().uniqueID + ":" + videoIndex;
+        config.name = getConfiguration().name + " - RPM";
         config.autoStart = true;
-        config.connection.connectionString = endpoint.toString();
-        config.moduleClass = FFMPEGSensor.class.getCanonicalName();
-        config.connectionConfig.connectTimeout = 4500;
-        config.connectionConfig.reconnectAttempts = -1;
-        config.output.useHLS = true;
-        config.output.useVideoFrames = false;
-        config.connection.bufferSize = ffmpegConfig.bufferSize;
+
         return config;
+    }
+    
+    private FFMPEGConfig createFFmpegConfig(FFMpegConfig ffmpegConfig, int videoIndex) {
+        return LaneEndpointSync.createInitialFFmpegChildConfig(getConfiguration(), ffmpegConfig, videoIndex);
     }
 
     static String normalizeStreamPath(String path, String fallbackPath) {
@@ -1105,6 +1074,12 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
         syncingEndpoints.set(true);
         try {
             var opts = getConfiguration().laneOptionsConfig;
+            if (getConfiguration() instanceof com.botts.impl.system.lane.mobile.config.MobileDetectorConfig mobileCfg) {
+                if (mobileCfg.detectorConfig != null) {
+                    opts.rpmConfig = mobileCfg.detectorConfig;
+                }
+                opts.ffmpegConfig = new ArrayList<>();
+            }
 
             // 1. Reconcile RPM configuration bidirectionally
             SensorConfig existingRpmCfg = existingRPMModule != null
@@ -1136,6 +1111,9 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 configDirty = true;
             } else if (rpmResult.action() == LaneEndpointSync.SyncAction.UPDATE_PARENT) {
                 opts.rpmConfig = rpmResult.simpleConfig();
+                if (getConfiguration() instanceof com.botts.impl.system.lane.mobile.config.MobileDetectorConfig mobileCfg) {
+                    mobileCfg.detectorConfig = opts.rpmConfig;
+                }
                 configDirty = true;
             }
 
@@ -1241,6 +1219,9 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             getConfiguration().laneOptionsConfig.rpmConfig = LaneEndpointSync.extractSimpleRpmConfig(
                     (SensorConfig) rpmModule.getConfiguration(),
                     existingSimple);
+            if (getConfiguration() instanceof com.botts.impl.system.lane.mobile.config.MobileDetectorConfig mobileCfg) {
+                mobileCfg.detectorConfig = getConfiguration().laneOptionsConfig.rpmConfig;
+            }
             persistLaneConfigurationSafely();
         } finally {
             syncingEndpoints.set(false);

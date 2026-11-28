@@ -13,17 +13,16 @@ import org.sensorhub.impl.utils.rad.RADHelper;
 import org.vast.data.TextEncodingImpl;
 
 /**
- * Publishes the RS350's GPS fix as a standard sensorLocation datastream,
- * using the same record structure as the Rapiscan driver's LocationOutput
- * (which is what the OSCAR viewer's location-datastream detection matches).
- * Unlike a fixed portal, the RS350 is worn by a person: a fix arrives inside
- * every Foreground measurement, so this output updates continuously.
+ * Publishes the RS-350's GPS fix as a standard {@code location} datastream
+ * matching the OSCAR viewer's {@code sensorLocation} LLA schema when enabled
+ * for mobile/backpack deployments.
  */
 public class LocationOutput extends AbstractSensorOutput<RS350Sensor> implements MessageHandler.ForegroundListener {
-    private static final String SENSOR_OUTPUT_NAME = "location";
+    public static final String SENSOR_OUTPUT_NAME = "location";
     private static final String SENSOR_OUTPUT_LABEL = "Location";
 
     protected DataRecord dataStruct;
+    protected DataRecord liveDataStruct;
     protected DataEncoding dataEncoding;
 
     public LocationOutput(RS350Sensor parentSensor) {
@@ -44,40 +43,47 @@ public class LocationOutput extends AbstractSensorOutput<RS350Sensor> implements
                         .label("Sensor Location"))
                 .build();
 
+        liveDataStruct = dataStruct.copy();
         dataEncoding = new TextEncodingImpl(",", "\n");
     }
 
     @Override
     public void onNewMessage(RS350Message message) {
-        var foreground = message.getRs350ForegroundMeasurement();
-        if (foreground == null)
+        if (message == null) {
             return;
+        }
+        var foreground = message.getRs350ForegroundMeasurement();
+        if (foreground == null) {
+            return;
+        }
 
         Double lat = foreground.getLat();
         Double lon = foreground.getLon();
         Double alt = foreground.getAlt();
 
-        // The N42 GeographicPoint is optional; the parser defaults missing
-        // coordinates to 0.0, which is not a plausible fix for a deployed unit
-        if (lat == null || lon == null || (lat == 0.0 && lon == 0.0))
+        if (lat == null || lon == null
+                || !Double.isFinite(lat) || !Double.isFinite(lon)
+                || (lat == 0.0 && lon == 0.0)) {
             return;
-
-        DataBlock dataBlock;
-        if (latestRecord == null) {
-            dataBlock = dataStruct.createDataBlock();
-        } else {
-            dataBlock = latestRecord.renew();
         }
 
-        latestRecordTime = foreground.getStartDateTime() != null
-                ? foreground.getStartDateTime() / 1000
-                : System.currentTimeMillis() / 1000;
+        DataRecord workingStruct = liveDataStruct != null ? liveDataStruct : dataStruct;
+        DataBlock dataBlock = latestRecord == null
+                ? workingStruct.createDataBlock()
+                : latestRecord.renew();
+
+        long fixTimeMillis = foreground.getStartDateTime() != null
+                ? foreground.getStartDateTime()
+                : System.currentTimeMillis();
 
         int index = 0;
-        dataBlock.setLongValue(index++, latestRecordTime);
+        dataBlock.setDoubleValue(index++, fixTimeMillis / 1000.0);
         dataBlock.setDoubleValue(index++, lat);
         dataBlock.setDoubleValue(index++, lon);
-        dataBlock.setDoubleValue(index, alt != null ? alt : 0.0);
+        dataBlock.setDoubleValue(index, alt != null && Double.isFinite(alt) ? alt : 0.0);
+
+        latestRecord = dataBlock;
+        latestRecordTime = fixTimeMillis;
 
         eventHandler.publish(new DataEvent(latestRecordTime, LocationOutput.this, dataBlock));
     }

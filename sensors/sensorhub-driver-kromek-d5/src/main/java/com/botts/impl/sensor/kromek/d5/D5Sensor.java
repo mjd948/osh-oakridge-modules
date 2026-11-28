@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Sensor driver for the Kromek D5 providing sensor description, output registration,
- * initialization and shutdown of the driver and outputs.
+ * initialization, automatic communication recovery, and shutdown of the driver and outputs.
  *
  * @author Michael Elmore
  * @since Oct. 2023
@@ -32,15 +32,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class D5Sensor extends AbstractSensorModule<D5Config> {
     private static final Logger logger = LoggerFactory.getLogger(D5Sensor.class);
 
-    // Map of report classes to their associated output instances
     HashMap<Class<?>, D5Output> outputs;
     D5LocationOutput locationOutput;
     volatile ICommProvider<?> commProvider;
     volatile boolean processLock = false;
     D5MessageRouter messageRouter;
 
-    static final long RECONNECT_INITIAL_DELAY_MS = 1_000;
-    static final long RECONNECT_MAX_DELAY_MS = 30_000;
+    static final long RECONNECT_INITIAL_DELAY_MS = 1_000L;
+    static final long RECONNECT_MAX_DELAY_MS = 30_000L;
+    static final long DEFAULT_ROUTER_POLL_PERIOD_MS = 1_000L;
+
     private final Object connectionLock = new Object();
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
     private volatile boolean stopping;
@@ -50,11 +51,9 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
     public void doInit() throws SensorHubException {
         super.doInit();
 
-        // Generate identifiers
         generateUniqueID("urn:osh:sensor:kromek:d5:", config.serialNumber);
         generateXmlID("KROMEK_D5_", config.serialNumber);
 
-        // Create and initialize output(s)
         outputs = new HashMap<>();
         createOutputs();
     }
@@ -65,6 +64,10 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
         processLock = false;
         ICommProvider<?> provider = openCommProvider();
         synchronized (connectionLock) {
+            if (stopping) {
+                stopQuietly(provider);
+                return;
+            }
             installConnection(provider);
         }
     }
@@ -79,8 +82,9 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
             closeConnection();
         }
         Thread reconnect = reconnectThread;
-        if (reconnect != null)
+        if (reconnect != null) {
             reconnect.interrupt();
+        }
         if (outputs != null) {
             for (D5Output output : outputs.values()) {
                 output.doStop();
@@ -90,21 +94,22 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
 
     @Override
     public boolean isConnected() {
-        // Determine if the sensor is connected
         ICommProvider<?> provider = commProvider;
         return provider != null && provider.isInitialized();
     }
 
-    /**
-     * Called by the message router once the device has stopped answering for several consecutive
-     * polling cycles (a dropped TCP link, a power-cycled unit). Without this the router kept writing
-     * to the dead socket, logging two errors a second, and the walker never recovered short of a
-     * manual module restart. Recovery runs on its own thread because the router's scheduler is torn
-     * down as part of it.
-     */
+    long reconnectInitialDelayMs() {
+        return RECONNECT_INITIAL_DELAY_MS;
+    }
+
+    long routerPollPeriodMs() {
+        return DEFAULT_ROUTER_POLL_PERIOD_MS;
+    }
+
     void onCommunicationLost(Exception cause) {
-        if (stopping || !reconnecting.compareAndSet(false, true))
+        if (stopping || !reconnecting.compareAndSet(false, true)) {
             return;
+        }
         logger.warn("D5 {} stopped responding ({}); re-establishing the connection",
                 config.serialNumber, cause == null ? "no response" : cause.getMessage());
         Thread thread = new Thread(this::reestablishConnection, "D5 reconnect " + config.serialNumber);
@@ -114,28 +119,29 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
     }
 
     private void reestablishConnection() {
-        long delayMillis = RECONNECT_INITIAL_DELAY_MS;
+        long delayMillis = Math.max(10L, reconnectInitialDelayMs());
         try {
             synchronized (connectionLock) {
                 closeConnection();
             }
-            while (!stopping) {
+            while (!stopping && isStarted()) {
                 Thread.sleep(delayMillis);
-                if (stopping)
+                if (stopping || !isStarted()) {
                     return;
+                }
                 ICommProvider<?> provider;
                 try {
-                    // Opened outside the lock: a robust TCP provider can block for its whole retry
-                    // window, and doStop must never wait on that.
+                    // Open outside connectionLock so blocking TCP connect timeouts never stall doStop().
                     provider = openCommProvider();
                 } catch (SensorHubException e) {
+                    long nextDelay = Math.min(delayMillis * 2, RECONNECT_MAX_DELAY_MS);
                     logger.warn("D5 {} reconnect failed ({}); retrying in {} ms",
-                            config.serialNumber, e.getMessage(), Math.min(delayMillis * 2, RECONNECT_MAX_DELAY_MS));
-                    delayMillis = Math.min(delayMillis * 2, RECONNECT_MAX_DELAY_MS);
+                            config.serialNumber, e.getMessage(), nextDelay);
+                    delayMillis = nextDelay;
                     continue;
                 }
                 synchronized (connectionLock) {
-                    if (stopping) {
+                    if (stopping || !isStarted()) {
                         stopQuietly(provider);
                         return;
                     }
@@ -155,19 +161,17 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
     }
 
     private ICommProvider<?> openCommProvider() throws SensorHubException {
-        // the comm provider is recreated on every (re)connect because it can be changed by the UI
-        if (config.commSettings == null)
+        if (config.commSettings == null) {
             throw new SensorHubException("No communication settings specified");
+        }
         ICommProvider<?> provider = null;
         try {
             var moduleReg = getParentHub().getModuleRegistry();
             provider = (ICommProvider<?>) moduleReg.loadSubModule(config.commSettings, true);
             provider.start();
-            // AbstractModule.start() reports a connect failure as module state rather than
-            // throwing, leaving the provider with null streams.
-            if (!provider.isStarted() || provider.getInputStream() == null || provider.getOutputStream() == null)
-                throw new SensorException("D5 device is not reachable",
-                        provider.getCurrentError());
+            if (!provider.isStarted() || provider.getInputStream() == null || provider.getOutputStream() == null) {
+                throw new SensorException("D5 device is not reachable", provider.getCurrentError());
+            }
             return provider;
         } catch (Exception e) {
             stopQuietly(provider);
@@ -200,8 +204,9 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
     }
 
     private void stopQuietly(ICommProvider<?> provider) {
-        if (provider == null)
+        if (provider == null) {
             return;
+        }
         try {
             provider.stop();
         } catch (Exception e) {
@@ -217,12 +222,6 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
     }
 
     void createOutputs() {
-        // Create and initialize outputs.
-        // In each block the report is constructed BEFORE getReportName() is read:
-        // SerialReport's name/label/definition are STATIC fields set in its
-        // constructor, so the static getters only return this report's values
-        // after an instance exists (otherwise every output gets the previous
-        // block's name).
         if (config.outputs.enableKromekDetectorRadiometricsV1Report) {
             registerReportOutput(new KromekDetectorRadiometricsV1Report());
         }
@@ -277,12 +276,9 @@ public class D5Sensor extends AbstractSensorModule<D5Config> {
         }
     }
 
-    /**
-     * Called by the message router whenever a RadiometricStatus report arrives,
-     * so the GPS fix it carries is republished as a sensorLocation datastream.
-     */
     void publishLocation(KromekSerialRadiometricStatusReport report) {
-        if (locationOutput != null)
+        if (locationOutput != null && report != null) {
             locationOutput.onNewFix(report.getLatitude(), report.getLongitude());
+        }
     }
 }

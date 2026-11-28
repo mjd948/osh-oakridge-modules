@@ -9,7 +9,7 @@
   for the specific language governing rights and limitations under the License.
 
   The Initial Developer is Botts Innovative Research Inc. Portions created by the Initial
-  Developer are Copyright (C) 2025 the Initial Developer. All Rights Reserved.
+  Developer are Copyright (C) 2026 the Initial Developer. All Rights Reserved.
 
  ******************************************************************************/
 
@@ -19,14 +19,11 @@ import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.module.ModuleConfig;
 import org.sensorhub.impl.processing.AbstractProcessProvider;
 
-public class ProcessDescriptors extends AbstractProcessProvider
-{
-    
-    public ProcessDescriptors()
-    {
+public class ProcessDescriptors extends AbstractProcessProvider {
+
+    public ProcessDescriptors() {
         addImpl(D5OutputToOccupancy.INFO);
     }
-
 
     @Override
     public String getModuleName() {
@@ -34,23 +31,17 @@ public class ProcessDescriptors extends AbstractProcessProvider
     }
 
     @Override
-    public String getModuleDescription()
-    {
-        return "Processing module configured for storing occupancy data from an OSH database";
+    public String getModuleDescription() {
+        return "Processing module configured for storing occupancy data from a Kromek D5 detector";
     }
 
-
     @Override
-    public Class<? extends IModule<?>> getModuleClass()
-    {
+    public Class<? extends IModule<?>> getModuleClass() {
         return D5OccupancyProcessModule.class;
     }
 
-
     @Override
-    public Class<? extends ModuleConfig> getModuleConfigClass()
-    {
+    public Class<? extends ModuleConfig> getModuleConfigClass() {
         return D5OccupancyProcessConfig.class;
     }
-
 }

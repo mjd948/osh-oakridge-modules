@@ -11,12 +11,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/**
- * The lane routes D5OccupancyProcessModule through {@link Rs350StateManager}, so the D5
- * process's dailyFile record must carry the fields that manager parses. Before this
- * contract was enforced the D5 record had only isAlarming, and every dailyFile event threw
- * "Unknown item 'isOccupied'" on the event bus.
- */
 public class D5DailyFileStateManagerTest {
 
     private static DataComponent sample(boolean occupied, double startEpochSeconds, boolean alarming) {
@@ -34,7 +28,7 @@ public class D5DailyFileStateManagerTest {
         Rs350StateManager manager = new Rs350StateManager();
         Instant t0 = Instant.parse("2026-11-17T10:00:00Z");
 
-        assertTrue("idle D5 sample must be a recognised state",
+        assertTrue("Idle D5 sample must be a recognised state",
                 manager.updateDailyFile(sample(false, 0.0, false), t0));
         assertFalse(manager.hasActiveOccupancy());
         assertNull(manager.getOccupancyStartTimeHint());

@@ -6,9 +6,13 @@ dependencies {
   implementation 'org.sensorhub:sensorhub-core:' + oshCoreVersion
   implementation project(':sensorhub-utils-rad')
   implementation project(':sensorhub-driver-kromek-d5')
+  testImplementation('junit:junit:4.13.1')
 }
 
-// add info to OSGi manifest
+test {
+  useJUnit()
+}
+
 osgi {
   manifest {
     attributes('Bundle-Vendor': 'Botts Innovative Research, Inc.')
@@ -16,7 +20,6 @@ osgi {
   }
 }
 
-// add info to maven pom
 ext.pom >>= {
   developers {
     developer {

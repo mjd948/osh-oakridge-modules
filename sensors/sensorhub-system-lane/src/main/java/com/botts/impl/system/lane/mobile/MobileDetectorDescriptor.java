@@ -20,18 +20,17 @@ import org.sensorhub.api.module.IModuleProvider;
 import org.sensorhub.api.module.ModuleConfig;
 import org.sensorhub.impl.module.JarModuleProvider;
 
-/**
- * @since July 2026
- */
 public class MobileDetectorDescriptor extends JarModuleProvider implements IModuleProvider {
 
     @Override
-    public String getModuleName() { return "Mobile Detector System"; }
+    public String getModuleName() {
+        return "Mobile Detector System";
+    }
 
     @Override
     public String getModuleDescription() {
-        return "Deploys a mobile radiation detector (RS-350 backpack or Kromek D5) as a trackable system. " +
-                "Use this instead of the raw RS-350/D5 drivers or a Lane System.";
+        return "Deploys a mobile radiation detector (RS-350 backpack or Kromek D5) as a trackable system. "
+                + "Use this instead of the raw RS-350/D5 drivers or a Lane System.";
     }
 
     @Override

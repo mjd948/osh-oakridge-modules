@@ -67,5 +67,5 @@ public class D5ConfigOutputs {
     public boolean enableKromekSerialOTGReport = false;
 
     @DisplayInfo(label = "Location", desc = "GPS position from the Radiometric Status Report as a standard sensorLocation stream (requires that report to be enabled)")
-    public boolean enableLocationOutput = true;
+    public boolean enableLocationOutput = false;
 }

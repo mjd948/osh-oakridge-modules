@@ -9,7 +9,7 @@
   for the specific language governing rights and limitations under the License.
 
   The Initial Developer is Botts Innovative Research Inc. Portions created by the Initial
-  Developer are Copyright (C) 2025 the Initial Developer. All Rights Reserved.
+  Developer are Copyright (C) 2026 the Initial Developer. All Rights Reserved.
 
  ******************************************************************************/
 
@@ -18,11 +18,5 @@ package com.botts.impl.process.d5.occupancy;
 import org.osgi.framework.BundleActivator;
 import org.sensorhub.utils.OshBundleActivator;
 
-
-/*
- * Needed to expose java services as OSGi services
- */
-public class Activator extends OshBundleActivator implements BundleActivator
-{
-
+public class Activator extends OshBundleActivator implements BundleActivator {
 }

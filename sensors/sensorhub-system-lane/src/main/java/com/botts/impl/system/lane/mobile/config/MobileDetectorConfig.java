@@ -20,16 +20,12 @@ import org.sensorhub.api.config.DisplayInfo;
 
 /**
  * Configuration for a mobile radiation detector (RS-350 backpack or Kromek D5)
- * deployed as a trackable system. Extends the lane config so the runtime is
- * shared, but exposes a single detector connection instead of the fixed-portal
- * options.
- *
- * @since July 2026
+ * deployed as a trackable system.
  */
 public class MobileDetectorConfig extends LaneConfig {
 
-    @DisplayInfo(label = "Detector Connection", desc = "Detector type (RS-350 or Kromek D5) and its TCP endpoint. " +
-            "This is the single place to configure the detector's address: changes are pushed down to the detector " +
-            "driver every time the module is (re)initialized.")
+    @DisplayInfo(label = "Detector Connection", desc = "Detector type (RS-350 or Kromek D5) and its TCP endpoint. "
+            + "This is the single place to configure the detector's address: changes are pushed down to the detector "
+            + "driver every time the module is (re)initialized.")
     public RPMConfig detectorConfig;
 }

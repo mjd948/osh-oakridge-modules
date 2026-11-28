@@ -21,17 +21,16 @@ import org.sensorhub.impl.utils.rad.RADHelper;
 import org.vast.data.TextEncodingImpl;
 
 /**
- * Publishes the D5's GPS fix (carried in every RadiometricStatus report) as a
- * standard sensorLocation datastream, using the same record structure as the
- * Rapiscan/RS350 location outputs so the OSCAR viewer's location-datastream
- * detection picks it up. The D5 is a handheld: fixes arrive at the
- * RadiometricStatus polling rate (1 Hz) and this output tracks them live.
+ * Publishes the Kromek D5's GPS fix (carried in {@code KromekSerialRadiometricStatusReport})
+ * as a standard {@code location} datastream matching the OSCAR viewer's
+ * {@code sensorLocation} LLA schema when enabled for mobile walker deployments.
  */
 public class D5LocationOutput extends AbstractSensorOutput<D5Sensor> {
-    private static final String SENSOR_OUTPUT_NAME = "location";
+    public static final String SENSOR_OUTPUT_NAME = "location";
     private static final String SENSOR_OUTPUT_LABEL = "Location";
 
     protected DataRecord dataStruct;
+    protected DataRecord liveDataStruct;
     protected DataEncoding dataEncoding;
 
     D5LocationOutput(D5Sensor parentSensor) {
@@ -52,28 +51,30 @@ public class D5LocationOutput extends AbstractSensorOutput<D5Sensor> {
                         .label("Sensor Location"))
                 .build();
 
+        liveDataStruct = dataStruct.copy();
         dataEncoding = new TextEncodingImpl(",", "\n");
     }
 
     public void onNewFix(double lat, double lon) {
-        // No-GPS units report 0,0; don't publish a marker in the Gulf of Guinea
-        if (lat == 0.0 && lon == 0.0)
+        if (!Double.isFinite(lat) || !Double.isFinite(lon) || (lat == 0.0 && lon == 0.0)) {
             return;
-
-        DataBlock dataBlock;
-        if (latestRecord == null) {
-            dataBlock = dataStruct.createDataBlock();
-        } else {
-            dataBlock = latestRecord.renew();
         }
 
-        latestRecordTime = System.currentTimeMillis() / 1000;
+        DataRecord workingStruct = liveDataStruct != null ? liveDataStruct : dataStruct;
+        DataBlock dataBlock = latestRecord == null
+                ? workingStruct.createDataBlock()
+                : latestRecord.renew();
+
+        long nowMillis = System.currentTimeMillis();
 
         int index = 0;
-        dataBlock.setLongValue(index++, latestRecordTime);
+        dataBlock.setDoubleValue(index++, nowMillis / 1000.0);
         dataBlock.setDoubleValue(index++, lat);
         dataBlock.setDoubleValue(index++, lon);
         dataBlock.setDoubleValue(index, 0.0);
+
+        latestRecord = dataBlock;
+        latestRecordTime = nowMillis;
 
         eventHandler.publish(new DataEvent(latestRecordTime, D5LocationOutput.this, dataBlock));
     }

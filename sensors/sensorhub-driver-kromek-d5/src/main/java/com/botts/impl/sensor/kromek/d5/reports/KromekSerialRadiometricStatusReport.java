@@ -150,7 +150,7 @@ public class KromekSerialRadiometricStatusReport extends SerialReport {
         dataBlock.setBooleanValue(++index, neutronCpsAlarmActive);
         dataBlock.setFloatValue(++index, latitude);
         dataBlock.setFloatValue(++index, longitude);
-        dataBlock.setLongValue(++index, deviceTimestamp);
+        dataBlock.setDoubleValue(++index, (double) deviceTimestamp);
         dataBlock.setIntValue(++index, numNuclideResults);
         dataBlock.setStringValue(++index, Arrays.toString(nuclideData));
     }

@@ -85,6 +85,8 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
             locationOutput = new LocationOutput(this);
             addOutput(locationOutput, false);
             locationOutput.init();
+        } else {
+            locationOutput = null;
         }
 
         connectionStatusOutput = new ConnectionStatusOutput(this);
@@ -169,7 +171,7 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
             messageHandler.addAlarmListener(alarmOutput);
         }
 
-        if (config.outputs.enableLocationOutput) {
+        if (config.outputs.enableLocationOutput && locationOutput != null) {
             messageHandler.addForegroundListener(locationOutput);
         }
     }

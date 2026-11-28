@@ -221,7 +221,6 @@ public class OccupancyStatusOutputTest {
         var wrapper = new OccupancyWrapper(null, rs350, output);
         wrapper.setExtendedOccupancyMonitoringEnabled(false);
 
-        // A walker lingering near a source: a 5-minute gamma-only alarm occupancy
         double startSec = 1_760_000_000.0;
         Occupancy longGammaOnly = new Occupancy.Builder()
                 .samplingTime(startSec + 300.0)
@@ -240,7 +239,6 @@ public class OccupancyStatusOutputTest {
         assertNull(PendingExtendedOccupancyAutoAdjudicationRegistry.claim(
                 rs350.getUniqueIdentifier(), longGammaOnly.getSamplingTime(), longGammaOnly.getOccupancyCount()));
 
-        // ...and the live status never flips to Fault - Extended Occupancy
         assertTrue(wrapper.processDailyFile(rs350DailyFile(false, false, null), CLEAR_TIME));
         assertTrue(wrapper.processDailyFile(rs350DailyFile(true, true, RS350_SOURCE_START), OCCUPIED_TIME));
         Instant wellPastThreshold = OCCUPIED_TIME.plusSeconds(600);

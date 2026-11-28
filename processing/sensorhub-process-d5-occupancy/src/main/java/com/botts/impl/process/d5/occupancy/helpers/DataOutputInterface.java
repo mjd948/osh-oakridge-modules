@@ -9,14 +9,17 @@
   for the specific language governing rights and limitations under the License.
 
   The Initial Developer is Botts Innovative Research Inc. Portions created by the Initial
-  Developer are Copyright (C) 2025 the Initial Developer. All Rights Reserved.
+  Developer are Copyright (C) 2026 the Initial Developer. All Rights Reserved.
 
  ******************************************************************************/
 
 package com.botts.impl.process.d5.occupancy.helpers;
 
 import com.botts.impl.process.d5.occupancy.D5OccupancyProcessModule;
-import net.opengis.swe.v20.*;
+import net.opengis.swe.v20.AbstractSWEIdentifiable;
+import net.opengis.swe.v20.DataBlock;
+import net.opengis.swe.v20.DataComponent;
+import net.opengis.swe.v20.DataEncoding;
 import org.sensorhub.api.data.DataEvent;
 import org.sensorhub.api.data.IDataProducer;
 import org.sensorhub.api.data.IStreamingDataInterface;
@@ -28,7 +31,6 @@ import org.sensorhub.impl.event.BasicEventHandler;
 import org.vast.process.DataQueue;
 import org.vast.process.ProcessException;
 import org.vast.sensorML.SMLHelper;
-import org.vast.util.Asserts;
 
 public class DataOutputInterface implements IStreamingDataInterface {
     final IProcessModule<?> parentProcess;
@@ -40,138 +42,100 @@ public class DataOutputInterface implements IStreamingDataInterface {
     double avgSamplingPeriod = 1.0;
     int avgSampleCount = 0;
 
-    /**
-     * Output queue used to publish process outputs as data events
-     */
-    protected DataQueue outputQueue = new DataQueue()
-    {
+    protected DataQueue outputQueue = new DataQueue() {
         @Override
-        public synchronized void publishData()
-        {
+        public synchronized void publishData() {
             if (!sourceComponent.hasData()) {
                 return;
             }
             DataBlock data = sourceComponent.getData();
 
             long now = System.currentTimeMillis();
-            double timeStamp = now / 1000.;
-
-            // refine sampling period
-            if (!Double.isNaN(lastRecordTime))
-            {
-                double dT = timeStamp - lastRecordTime;
+            if (lastRecordTime != Long.MIN_VALUE) {
+                double dT = (now - lastRecordTime) / 1000.0;
                 avgSampleCount++;
-                if (avgSampleCount == 1)
+                if (avgSampleCount == 1) {
                     avgSamplingPeriod = dT;
-                else
+                } else {
                     avgSamplingPeriod += (dT - avgSamplingPeriod) / avgSampleCount;
+                }
             }
 
-            // save last record and send event
             lastRecord = data;
             lastRecordTime = now;
-            DataEvent e = new DataEvent(now, DataOutputInterface.this, data);
-            eventHandler.publish(e);
+            eventHandler.publish(new DataEvent(now, DataOutputInterface.this, data));
         }
     };
 
-    /**
-     * Output interface to facilitate connection between process outputs and output queue
-     * @param parentProcess OSH process module
-     * @param outputDescriptor output to connect to data queue
-     * @param encoding data encoding retrieved from data stream info
-     * @throws ProcessingException if unable to connect output and process
-     */
-    public DataOutputInterface(D5OccupancyProcessModule parentProcess, AbstractSWEIdentifiable outputDescriptor, DataEncoding encoding) throws ProcessingException
-    {
+    public DataOutputInterface(
+            D5OccupancyProcessModule parentProcess,
+            AbstractSWEIdentifiable outputDescriptor,
+            DataEncoding encoding) throws ProcessingException {
         this.parentProcess = parentProcess;
         this.outputDef = SMLHelper.getIOComponent(outputDescriptor);
-        if(encoding != null)
+        if (encoding != null) {
             this.outputEncoding = encoding;
-        else
+        } else {
             this.outputEncoding = SMLHelper.getIOEncoding(outputDescriptor);
+        }
 
         this.eventHandler = new BasicEventHandler();
 
-        try
-        {
+        try {
             DataComponent execOutput = parentProcess.wrapperProcess.getOutputComponent(outputDef.getName());
             parentProcess.wrapperProcess.connect(execOutput, outputQueue);
-        }
-        catch (ProcessException e)
-        {
+        } catch (ProcessException e) {
             throw new ProcessingException("Error while connecting output " + outputDef.getName(), e);
         }
     }
 
-
     @Override
-    public IDataProducer getParentProducer()
-    {
+    public IDataProducer getParentProducer() {
         return parentProcess;
     }
 
-
     @Override
-    public String getName()
-    {
+    public String getName() {
         return outputDef.getName();
     }
 
-
     @Override
-    public boolean isEnabled()
-    {
+    public boolean isEnabled() {
         return true;
     }
 
-
     @Override
-    public DataComponent getRecordDescription()
-    {
+    public DataComponent getRecordDescription() {
         return outputDef;
     }
 
-
     @Override
-    public DataEncoding getRecommendedEncoding()
-    {
+    public DataEncoding getRecommendedEncoding() {
         return outputEncoding;
     }
 
-
     @Override
-    public DataBlock getLatestRecord()
-    {
+    public DataBlock getLatestRecord() {
         return lastRecord;
     }
 
-
     @Override
-    public long getLatestRecordTime()
-    {
+    public long getLatestRecordTime() {
         return lastRecordTime;
     }
 
-
     @Override
-    public double getAverageSamplingPeriod()
-    {
+    public double getAverageSamplingPeriod() {
         return avgSamplingPeriod;
     }
 
-
     @Override
-    public void registerListener(IEventListener listener)
-    {
+    public void registerListener(IEventListener listener) {
         eventHandler.registerListener(listener);
     }
 
-
     @Override
-    public void unregisterListener(IEventListener listener)
-    {
+    public void unregisterListener(IEventListener listener) {
         eventHandler.unregisterListener(listener);
     }
-
 }

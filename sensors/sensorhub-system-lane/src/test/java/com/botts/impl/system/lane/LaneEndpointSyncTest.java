@@ -1,9 +1,9 @@
 package com.botts.impl.system.lane;
 
 import com.botts.impl.sensor.aspect.AspectConfig;
-import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.kromek.d5.D5Config;
 import com.botts.impl.sensor.kromek.d5.D5Sensor;
+import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
 import com.botts.impl.system.lane.config.AxisCameraConfig;
@@ -14,6 +14,7 @@ import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
+import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import org.junit.Test;
 import org.sensorhub.impl.comm.TCPCommProviderConfig;
 import org.sensorhub.impl.module.ModuleConfigJsonFile;
@@ -207,39 +208,123 @@ public class LaneEndpointSyncTest {
     }
 
     @Test
-    public void reconcilesD5MobileDetectorEndpointBothWays() {
+    public void normalizesLegacyV35PortPrefixedCameraStreamPathsAcrossIpv4HostnameAndIpv6() {
         LaneConfig lane = new LaneConfig();
-        lane.uniqueID = "patrol-2";
-        lane.name = "Patrol 2";
+        lane.uniqueID = "lane-legacy-cam";
+        lane.name = "LegacyCam";
+
+        // 1. IPv4 host without port + ":9001/cam1" streamPath -> "198.51.100.10:9001" + "/cam1"
+        CustomCameraConfig ipv4Cam = new CustomCameraConfig();
+        ipv4Cam.remoteHost = "198.51.100.10";
+        ipv4Cam.streamPath = ":9001/cam1";
+        ipv4Cam.username = "oper";
+        ipv4Cam.password = "secret";
+
+        var ipv4Result = LaneEndpointSync.reconcileCamera(lane, 0, ipv4Cam, null);
+        assertEquals("198.51.100.10:9001", ipv4Cam.remoteHost);
+        assertEquals("/cam1", ipv4Cam.streamPath);
+        assertEquals("rtsp://oper:secret@198.51.100.10:9001/cam1",
+                ipv4Result.childConfig().connection.connectionString);
+
+        // 2. Hostname without port + ":8554/h264Preview_01_main" -> "camera.example.test:8554" + "/h264Preview_01_main"
+        CustomCameraConfig hostCam = new CustomCameraConfig();
+        hostCam.remoteHost = "camera.example.test";
+        hostCam.streamPath = ":8554/h264Preview_01_main";
+        var hostResult = LaneEndpointSync.reconcileCamera(lane, 1, hostCam, null);
+        assertEquals("camera.example.test:8554", hostCam.remoteHost);
+        assertEquals("/h264Preview_01_main", hostCam.streamPath);
+        assertEquals("rtsp://camera.example.test:8554/h264Preview_01_main",
+                hostResult.childConfig().connection.connectionString);
+
+        // 3. Bracketed IPv6 without port + ":9002/live/0" -> "[2001:db8::10]:9002" + "/live/0"
+        CustomCameraConfig ipv6Cam = new CustomCameraConfig();
+        ipv6Cam.remoteHost = "[2001:db8::10]";
+        ipv6Cam.streamPath = ":9002/live/0";
+        var ipv6Result = LaneEndpointSync.reconcileCamera(lane, 2, ipv6Cam, null);
+        assertEquals("[2001:db8::10]:9002", ipv6Cam.remoteHost);
+        assertEquals("/live/0", ipv6Cam.streamPath);
+        assertEquals("rtsp://[2001:db8::10]:9002/live/0",
+                ipv6Result.childConfig().connection.connectionString);
+
+        // 4. Host that ALREADY carries an explicit port is never double-ported
+        CustomCameraConfig explicitPortCam = new CustomCameraConfig();
+        explicitPortCam.remoteHost = "198.51.100.20:554";
+        explicitPortCam.streamPath = ":9001/cam1";
+        LaneEndpointSync.sanitizeSimpleCameraConfig(explicitPortCam);
+        assertEquals("198.51.100.20:554", explicitPortCam.remoteHost);
+        assertEquals(":9001/cam1", explicitPortCam.streamPath);
+
+        // 5. Upgraded config with already-persisted broken child URL "rtsp://198.51.100.10/:9001/cam1" heals child too
+        CustomCameraConfig upgradedParent = new CustomCameraConfig();
+        upgradedParent.remoteHost = "198.51.100.10";
+        upgradedParent.streamPath = ":9001/cam1";
+        upgradedParent.markSyncedEndpoint("rtsp://198.51.100.10/:9001/cam1|0");
+
+        FFMPEGConfig brokenChild = new FFMPEGConfig();
+        brokenChild.connection.connectionString = "rtsp://198.51.100.10/:9001/cam1";
+        var healed = LaneEndpointSync.reconcileCamera(lane, 3, upgradedParent, brokenChild);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, healed.action());
+        assertEquals("198.51.100.10:9001", upgradedParent.remoteHost);
+        assertEquals("/cam1", upgradedParent.streamPath);
+        assertEquals("rtsp://198.51.100.10:9001/cam1", brokenChild.connection.connectionString);
+    }
+
+    @Test
+    public void reconcilesD5MobileDetectorEndpointBothWaysAndIsolatesPortalLocationOutput() {
+        // Fixed portal RS-350 lane keeps enableLocationOutput = false
+        LaneConfig fixedPortal = new LaneConfig();
+        fixedPortal.uniqueID = "portal-rs350";
+        fixedPortal.name = "Portal RS350";
+        RS350RPMConfig fixedRs350 = new RS350RPMConfig();
+        fixedRs350.remoteHost = "198.51.100.40";
+        fixedRs350.remotePort = 1627;
+        RS350Config fixedRs350Child = (RS350Config) LaneEndpointSync.reconcileRpm(fixedPortal, fixedRs350, null).childConfig();
+        assertFalse("Fixed portal RS-350 must NOT enable GPS location output", fixedRs350Child.outputs.enableLocationOutput);
+
+        // Mobile RS-350 backpack enables enableLocationOutput = true
+        MobileDetectorConfig mobileBackpack = new MobileDetectorConfig();
+        mobileBackpack.uniqueID = "backpack-01";
+        mobileBackpack.name = "Backpack 01";
+        RS350RPMConfig mobileRs350 = new RS350RPMConfig();
+        mobileRs350.remoteHost = "198.51.100.41";
+        mobileRs350.remotePort = 1627;
+        RS350Config mobileRs350Child = (RS350Config) LaneEndpointSync.reconcileRpm(mobileBackpack, mobileRs350, null).childConfig();
+        assertTrue("Mobile RS-350 backpack must enable GPS location output", mobileRs350Child.outputs.enableLocationOutput);
+
+        // Mobile Kromek D5 walker bidirectional endpoint reconciliation + enableLocationOutput = true
+        MobileDetectorConfig mobileWalker = new MobileDetectorConfig();
+        mobileWalker.uniqueID = "walker-02";
+        mobileWalker.name = "Walker 02";
 
         D5RPMConfig d5 = new D5RPMConfig();
-        d5.remoteHost = "10.4.4.10";
+        d5.remoteHost = "198.51.100.50";
         d5.remotePort = 10111;
 
-        var init = LaneEndpointSync.reconcileRpm(lane, d5, null);
+        var init = LaneEndpointSync.reconcileRpm(mobileWalker, d5, null);
         assertEquals(LaneEndpointSync.SyncAction.REGISTER_NEW_CHILD, init.action());
         D5Config child = (D5Config) init.childConfig();
         assertEquals(D5Sensor.class.getCanonicalName(), child.moduleClass);
-        assertEquals("patrol-2", child.serialNumber);
-        assertEquals("Patrol 2 - RPM", child.name);
+        assertEquals("walker-02", child.serialNumber);
+        assertEquals("Walker 02 - RPM", child.name);
+        assertTrue("Mobile D5 walker must enable GPS location output", child.outputs.enableLocationOutput);
         TCPCommProviderConfig comm = (TCPCommProviderConfig) child.commSettings;
-        assertEquals("10.4.4.10", comm.protocol.remoteHost);
+        assertEquals("198.51.100.50", comm.protocol.remoteHost);
         assertEquals(10111, comm.protocol.remotePort);
         assertEquals(10, comm.connection.reconnectAttempts);
 
-        var unchanged = LaneEndpointSync.reconcileRpm(lane, d5, child);
-        assertEquals("matching endpoints are not a type change", LaneEndpointSync.SyncAction.NO_OP, unchanged.action());
+        var unchanged = LaneEndpointSync.reconcileRpm(mobileWalker, d5, child);
+        assertEquals(LaneEndpointSync.SyncAction.NO_OP, unchanged.action());
 
-        d5.remoteHost = "10.4.4.20:10112";
-        var parentEdit = LaneEndpointSync.reconcileRpm(lane, d5, child);
+        d5.remoteHost = "198.51.100.51:10112";
+        var parentEdit = LaneEndpointSync.reconcileRpm(mobileWalker, d5, child);
         assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, parentEdit.action());
-        assertEquals("10.4.4.20", comm.protocol.remoteHost);
+        assertEquals("198.51.100.51", comm.protocol.remoteHost);
         assertEquals(10112, comm.protocol.remotePort);
 
-        comm.protocol.remoteHost = "10.4.4.30";
-        var childEdit = LaneEndpointSync.reconcileRpm(lane, d5, child);
+        comm.protocol.remoteHost = "198.51.100.52";
+        var childEdit = LaneEndpointSync.reconcileRpm(mobileWalker, d5, child);
         assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childEdit.action());
         assertTrue(childEdit.simpleConfig() instanceof D5RPMConfig);
-        assertEquals("10.4.4.30", childEdit.simpleConfig().remoteHost);
+        assertEquals("198.51.100.52", childEdit.simpleConfig().remoteHost);
     }
 }

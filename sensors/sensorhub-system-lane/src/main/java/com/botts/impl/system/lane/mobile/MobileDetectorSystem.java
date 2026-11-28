@@ -14,56 +14,103 @@
 
 package com.botts.impl.system.lane.mobile;
 
+import com.botts.impl.sensor.kromek.d5.D5Config;
+import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
+import net.opengis.sensorml.v20.KeywordList;
 import org.sensorhub.api.common.SensorHubException;
 
 /**
  * Lane system specialization for mobile radiation detectors (RS-350 backpack,
- * Kromek D5 walker). Shares the LaneSystem runtime and system UID scheme
- * (urn:osh:system:lane:*) so the OSCAR viewer treats it as a lane, but is
- * configured through a single detector connection: {@link MobileDetectorConfig#detectorConfig}
- * is mapped onto the inherited lane RPM config before init, and mobile-only
- * constraints are enforced (no cameras, RS-350/D5 detector types only).
- *
- * @since July 2026
+ * Kromek D5 walker). Shares the {@link LaneSystem} runtime and system UID scheme
+ * ({@code urn:osh:system:lane:*}) so the OSCAR viewer and ConSys APIs treat it
+ * as a first-class lane, while enforcing mobile-only constraints, enabling child
+ * GPS {@code location} datastreams, disabling portal Extended Occupancy faults,
+ * and advertising {@link #MOBILE_DETECTOR_SYSTEM_DEFINITION} and
+ * {@link #MOBILE_DETECTOR_KEYWORD} in SensorML.
  */
 public class MobileDetectorSystem extends LaneSystem {
 
+    public static final String MOBILE_DETECTOR_SYSTEM_DEFINITION =
+            "http://sensorml.com/ont/swe/system/MobileDetectorLane";
+    public static final String MOBILE_DETECTOR_KEYWORD = "oscar:mobile-detector:true";
+
     @Override
     protected void doInit() throws SensorHubException {
-        var config = getConfiguration();
+        var cfg = getConfiguration();
+        if (cfg != null) {
+            if (cfg.detectorConfig != null) {
+                if (cfg.laneOptionsConfig == null) {
+                    cfg.laneOptionsConfig = new LaneOptionsConfig();
+                }
+                cfg.laneOptionsConfig.rpmConfig = cfg.detectorConfig;
+            } else if (cfg.laneOptionsConfig != null && cfg.laneOptionsConfig.rpmConfig != null) {
+                cfg.detectorConfig = cfg.laneOptionsConfig.rpmConfig;
+            }
 
-        if (config.detectorConfig != null) {
-            if (config.laneOptionsConfig == null)
-                config.laneOptionsConfig = new LaneOptionsConfig();
-            config.laneOptionsConfig.rpmConfig = config.detectorConfig;
-            // mobile units carry no lane cameras
-            config.laneOptionsConfig.ffmpegConfig = null;
-        } else if (config.laneOptionsConfig != null && config.laneOptionsConfig.rpmConfig != null) {
-            // module migrated from a plain lane: adopt its RPM config as the detector connection
-            config.detectorConfig = config.laneOptionsConfig.rpmConfig;
+            if (cfg.detectorConfig != null
+                    && !(cfg.detectorConfig instanceof RS350RPMConfig || cfg.detectorConfig instanceof D5RPMConfig)) {
+                throw new SensorHubException("Mobile Detector System supports RS-350 or Kromek D5 detectors only");
+            }
+
+            if (cfg.laneOptionsConfig != null) {
+                cfg.laneOptionsConfig.ffmpegConfig = null;
+            }
+            if (cfg.ocrConfig != null) {
+                cfg.ocrConfig.enabled = false;
+            }
+            if (cfg.webRelayConfig != null) {
+                cfg.webRelayConfig.enabled = false;
+            }
+
+            enableChildLocationOutputs(cfg);
         }
-
-        if (config.detectorConfig != null
-                && !(config.detectorConfig instanceof RS350RPMConfig || config.detectorConfig instanceof D5RPMConfig))
-            throw new SensorHubException("Mobile Detector System supports RS-350 or Kromek D5 detectors only");
 
         super.doInit();
     }
 
-    /**
-     * A mobile detector's occupancy spans the whole alarm while the operator walks, so its
-     * duration says nothing about a vehicle dwelling in a portal. Without this opt-out a
-     * gamma-only alarm held longer than the lane threshold (default 1 min) would be
-     * auto-adjudicated as Code 9998 and disappear from the operator's alarm queue.
-     */
+    private void enableChildLocationOutputs(MobileDetectorConfig cfg) {
+        if (cfg.subsystems != null) {
+            for (var sub : cfg.subsystems) {
+                if (sub == null || sub.config == null) {
+                    continue;
+                }
+                if (sub.config instanceof RS350Config rs350Cfg && rs350Cfg.outputs != null) {
+                    rs350Cfg.outputs.enableLocationOutput = true;
+                } else if (sub.config instanceof D5Config d5Cfg && d5Cfg.outputs != null) {
+                    d5Cfg.outputs.enableLocationOutput = true;
+                }
+            }
+        }
+        for (var member : getMembers().values()) {
+            if (member == null || member.getConfiguration() == null) {
+                continue;
+            }
+            if (member.getConfiguration() instanceof RS350Config rs350Cfg && rs350Cfg.outputs != null) {
+                rs350Cfg.outputs.enableLocationOutput = true;
+            } else if (member.getConfiguration() instanceof D5Config d5Cfg && d5Cfg.outputs != null) {
+                d5Cfg.outputs.enableLocationOutput = true;
+            }
+        }
+    }
+
     @Override
     protected boolean isExtendedOccupancyMonitoringEnabled() {
         return false;
+    }
+
+    @Override
+    protected String getSystemDefinitionUri() {
+        return MOBILE_DETECTOR_SYSTEM_DEFINITION;
+    }
+
+    @Override
+    protected void contributeAdditionalKeywords(KeywordList keywords) {
+        keywords.addKeyword(MOBILE_DETECTOR_KEYWORD);
     }
 
     @Override

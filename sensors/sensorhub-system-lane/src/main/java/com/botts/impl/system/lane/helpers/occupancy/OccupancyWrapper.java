@@ -87,12 +87,6 @@ public class OccupancyWrapper {
     private long occupancyEpoch = 0;
     private ScheduledFuture<?> extendedOccupancyFaultTimer = null;
     private volatile int extendedOccupancyThresholdMinutes = LaneConfig.DEFAULT_EXTENDED_OCCUPANCY_THRESHOLD_MINUTES;
-    /**
-     * False for lanes where occupancy duration does not mean "vehicle parked in the portal"
-     * (mobile detectors: an RS-350/D5 occupancy spans the whole alarm while the operator walks).
-     * When disabled no Extended Occupancy fault is raised and no gamma-only alarm is
-     * auto-adjudicated with Code 9998.
-     */
     private volatile boolean extendedOccupancyMonitoringEnabled = true;
 
     public OccupancyWrapper(ISensorHub hub) {
@@ -467,9 +461,6 @@ public class OccupancyWrapper {
         } else if (sensor instanceof Rs350OccupancyProcessModule){
             return new Rs350StateManager();
         } else if (sensor instanceof D5OccupancyProcessModule){
-            // The D5 process publishes a dailyFile record with the RS350 field names
-            // (isOccupied, occupancyStartTime, isAlarming), so the RS350 state manager applies.
-            // D5DailyFileStateManagerTest guards that contract.
             return new Rs350StateManager();
         }
         return null;
