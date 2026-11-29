@@ -182,9 +182,12 @@ public class MessageHandlerJournalTest {
                     "heartbeat must observe the newly received line while its journal append drains",
                     handler.getTimeSinceLastMessage() < 1_000L);
         } finally {
+            // Close writer end of PipedOutputStream before releasing append/stopping handler so
+            // PipedInputStream.read() sees EOF instead of blocking under BufferedReader's monitor
+            // while handler.stop() -> bufferedReader.close() waits for that same monitor.
+            rpm.close();
             releaseAppend.countDown();
             handler.stop();
-            rpm.close();
         }
     }
 

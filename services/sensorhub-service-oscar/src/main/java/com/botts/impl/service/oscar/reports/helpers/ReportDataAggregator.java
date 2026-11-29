@@ -35,7 +35,10 @@ import org.sensorhub.api.data.IObsData;
 import org.sensorhub.api.database.IObsSystemDatabase;
 import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
+import org.sensorhub.api.datastore.obs.IObsStore;
 import org.sensorhub.api.datastore.obs.ObsFilter;
+import org.sensorhub.api.datastore.system.SystemFilter;
+import org.sensorhub.api.feature.FeatureId;
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
@@ -51,11 +54,14 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,11 +71,27 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * Single-pass datastore aggregation engine for OSCAR reports.
- * Replaces repeated per-metric, per-day, and per-code full-store scans with single-pass stream scans
- * while preserving exact observation, fault, tamper, EML, isotope, and adjudication counts.
+ * Summary-counter and single-pass datastore aggregation engine for OSCAR reports.
+ * Uses server-side CQL summary-counter pushdown on CQL-capable stores (PostGIS / tiered archive)
+ * with single-pass Java fallback on non-CQL stores (H2 / in-memory), while resolving datastreams
+ * once per report to preserve exact observation, fault, tamper, EML, isotope, and adjudication counts.
  */
 public final class ReportDataAggregator {
+
+    private static final String ADJUDICATED_OCCUPANCY_CQL = "adjudicatedIdsCount > 0";
+    private static final String EML_NON_THREAT_ALARM_CQL =
+            "(" + Utils.anyOccupancyAlarmCQL + ") AND " + ADJUDICATED_OCCUPANCY_CQL
+                    + " AND adjudicatedIds = '" + Adjudication.EML_NON_THREAT_MARKER + "'";
+    private static final String[] ALL_REPORT_OBSERVED_PROPERTIES = {
+            RADHelper.DEF_OCCUPANCY,
+            RADHelper.DEF_EML_ANALYSIS,
+            RADHelper.DEF_TAMPER,
+            RADHelper.DEF_GAMMA,
+            RADHelper.DEF_NEUTRON,
+            RADHelper.DEF_ALARM,
+            RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT,
+            RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE
+    };
 
     public static final DateTimeFormatter UTC_DATE_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
@@ -290,7 +312,10 @@ public final class ReportDataAggregator {
     }
 
     /**
-     * Single-pass site/scope metrics aggregation (used by RDS Site Report).
+     * Site/scope metrics aggregation (used by RDS Site Report).
+     * Resolves all scoped datastreams in one query and pushes exact summary-counter
+     * predicates to PostGIS / tiered archive stores, falling back to single-pass Java
+     * streaming on stores that do not evaluate CQL in {@code countMatchingEntries}.
      */
     public static ObservationMetrics aggregateScopeMetrics(
             OSCARServiceModule module,
@@ -300,94 +325,128 @@ public final class ReportDataAggregator {
     ) {
         ObservationMetrics metrics = new ObservationMetrics();
         IObsSystemDatabase db = getDatabase(module);
-        if (db == null) {
+        if (db == null || db.getObservationStore() == null) {
             return metrics;
         }
         String[] scopedLanes = Utils.parseLaneUIDs(laneUIDs);
+        ScopedReportStreams streams = resolveScopedReportStreams(db, scopedLanes);
 
-        // 1. Occupancy indexed total count + single pass over alarming occupancies only
-        DataStreamFilter occDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_OCCUPANCY);
-        metrics.totalOccupancies = countOccupancies(module, db, new ObsFilter.Builder()
-                .withResultTimeDuring(start, end)
-                .withDataStreams(occDsFilter)
-                .build());
-
-        Map<BigId, OccupancyIndices> occIndicesCache = new HashMap<>();
-        try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                .withResultTimeDuring(start, end)
-                .withDataStreams(occDsFilter)
-                .withCQLFilter(Utils.anyOccupancyAlarmCQL)
-                .build())) {
-            stream.forEach(obs -> {
-                if (obs == null || obs.getResult() == null) {
-                    return;
+        // 1. Occupancy total + alarm breakdown (gamma, neutron, gamma+neutron, EML non-threat)
+        if (!streams.occStreams().isEmpty()) {
+            if (supportsCqlCountPushdown(module, streams.occStreams())) {
+                metrics.totalOccupancies = countWithCql(db, streams.occStreams(), start, end, null);
+                if (metrics.totalOccupancies > 0L
+                        && countWithCql(db, streams.occStreams(), start, end, Utils.anyOccupancyAlarmCQL) > 0L) {
+                    metrics.gammaAlarm = countWithCql(db, streams.occStreams(), start, end, Utils.gammaAlarmCQL);
+                    metrics.neutronAlarm = countWithCql(db, streams.occStreams(), start, end, Utils.neutronAlarmCQL);
+                    metrics.gammaNeutronAlarm = countWithCql(db, streams.occStreams(), start, end, Utils.gammaNeutronAlarmCQL);
+                    if (countWithCql(db, streams.occStreams(), start, end, ADJUDICATED_OCCUPANCY_CQL) > 0L) {
+                        metrics.emlSuppressed = countWithCql(db, streams.occStreams(), start, end, EML_NON_THREAT_ALARM_CQL);
+                    }
                 }
-                OccupancyIndices idx = occIndicesCache.computeIfAbsent(
-                        obs.getDataStreamID(), dsId -> resolveOccupancyIndices(db, dsId));
-                DataBlock block = obs.getResult();
-                boolean g = safeBoolean(block, idx.gammaIdx());
-                boolean n = safeBoolean(block, idx.neutronIdx());
-                if (g && n) {
-                    metrics.gammaNeutronAlarm++;
-                } else if (g) {
-                    metrics.gammaAlarm++;
-                } else if (n) {
-                    metrics.neutronAlarm++;
+            } else {
+                metrics.totalOccupancies = countOccupancies(module, db,
+                        buildObsFilter(streams.occStreams(), start, end, null));
+                if (metrics.totalOccupancies > 0L) {
+                    try (Stream<IObsData> stream = db.getObservationStore().select(
+                            buildObsFilter(streams.occStreams(), start, end, Utils.anyOccupancyAlarmCQL))) {
+                        stream.forEach(obs -> {
+                            if (obs == null || obs.getResult() == null) {
+                                return;
+                            }
+                            OccupancyIndices idx = streams.occIndices().getOrDefault(
+                                    obs.getDataStreamID(), new OccupancyIndices(5, 6, 9));
+                            DataBlock block = obs.getResult();
+                            boolean g = safeBoolean(block, idx.gammaIdx());
+                            boolean n = safeBoolean(block, idx.neutronIdx());
+                            if (g && n) {
+                                metrics.gammaNeutronAlarm++;
+                            } else if (g) {
+                                metrics.gammaAlarm++;
+                            } else if (n) {
+                                metrics.neutronAlarm++;
+                            }
+                            if ((g || n) && hasEmlNonThreatMarker(block, idx)) {
+                                metrics.emlSuppressed++;
+                            }
+                        });
+                    }
                 }
-                if ((g || n) && hasEmlNonThreatMarker(block, idx)) {
-                    metrics.emlSuppressed++;
-                }
-            });
+            }
         }
 
-        // 2. Fallback for standalone legacy DEF_EML_ANALYSIS streams when occupancy markers are absent
-        if (metrics.emlSuppressed == 0L) {
-            DataStreamFilter emlDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_EML_ANALYSIS);
-            metrics.emlSuppressed = db.getObservationStore().countMatchingEntries(new ObsFilter.Builder()
-                    .withResultTimeDuring(start, end)
-                    .withDataStreams(emlDsFilter)
-                    .withCQLFilter(Utils.emlSuppressedCQL)
-                    .build());
+        // 2. Fallback for standalone legacy DEF_EML_ANALYSIS streams only when present and occupancy markers are absent
+        if (metrics.emlSuppressed == 0L && !streams.emlStreams().isEmpty()) {
+            if (supportsCqlCountPushdown(module, streams.emlStreams())) {
+                metrics.emlSuppressed = countWithCql(db, streams.emlStreams(), start, end, Utils.emlSuppressedCQL);
+            } else {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(streams.emlStreams(), start, end, Utils.emlSuppressedCQL))) {
+                    stream.forEach(obs -> {
+                        if (obs == null || obs.getResult() == null) {
+                            return;
+                        }
+                        int rIdx = streams.emlResultIdx().getOrDefault(obs.getDataStreamID(), 0);
+                        String res = safeString(obs.getResult(), rIdx);
+                        if ("RELEASE".equalsIgnoreCase(res) || "1".equals(res)) {
+                            metrics.emlSuppressed++;
+                        }
+                    });
+                }
+            }
         }
 
-        // 3. Tamper single pass with CQL predicate pushdown
-        DataStreamFilter tamperDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_TAMPER);
-        metrics.tamper = db.getObservationStore().countMatchingEntries(new ObsFilter.Builder()
-                .withResultTimeDuring(start, end)
-                .withDataStreams(tamperDsFilter)
-                .withCQLFilter(Utils.tamperCQL)
-                .build());
-
-        // 4. Gamma, Neutron & Extended Occupancy faults single pass with CQL pushdown
-        DataStreamFilter faultDsFilter = buildScopedDataStreamFilter(
-                scopedLanes,
-                RADHelper.DEF_GAMMA,
-                RADHelper.DEF_NEUTRON,
-                RADHelper.DEF_ALARM,
-                RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT,
-                RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE);
-        Map<BigId, Integer> alarmIdxCache = new HashMap<>();
-        try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                .withResultTimeDuring(start, end)
-                .withDataStreams(faultDsFilter)
-                .withCQLFilter(Utils.faultCQL)
-                .build())) {
-            stream.forEach(obs -> {
-                if (obs == null || obs.getResult() == null) {
-                    return;
+        // 3. Tamper count with CQL summary-counter pushdown
+        if (!streams.tamperStreams().isEmpty()) {
+            if (supportsCqlCountPushdown(module, streams.tamperStreams())) {
+                metrics.tamper = countWithCql(db, streams.tamperStreams(), start, end, Utils.tamperCQL);
+            } else {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(streams.tamperStreams(), start, end, Utils.tamperCQL))) {
+                    stream.forEach(obs -> {
+                        if (obs == null || obs.getResult() == null) {
+                            return;
+                        }
+                        int tIdx = streams.tamperStatusIdx().getOrDefault(obs.getDataStreamID(), 1);
+                        if (safeBoolean(obs.getResult(), tIdx)) {
+                            metrics.tamper++;
+                        }
+                    });
                 }
-                int alarmIdx = alarmIdxCache.computeIfAbsent(
-                        obs.getDataStreamID(), dsId -> resolveAlarmStateIndex(db, dsId));
-                String state = safeString(obs.getResult(), alarmIdx);
-                classifyFaultState(state, metrics);
-            });
+            }
+        }
+
+        // 4. Gamma, Neutron & Extended Occupancy faults via summary-counter pushdown
+        if (!streams.faultStreams().isEmpty()) {
+            if (supportsCqlCountPushdown(module, streams.faultStreams())) {
+                if (countWithCql(db, streams.faultStreams(), start, end, Utils.faultCQL) > 0L) {
+                    metrics.gammaHighFault = countWithCql(db, streams.faultStreams(), start, end, Utils.gammaHighFaultCQL);
+                    metrics.gammaLowFault = countWithCql(db, streams.faultStreams(), start, end, Utils.gammaLowFaultCQL);
+                    metrics.neutronHighFault = countWithCql(db, streams.faultStreams(), start, end, Utils.neutronFaultCQL);
+                    metrics.extendedOccupancyFault = countWithCql(db, streams.faultStreams(), start, end, Utils.extendedOccupancyFaultCQL);
+                }
+            } else {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(streams.faultStreams(), start, end, Utils.faultCQL))) {
+                    stream.forEach(obs -> {
+                        if (obs == null || obs.getResult() == null) {
+                            return;
+                        }
+                        int alarmIdx = streams.faultStateIdx().getOrDefault(obs.getDataStreamID(), 1);
+                        String state = safeString(obs.getResult(), alarmIdx);
+                        classifyFaultState(state, metrics);
+                    });
+                }
+            }
         }
 
         return metrics;
     }
 
     /**
-     * Single-pass per-lane metrics aggregation across all requested lanes (used by Lane Report).
+     * Per-lane metrics aggregation across all requested lanes (used by Lane Report).
+     * Resolves all target-lane datastreams in one batched {@code DataStreamStore} query
+     * and pushes summary-counter counts on CQL-capable stores.
      */
     public static Map<String, ObservationMetrics> aggregateMetricsByLane(
             OSCARServiceModule module,
@@ -404,261 +463,118 @@ public final class ReportDataAggregator {
         }
 
         IObsSystemDatabase db = getDatabase(module);
-        if (db == null) {
+        if (db == null || db.getObservationStore() == null || db.getDataStreamStore() == null) {
             return perLane;
         }
 
+        Set<String> targetLaneSet = new LinkedHashSet<>(targetLanes);
+        Map<BigId, String> systemToLaneCache = new HashMap<>();
+
         Map<BigId, String> occStreamToLane = new HashMap<>();
+        Map<String, Set<BigId>> occStreamsByLane = new LinkedHashMap<>();
         Map<BigId, OccupancyIndices> occIndices = new HashMap<>();
         Map<BigId, String> emlStreamToLane = new HashMap<>();
+        Map<String, Set<BigId>> emlStreamsByLane = new LinkedHashMap<>();
         Map<BigId, Integer> emlResultIdx = new HashMap<>();
         Map<BigId, String> tamperStreamToLane = new HashMap<>();
+        Map<String, Set<BigId>> tamperStreamsByLane = new LinkedHashMap<>();
         Map<BigId, Integer> tamperStatusIdx = new HashMap<>();
         Map<BigId, String> faultStreamToLane = new HashMap<>();
+        Map<String, Set<BigId>> faultStreamsByLane = new LinkedHashMap<>();
         Map<BigId, Integer> faultStateIdx = new HashMap<>();
 
-        for (String laneUid : targetLanes) {
-            DataStreamFilter laneDsFilter = new DataStreamFilter.Builder()
-                    .withSystems().withUniqueIDs(laneUid).includeMembers(true).done()
-                    .withObservedProperties(
-                            RADHelper.DEF_OCCUPANCY,
-                            RADHelper.DEF_EML_ANALYSIS,
-                            RADHelper.DEF_TAMPER,
-                            RADHelper.DEF_GAMMA,
-                            RADHelper.DEF_NEUTRON,
-                            RADHelper.DEF_ALARM,
-                            RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT,
-                            RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE
-                    )
-                    .build();
-
-            try (var entries = db.getDataStreamStore().selectEntries(laneDsFilter)) {
-                entries.forEach(entry -> {
-                    BigId dsId = entry.getKey().getInternalID();
-                    IDataStreamInfo dsInfo = entry.getValue();
-                    DataComponent struct = dsInfo != null ? dsInfo.getRecordStructure() : null;
-                    if (containsDefinition(struct, RADHelper.DEF_OCCUPANCY)) {
-                        occStreamToLane.put(dsId, laneUid);
-                        occIndices.put(dsId, extractOccupancyIndices(struct));
-                    }
-                    if (containsDefinition(struct, RADHelper.DEF_EML_ANALYSIS)) {
-                        emlStreamToLane.put(dsId, laneUid);
-                        emlResultIdx.put(dsId, findLeadingScalarIndex(struct, c -> "result".equalsIgnoreCase(c.getName()), 0));
-                    }
-                    if (containsDefinition(struct, RADHelper.DEF_TAMPER)) {
-                        tamperStreamToLane.put(dsId, laneUid);
-                        tamperStatusIdx.put(dsId, findLeadingScalarIndex(
-                                struct, c -> RADHelper.DEF_TAMPER.equalsIgnoreCase(c.getDefinition()) || "tamperStatus".equalsIgnoreCase(c.getName()), 1));
-                    }
-                    if (containsDefinition(struct, RADHelper.DEF_GAMMA)
-                            || containsDefinition(struct, RADHelper.DEF_NEUTRON)
-                            || containsDefinition(struct, RADHelper.DEF_ALARM)
-                            || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT)
-                            || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE)) {
-                        faultStreamToLane.put(dsId, laneUid);
-                        faultStateIdx.put(dsId, extractAlarmStateIndex(struct));
-                    }
-                });
-            }
+        DataStreamFilter batchedDsFilter = buildScopedDataStreamFilter(
+                targetLanes.toArray(new String[0]), ALL_REPORT_OBSERVED_PROPERTIES);
+        try (var entries = db.getDataStreamStore().selectEntries(batchedDsFilter)) {
+            entries.forEach(entry -> {
+                BigId dsId = entry.getKey().getInternalID();
+                IDataStreamInfo dsInfo = entry.getValue();
+                if (dsId == null || dsInfo == null) {
+                    return;
+                }
+                String laneUid = resolveTargetLaneUid(db, dsInfo.getSystemID(), targetLaneSet, systemToLaneCache);
+                if (laneUid == null && targetLaneSet.size() == 1) {
+                    laneUid = targetLaneSet.iterator().next();
+                }
+                if (laneUid == null || !perLane.containsKey(laneUid)) {
+                    return;
+                }
+                DataComponent struct = dsInfo.getRecordStructure();
+                if (containsDefinition(struct, RADHelper.DEF_OCCUPANCY)) {
+                    occStreamToLane.put(dsId, laneUid);
+                    occStreamsByLane.computeIfAbsent(laneUid, k -> new LinkedHashSet<>()).add(dsId);
+                    occIndices.put(dsId, extractOccupancyIndices(struct));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_EML_ANALYSIS)) {
+                    emlStreamToLane.put(dsId, laneUid);
+                    emlStreamsByLane.computeIfAbsent(laneUid, k -> new LinkedHashSet<>()).add(dsId);
+                    emlResultIdx.put(dsId, findLeadingScalarIndex(struct, c -> "result".equalsIgnoreCase(c.getName()), 0));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_TAMPER)) {
+                    tamperStreamToLane.put(dsId, laneUid);
+                    tamperStreamsByLane.computeIfAbsent(laneUid, k -> new LinkedHashSet<>()).add(dsId);
+                    tamperStatusIdx.put(dsId, findLeadingScalarIndex(
+                            struct, c -> RADHelper.DEF_TAMPER.equalsIgnoreCase(c.getDefinition()) || "tamperStatus".equalsIgnoreCase(c.getName()), 1));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_GAMMA)
+                        || containsDefinition(struct, RADHelper.DEF_NEUTRON)
+                        || containsDefinition(struct, RADHelper.DEF_ALARM)
+                        || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT)
+                        || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE)) {
+                    faultStreamToLane.put(dsId, laneUid);
+                    faultStreamsByLane.computeIfAbsent(laneUid, k -> new LinkedHashSet<>()).add(dsId);
+                    faultStateIdx.put(dsId, extractAlarmStateIndex(struct));
+                }
+            });
         }
 
-        // 1. Occupancy indexed per-stream totals + single pass over alarming occupancies across all lanes
+        // 1. Occupancy totals + alarm breakdown per lane
         if (!occStreamToLane.isEmpty()) {
-            for (Map.Entry<BigId, String> occDs : occStreamToLane.entrySet()) {
-                ObservationMetrics m = perLane.get(occDs.getValue());
-                if (m != null) {
-                    m.totalOccupancies += countOccupancies(module, db, new ObsFilter.Builder()
-                            .withResultTimeDuring(start, end)
-                            .withDataStreams(occDs.getKey())
-                            .build());
+            if (supportsCqlCountPushdown(module, occStreamToLane.keySet())) {
+                for (Map.Entry<String, Set<BigId>> laneEntry : occStreamsByLane.entrySet()) {
+                    ObservationMetrics m = perLane.get(laneEntry.getKey());
+                    if (m != null) {
+                        m.totalOccupancies = countWithCql(db, laneEntry.getValue(), start, end, null);
+                    }
                 }
-            }
-
-            try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                    .withResultTimeDuring(start, end)
-                    .withDataStreams(occStreamToLane.keySet())
-                    .withCQLFilter(Utils.anyOccupancyAlarmCQL)
-                    .build())) {
-                stream.forEach(obs -> {
-                    if (obs == null || obs.getResult() == null) {
-                        return;
-                    }
-                    String laneUid = occStreamToLane.get(obs.getDataStreamID());
-                    ObservationMetrics m = perLane.get(laneUid);
-                    if (m == null) {
-                        return;
-                    }
-                    OccupancyIndices idx = occIndices.getOrDefault(obs.getDataStreamID(), new OccupancyIndices(5, 6, 9));
-                    DataBlock block = obs.getResult();
-                    boolean g = safeBoolean(block, idx.gammaIdx());
-                    boolean n = safeBoolean(block, idx.neutronIdx());
-                    if (g && n) {
-                        m.gammaNeutronAlarm++;
-                    } else if (g) {
-                        m.gammaAlarm++;
-                    } else if (n) {
-                        m.neutronAlarm++;
-                    }
-                    if ((g || n) && hasEmlNonThreatMarker(block, idx)) {
-                        m.emlSuppressed++;
-                    }
-                });
-            }
-        }
-
-        // 2. Legacy EML Suppressed fallback across lanes that have standalone DEF_EML_ANALYSIS streams
-        if (!emlStreamToLane.isEmpty()) {
-            Set<String> lanesAlreadyWithOccEml = new java.util.HashSet<>();
-            for (Map.Entry<String, ObservationMetrics> e : perLane.entrySet()) {
-                if (e.getValue().emlSuppressed > 0L) {
-                    lanesAlreadyWithOccEml.add(e.getKey());
-                }
-            }
-            try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                    .withResultTimeDuring(start, end)
-                    .withDataStreams(emlStreamToLane.keySet())
-                    .withCQLFilter(Utils.emlSuppressedCQL)
-                    .build())) {
-                stream.forEach(obs -> {
-                    if (obs == null || obs.getResult() == null) {
-                        return;
-                    }
-                    String laneUid = emlStreamToLane.get(obs.getDataStreamID());
-                    if (lanesAlreadyWithOccEml.contains(laneUid)) {
-                        return;
-                    }
-                    ObservationMetrics m = perLane.get(laneUid);
-                    if (m != null) {
-                        int rIdx = emlResultIdx.getOrDefault(obs.getDataStreamID(), 0);
-                        String res = safeString(obs.getResult(), rIdx);
-                        if ("RELEASE".equalsIgnoreCase(res) || "1".equals(res)) {
-                            m.emlSuppressed++;
+                if (countWithCql(db, occStreamToLane.keySet(), start, end, Utils.anyOccupancyAlarmCQL) > 0L) {
+                    for (Map.Entry<String, Set<BigId>> laneEntry : occStreamsByLane.entrySet()) {
+                        ObservationMetrics m = perLane.get(laneEntry.getKey());
+                        Set<BigId> laneOccStreams = laneEntry.getValue();
+                        if (m == null || m.totalOccupancies == 0L || laneOccStreams.isEmpty()) {
+                            continue;
                         }
-                    }
-                });
-            }
-        }
-
-        // 3. Tamper pass across all target lanes combined
-        if (!tamperStreamToLane.isEmpty()) {
-            try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                    .withResultTimeDuring(start, end)
-                    .withDataStreams(tamperStreamToLane.keySet())
-                    .withCQLFilter(Utils.tamperCQL)
-                    .build())) {
-                stream.forEach(obs -> {
-                    if (obs == null || obs.getResult() == null) {
-                        return;
-                    }
-                    String laneUid = tamperStreamToLane.get(obs.getDataStreamID());
-                    ObservationMetrics m = perLane.get(laneUid);
-                    if (m != null) {
-                        int tIdx = tamperStatusIdx.getOrDefault(obs.getDataStreamID(), 1);
-                        if (safeBoolean(obs.getResult(), tIdx)) {
-                            m.tamper++;
-                        }
-                    }
-                });
-            }
-        }
-
-        // 4. Fault pass across all target lanes combined
-        if (!faultStreamToLane.isEmpty()) {
-            try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                    .withResultTimeDuring(start, end)
-                    .withDataStreams(faultStreamToLane.keySet())
-                    .withCQLFilter(Utils.faultCQL)
-                    .build())) {
-                stream.forEach(obs -> {
-                    if (obs == null || obs.getResult() == null) {
-                        return;
-                    }
-                    String laneUid = faultStreamToLane.get(obs.getDataStreamID());
-                    ObservationMetrics m = perLane.get(laneUid);
-                    if (m != null) {
-                        int aIdx = faultStateIdx.getOrDefault(obs.getDataStreamID(), 1);
-                        String state = safeString(obs.getResult(), aIdx);
-                        classifyFaultState(state, m);
-                    }
-                });
-            }
-        }
-
-        return perLane;
-    }
-
-    /**
-     * Single-pass daily UTC calendar-day aggregation for Event Report (ALARMS, ALARMS_OCCUPANCIES, SOH).
-     */
-    public static Map<String, ObservationMetrics> aggregateDailyEventMetrics(
-            OSCARServiceModule module,
-            String laneUIDs,
-            Instant start,
-            Instant end,
-            EventReportType eventType
-    ) {
-        Map<LocalDate, ObservationMetrics> byUtcDate = seedUtcDayBuckets(start, end);
-        IObsSystemDatabase db = getDatabase(module);
-        if (db != null) {
-            String[] scopedLanes = Utils.parseLaneUIDs(laneUIDs);
-            if (eventType == EventReportType.ALARMS || eventType == EventReportType.ALARMS_OCCUPANCIES) {
-                boolean includeAllOccupancies = (eventType == EventReportType.ALARMS_OCCUPANCIES);
-                DataStreamFilter occDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_OCCUPANCY);
-
-                if (includeAllOccupancies && start != null && end != null) {
-                    for (Map.Entry<LocalDate, ObservationMetrics> dayEntry : byUtcDate.entrySet()) {
-                        LocalDate day = dayEntry.getKey();
-                        Instant bucketMin = day.atStartOfDay(ZoneOffset.UTC).toInstant();
-                        if (bucketMin.isBefore(start)) {
-                            bucketMin = start;
-                        }
-                        Instant bucketMax = day.plusDays(1L).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1L);
-                        if (bucketMax.isAfter(end)) {
-                            bucketMax = end;
-                        }
-                        if (!bucketMin.isAfter(bucketMax)) {
-                            dayEntry.getValue().totalOccupancies += countOccupancies(
-                                    module,
-                                    db,
-                                    new ObsFilter.Builder()
-                                            .withResultTimeDuring(bucketMin, bucketMax)
-                                            .withDataStreams(occDsFilter)
-                                            .build()
-                            );
-                        }
-                    }
-                    LocalDate endDay = LocalDate.ofInstant(end, ZoneOffset.UTC);
-                    if (end.isAfter(start) && end.equals(endDay.atStartOfDay(ZoneOffset.UTC).toInstant())) {
-                        long exactBoundaryCount = countOccupancies(
-                                module,
-                                db,
-                                new ObsFilter.Builder()
-                                        .withResultTimeDuring(end, end)
-                                        .withDataStreams(occDsFilter)
-                                        .build()
-                        );
-                        if (exactBoundaryCount > 0L) {
-                            byUtcDate.computeIfAbsent(endDay, d -> new ObservationMetrics()).totalOccupancies += exactBoundaryCount;
+                        if (countWithCql(db, laneOccStreams, start, end, Utils.anyOccupancyAlarmCQL) > 0L) {
+                            m.gammaAlarm = countWithCql(db, laneOccStreams, start, end, Utils.gammaAlarmCQL);
+                            m.neutronAlarm = countWithCql(db, laneOccStreams, start, end, Utils.neutronAlarmCQL);
+                            m.gammaNeutronAlarm = countWithCql(db, laneOccStreams, start, end, Utils.gammaNeutronAlarmCQL);
+                            if (countWithCql(db, laneOccStreams, start, end, ADJUDICATED_OCCUPANCY_CQL) > 0L) {
+                                m.emlSuppressed = countWithCql(db, laneOccStreams, start, end, EML_NON_THREAT_ALARM_CQL);
+                            }
                         }
                     }
                 }
+            } else {
+                for (Map.Entry<BigId, String> occDs : occStreamToLane.entrySet()) {
+                    ObservationMetrics m = perLane.get(occDs.getValue());
+                    if (m != null) {
+                        m.totalOccupancies += countOccupancies(module, db,
+                                buildObsFilter(Set.of(occDs.getKey()), start, end, null));
+                    }
+                }
 
-                long occEmlSuppressedTotal = 0L;
-                long[] occEmlHolder = {0L};
-                Map<BigId, OccupancyIndices> occIndicesCache = new HashMap<>();
-                try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                        .withResultTimeDuring(start, end)
-                        .withDataStreams(occDsFilter)
-                        .withCQLFilter(Utils.anyOccupancyAlarmCQL)
-                        .build())) {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(occStreamToLane.keySet(), start, end, Utils.anyOccupancyAlarmCQL))) {
                     stream.forEach(obs -> {
-                        if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                        if (obs == null || obs.getResult() == null) {
                             return;
                         }
-                        LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
-                        ObservationMetrics m = byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics());
-                        OccupancyIndices idx = occIndicesCache.computeIfAbsent(
-                                obs.getDataStreamID(), dsId -> resolveOccupancyIndices(db, dsId));
+                        String laneUid = occStreamToLane.get(obs.getDataStreamID());
+                        ObservationMetrics m = perLane.get(laneUid);
+                        if (m == null) {
+                            return;
+                        }
+                        OccupancyIndices idx = occIndices.getOrDefault(obs.getDataStreamID(), new OccupancyIndices(5, 6, 9));
                         DataBlock block = obs.getResult();
                         boolean g = safeBoolean(block, idx.gammaIdx());
                         boolean n = safeBoolean(block, idx.neutronIdx());
@@ -671,83 +587,286 @@ public final class ReportDataAggregator {
                         }
                         if ((g || n) && hasEmlNonThreatMarker(block, idx)) {
                             m.emlSuppressed++;
-                            occEmlHolder[0]++;
                         }
                     });
                 }
-                occEmlSuppressedTotal = occEmlHolder[0];
+            }
+        }
 
-                if (occEmlSuppressedTotal == 0L) {
-                    DataStreamFilter emlDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_EML_ANALYSIS);
-                    Map<BigId, Integer> emlIdxCache = new HashMap<>();
-                    try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                            .withResultTimeDuring(start, end)
-                            .withDataStreams(emlDsFilter)
-                            .withCQLFilter(Utils.emlSuppressedCQL)
-                            .build())) {
+        // 2. Legacy EML Suppressed fallback across lanes that have standalone DEF_EML_ANALYSIS streams
+        if (!emlStreamToLane.isEmpty()) {
+            Set<String> lanesAlreadyWithOccEml = new HashSet<>();
+            for (Map.Entry<String, ObservationMetrics> e : perLane.entrySet()) {
+                if (e.getValue().emlSuppressed > 0L) {
+                    lanesAlreadyWithOccEml.add(e.getKey());
+                }
+            }
+            if (supportsCqlCountPushdown(module, emlStreamToLane.keySet())) {
+                for (Map.Entry<String, Set<BigId>> laneEntry : emlStreamsByLane.entrySet()) {
+                    String laneUid = laneEntry.getKey();
+                    if (lanesAlreadyWithOccEml.contains(laneUid)) {
+                        continue;
+                    }
+                    ObservationMetrics m = perLane.get(laneUid);
+                    if (m != null) {
+                        m.emlSuppressed = countWithCql(db, laneEntry.getValue(), start, end, Utils.emlSuppressedCQL);
+                    }
+                }
+            } else {
+                Set<BigId> fallbackEmlStreams = new LinkedHashSet<>();
+                for (Map.Entry<BigId, String> e : emlStreamToLane.entrySet()) {
+                    if (!lanesAlreadyWithOccEml.contains(e.getValue())) {
+                        fallbackEmlStreams.add(e.getKey());
+                    }
+                }
+                if (!fallbackEmlStreams.isEmpty()) {
+                    try (Stream<IObsData> stream = db.getObservationStore().select(
+                            buildObsFilter(fallbackEmlStreams, start, end, Utils.emlSuppressedCQL))) {
                         stream.forEach(obs -> {
-                            if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                            if (obs == null || obs.getResult() == null) {
                                 return;
                             }
-                            int rIdx = emlIdxCache.computeIfAbsent(obs.getDataStreamID(), dsId -> {
-                                DataComponent s = getRecordStructure(db, dsId);
-                                return findLeadingScalarIndex(s, c -> "result".equalsIgnoreCase(c.getName()), 0);
-                            });
-                            String res = safeString(obs.getResult(), rIdx);
-                            if ("RELEASE".equalsIgnoreCase(res) || "1".equals(res)) {
-                                LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
-                                byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()).emlSuppressed++;
+                            String laneUid = emlStreamToLane.get(obs.getDataStreamID());
+                            if (lanesAlreadyWithOccEml.contains(laneUid)) {
+                                return;
+                            }
+                            ObservationMetrics m = perLane.get(laneUid);
+                            if (m != null) {
+                                int rIdx = emlResultIdx.getOrDefault(obs.getDataStreamID(), 0);
+                                String res = safeString(obs.getResult(), rIdx);
+                                if ("RELEASE".equalsIgnoreCase(res) || "1".equals(res)) {
+                                    m.emlSuppressed++;
+                                }
                             }
                         });
                     }
                 }
-            } else if (eventType == EventReportType.SOH) {
-                DataStreamFilter faultDsFilter = buildScopedDataStreamFilter(
-                        scopedLanes,
-                        RADHelper.DEF_GAMMA,
-                        RADHelper.DEF_NEUTRON,
-                        RADHelper.DEF_ALARM,
-                        RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT,
-                        RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE);
-                Map<BigId, Integer> alarmIdxCache = new HashMap<>();
-                try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                        .withResultTimeDuring(start, end)
-                        .withDataStreams(faultDsFilter)
-                        .withCQLFilter(Utils.faultCQL)
-                        .build())) {
+            }
+        }
+
+        // 3. Tamper counts across target lanes
+        if (!tamperStreamToLane.isEmpty()) {
+            if (supportsCqlCountPushdown(module, tamperStreamToLane.keySet())) {
+                if (countWithCql(db, tamperStreamToLane.keySet(), start, end, Utils.tamperCQL) > 0L) {
+                    for (Map.Entry<String, Set<BigId>> laneEntry : tamperStreamsByLane.entrySet()) {
+                        ObservationMetrics m = perLane.get(laneEntry.getKey());
+                        if (m != null) {
+                            m.tamper = countWithCql(db, laneEntry.getValue(), start, end, Utils.tamperCQL);
+                        }
+                    }
+                }
+            } else {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(tamperStreamToLane.keySet(), start, end, Utils.tamperCQL))) {
                     stream.forEach(obs -> {
-                        if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                        if (obs == null || obs.getResult() == null) {
                             return;
                         }
-                        int aIdx = alarmIdxCache.computeIfAbsent(
-                                obs.getDataStreamID(), dsId -> resolveAlarmStateIndex(db, dsId));
-                        String state = safeString(obs.getResult(), aIdx);
-                        LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
-                        classifyFaultState(state, byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()));
+                        String laneUid = tamperStreamToLane.get(obs.getDataStreamID());
+                        ObservationMetrics m = perLane.get(laneUid);
+                        if (m != null) {
+                            int tIdx = tamperStatusIdx.getOrDefault(obs.getDataStreamID(), 1);
+                            if (safeBoolean(obs.getResult(), tIdx)) {
+                                m.tamper++;
+                            }
+                        }
                     });
                 }
+            }
+        }
 
-                DataStreamFilter tamperDsFilter = buildScopedDataStreamFilter(scopedLanes, RADHelper.DEF_TAMPER);
-                Map<BigId, Integer> tamperIdxCache = new HashMap<>();
-                try (Stream<IObsData> stream = db.getObservationStore().select(new ObsFilter.Builder()
-                        .withResultTimeDuring(start, end)
-                        .withDataStreams(tamperDsFilter)
-                        .withCQLFilter(Utils.tamperCQL)
-                        .build())) {
+        // 4. Fault counts across target lanes
+        if (!faultStreamToLane.isEmpty()) {
+            if (supportsCqlCountPushdown(module, faultStreamToLane.keySet())) {
+                if (countWithCql(db, faultStreamToLane.keySet(), start, end, Utils.faultCQL) > 0L) {
+                    for (Map.Entry<String, Set<BigId>> laneEntry : faultStreamsByLane.entrySet()) {
+                        ObservationMetrics m = perLane.get(laneEntry.getKey());
+                        Set<BigId> laneFaultStreams = laneEntry.getValue();
+                        if (m == null || laneFaultStreams.isEmpty()) {
+                            continue;
+                        }
+                        if (countWithCql(db, laneFaultStreams, start, end, Utils.faultCQL) > 0L) {
+                            m.gammaHighFault = countWithCql(db, laneFaultStreams, start, end, Utils.gammaHighFaultCQL);
+                            m.gammaLowFault = countWithCql(db, laneFaultStreams, start, end, Utils.gammaLowFaultCQL);
+                            m.neutronHighFault = countWithCql(db, laneFaultStreams, start, end, Utils.neutronFaultCQL);
+                            m.extendedOccupancyFault = countWithCql(db, laneFaultStreams, start, end, Utils.extendedOccupancyFaultCQL);
+                        }
+                    }
+                }
+            } else {
+                try (Stream<IObsData> stream = db.getObservationStore().select(
+                        buildObsFilter(faultStreamToLane.keySet(), start, end, Utils.faultCQL))) {
                     stream.forEach(obs -> {
-                        if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                        if (obs == null || obs.getResult() == null) {
                             return;
                         }
-                        int tIdx = tamperIdxCache.computeIfAbsent(obs.getDataStreamID(), dsId -> {
-                            DataComponent s = getRecordStructure(db, dsId);
-                            return findLeadingScalarIndex(
-                                    s, c -> RADHelper.DEF_TAMPER.equalsIgnoreCase(c.getDefinition()) || "tamperStatus".equalsIgnoreCase(c.getName()), 1);
-                        });
-                        if (safeBoolean(obs.getResult(), tIdx)) {
-                            LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
-                            byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()).tamper++;
+                        String laneUid = faultStreamToLane.get(obs.getDataStreamID());
+                        ObservationMetrics m = perLane.get(laneUid);
+                        if (m != null) {
+                            int aIdx = faultStateIdx.getOrDefault(obs.getDataStreamID(), 1);
+                            String state = safeString(obs.getResult(), aIdx);
+                            classifyFaultState(state, m);
                         }
                     });
+                }
+            }
+        }
+
+        return perLane;
+    }
+
+    /**
+     * Daily UTC calendar-day aggregation for Event Report (ALARMS, ALARMS_OCCUPANCIES, SOH).
+     * Resolves scoped datastreams once and uses whole-window summary pre-checks on CQL-capable
+     * stores to skip empty alarm/fault/tamper/occupancy scans cleanly.
+     */
+    public static Map<String, ObservationMetrics> aggregateDailyEventMetrics(
+            OSCARServiceModule module,
+            String laneUIDs,
+            Instant start,
+            Instant end,
+            EventReportType eventType
+    ) {
+        Map<LocalDate, ObservationMetrics> byUtcDate = seedUtcDayBuckets(start, end);
+        IObsSystemDatabase db = getDatabase(module);
+        if (db != null && db.getObservationStore() != null) {
+            String[] scopedLanes = Utils.parseLaneUIDs(laneUIDs);
+            ScopedReportStreams streams = resolveScopedReportStreams(db, scopedLanes);
+            if (eventType == EventReportType.ALARMS || eventType == EventReportType.ALARMS_OCCUPANCIES) {
+                boolean includeAllOccupancies = (eventType == EventReportType.ALARMS_OCCUPANCIES);
+                Set<BigId> occStreams = streams.occStreams();
+                boolean occCqlPushdown = !occStreams.isEmpty() && supportsCqlCountPushdown(module, occStreams);
+
+                if (includeAllOccupancies && start != null && end != null && !occStreams.isEmpty()) {
+                    boolean hasAnyOccupancies = !occCqlPushdown
+                            || countWithCql(db, occStreams, start, end, null) > 0L;
+                    if (hasAnyOccupancies) {
+                        for (Map.Entry<LocalDate, ObservationMetrics> dayEntry : byUtcDate.entrySet()) {
+                            LocalDate day = dayEntry.getKey();
+                            Instant bucketMin = day.atStartOfDay(ZoneOffset.UTC).toInstant();
+                            if (bucketMin.isBefore(start)) {
+                                bucketMin = start;
+                            }
+                            Instant bucketMax = day.plusDays(1L).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1L);
+                            if (bucketMax.isAfter(end)) {
+                                bucketMax = end;
+                            }
+                            if (!bucketMin.isAfter(bucketMax)) {
+                                dayEntry.getValue().totalOccupancies += countOccupancies(
+                                        module,
+                                        db,
+                                        buildObsFilter(occStreams, bucketMin, bucketMax, null)
+                                );
+                            }
+                        }
+                        LocalDate endDay = LocalDate.ofInstant(end, ZoneOffset.UTC);
+                        if (end.isAfter(start) && end.equals(endDay.atStartOfDay(ZoneOffset.UTC).toInstant())) {
+                            long exactBoundaryCount = countOccupancies(
+                                    module,
+                                    db,
+                                    buildObsFilter(occStreams, end, end, null)
+                            );
+                            if (exactBoundaryCount > 0L) {
+                                byUtcDate.computeIfAbsent(endDay, d -> new ObservationMetrics()).totalOccupancies += exactBoundaryCount;
+                            }
+                        }
+                    }
+                }
+
+                long occEmlSuppressedTotal = 0L;
+                if (!occStreams.isEmpty()) {
+                    boolean hasWindowAlarms = !occCqlPushdown
+                            || countWithCql(db, occStreams, start, end, Utils.anyOccupancyAlarmCQL) > 0L;
+                    if (hasWindowAlarms) {
+                        long[] occEmlHolder = {0L};
+                        try (Stream<IObsData> stream = db.getObservationStore().select(
+                                buildObsFilter(occStreams, start, end, Utils.anyOccupancyAlarmCQL))) {
+                            stream.forEach(obs -> {
+                                if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                                    return;
+                                }
+                                LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
+                                ObservationMetrics m = byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics());
+                                OccupancyIndices idx = streams.occIndices().getOrDefault(
+                                        obs.getDataStreamID(), new OccupancyIndices(5, 6, 9));
+                                DataBlock block = obs.getResult();
+                                boolean g = safeBoolean(block, idx.gammaIdx());
+                                boolean n = safeBoolean(block, idx.neutronIdx());
+                                if (g && n) {
+                                    m.gammaNeutronAlarm++;
+                                } else if (g) {
+                                    m.gammaAlarm++;
+                                } else if (n) {
+                                    m.neutronAlarm++;
+                                }
+                                if ((g || n) && hasEmlNonThreatMarker(block, idx)) {
+                                    m.emlSuppressed++;
+                                    occEmlHolder[0]++;
+                                }
+                            });
+                        }
+                        occEmlSuppressedTotal = occEmlHolder[0];
+                    }
+                }
+
+                if (occEmlSuppressedTotal == 0L && !streams.emlStreams().isEmpty()) {
+                    boolean hasWindowEml = !supportsCqlCountPushdown(module, streams.emlStreams())
+                            || countWithCql(db, streams.emlStreams(), start, end, Utils.emlSuppressedCQL) > 0L;
+                    if (hasWindowEml) {
+                        try (Stream<IObsData> stream = db.getObservationStore().select(
+                                buildObsFilter(streams.emlStreams(), start, end, Utils.emlSuppressedCQL))) {
+                            stream.forEach(obs -> {
+                                if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                                    return;
+                                }
+                                int rIdx = streams.emlResultIdx().getOrDefault(obs.getDataStreamID(), 0);
+                                String res = safeString(obs.getResult(), rIdx);
+                                if ("RELEASE".equalsIgnoreCase(res) || "1".equals(res)) {
+                                    LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
+                                    byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()).emlSuppressed++;
+                                }
+                            });
+                        }
+                    }
+                }
+            } else if (eventType == EventReportType.SOH) {
+                if (!streams.faultStreams().isEmpty()) {
+                    boolean hasWindowFaults = !supportsCqlCountPushdown(module, streams.faultStreams())
+                            || countWithCql(db, streams.faultStreams(), start, end, Utils.faultCQL) > 0L;
+                    if (hasWindowFaults) {
+                        try (Stream<IObsData> stream = db.getObservationStore().select(
+                                buildObsFilter(streams.faultStreams(), start, end, Utils.faultCQL))) {
+                            stream.forEach(obs -> {
+                                if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                                    return;
+                                }
+                                int aIdx = streams.faultStateIdx().getOrDefault(obs.getDataStreamID(), 1);
+                                String state = safeString(obs.getResult(), aIdx);
+                                LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
+                                classifyFaultState(state, byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()));
+                            });
+                        }
+                    }
+                }
+
+                if (!streams.tamperStreams().isEmpty()) {
+                    boolean hasWindowTamper = !supportsCqlCountPushdown(module, streams.tamperStreams())
+                            || countWithCql(db, streams.tamperStreams(), start, end, Utils.tamperCQL) > 0L;
+                    if (hasWindowTamper) {
+                        try (Stream<IObsData> stream = db.getObservationStore().select(
+                                buildObsFilter(streams.tamperStreams(), start, end, Utils.tamperCQL))) {
+                            stream.forEach(obs -> {
+                                if (obs == null || obs.getResult() == null || obs.getResultTime() == null) {
+                                    return;
+                                }
+                                int tIdx = streams.tamperStatusIdx().getOrDefault(obs.getDataStreamID(), 1);
+                                if (safeBoolean(obs.getResult(), tIdx)) {
+                                    LocalDate day = LocalDate.ofInstant(obs.getResultTime(), ZoneOffset.UTC);
+                                    byUtcDate.computeIfAbsent(day, d -> new ObservationMetrics()).tamper++;
+                                }
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -1079,6 +1198,223 @@ public final class ReportDataAggregator {
             default -> {
                 // Non-fault foreground states ignored
             }
+        }
+    }
+
+    private record ScopedReportStreams(
+            Set<BigId> occStreams,
+            Map<BigId, OccupancyIndices> occIndices,
+            Set<BigId> emlStreams,
+            Map<BigId, Integer> emlResultIdx,
+            Set<BigId> tamperStreams,
+            Map<BigId, Integer> tamperStatusIdx,
+            Set<BigId> faultStreams,
+            Map<BigId, Integer> faultStateIdx
+    ) {}
+
+    private static ScopedReportStreams resolveScopedReportStreams(IObsSystemDatabase db, String[] scopedLanes) {
+        Set<BigId> occStreams = new LinkedHashSet<>();
+        Map<BigId, OccupancyIndices> occIndices = new HashMap<>();
+        Set<BigId> emlStreams = new LinkedHashSet<>();
+        Map<BigId, Integer> emlResultIdx = new HashMap<>();
+        Set<BigId> tamperStreams = new LinkedHashSet<>();
+        Map<BigId, Integer> tamperStatusIdx = new HashMap<>();
+        Set<BigId> faultStreams = new LinkedHashSet<>();
+        Map<BigId, Integer> faultStateIdx = new HashMap<>();
+
+        if (db == null || db.getDataStreamStore() == null) {
+            return new ScopedReportStreams(
+                    occStreams, occIndices, emlStreams, emlResultIdx,
+                    tamperStreams, tamperStatusIdx, faultStreams, faultStateIdx);
+        }
+
+        DataStreamFilter allFilter = buildScopedDataStreamFilter(scopedLanes, ALL_REPORT_OBSERVED_PROPERTIES);
+        try (var entries = db.getDataStreamStore().selectEntries(allFilter)) {
+            entries.forEach(entry -> {
+                BigId dsId = entry.getKey().getInternalID();
+                IDataStreamInfo dsInfo = entry.getValue();
+                if (dsId == null || dsInfo == null) {
+                    return;
+                }
+                DataComponent struct = dsInfo.getRecordStructure();
+                if (containsDefinition(struct, RADHelper.DEF_OCCUPANCY)) {
+                    occStreams.add(dsId);
+                    occIndices.put(dsId, extractOccupancyIndices(struct));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_EML_ANALYSIS)) {
+                    emlStreams.add(dsId);
+                    emlResultIdx.put(dsId, findLeadingScalarIndex(struct, c -> "result".equalsIgnoreCase(c.getName()), 0));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_TAMPER)) {
+                    tamperStreams.add(dsId);
+                    tamperStatusIdx.put(dsId, findLeadingScalarIndex(
+                            struct, c -> RADHelper.DEF_TAMPER.equalsIgnoreCase(c.getDefinition()) || "tamperStatus".equalsIgnoreCase(c.getName()), 1));
+                }
+                if (containsDefinition(struct, RADHelper.DEF_GAMMA)
+                        || containsDefinition(struct, RADHelper.DEF_NEUTRON)
+                        || containsDefinition(struct, RADHelper.DEF_ALARM)
+                        || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_FAULT)
+                        || containsDefinition(struct, RADHelper.DEF_EXTENDED_OCCUPANCY_ALARM_STATE)) {
+                    faultStreams.add(dsId);
+                    faultStateIdx.put(dsId, extractAlarmStateIndex(struct));
+                }
+            });
+        }
+        return new ScopedReportStreams(
+                occStreams, occIndices, emlStreams, emlResultIdx,
+                tamperStreams, tamperStatusIdx, faultStreams, faultStateIdx);
+    }
+
+    private static ObsFilter buildObsFilter(Collection<BigId> streamIds, Instant start, Instant end, String cql) {
+        ObsFilter.Builder builder = new ObsFilter.Builder()
+                .withDataStreams(streamIds);
+        if (start != null && end != null) {
+            builder.withResultTimeDuring(start, end);
+        }
+        if (cql != null && !cql.isBlank()) {
+            builder.withCQLFilter(cql);
+        }
+        return builder.build();
+    }
+
+    private static long countWithCql(
+            IObsSystemDatabase db,
+            Collection<BigId> streamIds,
+            Instant start,
+            Instant end,
+            String cql
+    ) {
+        if (db == null || db.getObservationStore() == null || streamIds == null || streamIds.isEmpty()) {
+            return 0L;
+        }
+        return db.getObservationStore().countMatchingEntries(buildObsFilter(streamIds, start, end, cql));
+    }
+
+    static boolean supportsCqlCountPushdown(OSCARServiceModule module, Collection<BigId> streamIds) {
+        if (module == null || module.getParentHub() == null || module.getParentHub().getDatabaseRegistry() == null) {
+            return false;
+        }
+        var obsDatabases = module.getParentHub().getDatabaseRegistry().getObsSystemDatabases();
+        if (obsDatabases == null || obsDatabases.isEmpty()) {
+            return false;
+        }
+        Map<Integer, IObsStore> storeByScope = new HashMap<>();
+        for (var database : obsDatabases) {
+            if (database != null && database.getObservationStore() != null && database.getDatabaseNum() != null) {
+                storeByScope.put(database.getDatabaseNum(), database.getObservationStore());
+            }
+        }
+        if (streamIds != null && !streamIds.isEmpty() && !storeByScope.isEmpty()) {
+            boolean matchedAnyScope = false;
+            Set<Integer> seenScopes = new HashSet<>();
+            for (BigId id : streamIds) {
+                if (id == null) {
+                    continue;
+                }
+                int scope = id.getScope();
+                if (!seenScopes.add(scope)) {
+                    continue;
+                }
+                IObsStore scopedStore = storeByScope.get(scope);
+                if (scopedStore != null) {
+                    matchedAnyScope = true;
+                    if (!isCqlCapableObsStore(scopedStore)) {
+                        return false;
+                    }
+                }
+            }
+            if (matchedAnyScope) {
+                return true;
+            }
+        }
+        boolean checkedAny = false;
+        for (var database : obsDatabases) {
+            if (database != null && database.getObservationStore() != null) {
+                checkedAny = true;
+                if (!isCqlCapableObsStore(database.getObservationStore())) {
+                    return false;
+                }
+            }
+        }
+        return checkedAny;
+    }
+
+    private static boolean isCqlCapableObsStore(IObsStore store) {
+        if (store == null) {
+            return false;
+        }
+        String fqcn = store.getClass().getName();
+        return fqcn.startsWith("org.sensorhub.impl.datastore.postgis.")
+                || fqcn.contains("Postgis")
+                || fqcn.contains("Tiered");
+    }
+
+    private static String resolveTargetLaneUid(
+            IObsSystemDatabase db,
+            FeatureId sysId,
+            Set<String> targetLaneSet,
+            Map<BigId, String> systemToLaneCache
+    ) {
+        if (sysId == null) {
+            return null;
+        }
+        String directUid = sysId.getUniqueID();
+        if (directUid != null && targetLaneSet.contains(directUid)) {
+            if (sysId.getInternalID() != null && !BigId.NONE.equals(sysId.getInternalID())) {
+                systemToLaneCache.put(sysId.getInternalID(), directUid);
+            }
+            return directUid;
+        }
+        BigId internalId = sysId.getInternalID();
+        if (internalId == null || BigId.NONE.equals(internalId) || db.getSystemDescStore() == null) {
+            return null;
+        }
+        if (systemToLaneCache.containsKey(internalId)) {
+            return systemToLaneCache.get(internalId);
+        }
+        List<BigId> visited = new ArrayList<>(4);
+        BigId cur = internalId;
+        String resolved = null;
+        for (int depth = 0; depth < 8 && cur != null && !BigId.NONE.equals(cur); depth++) {
+            if (systemToLaneCache.containsKey(cur)) {
+                resolved = systemToLaneCache.get(cur);
+                break;
+            }
+            visited.add(cur);
+            String curUid = resolveSystemUidByInternalId(db, cur);
+            if (curUid != null && targetLaneSet.contains(curUid)) {
+                resolved = curUid;
+                break;
+            }
+            BigId parent = db.getSystemDescStore().getParent(cur);
+            if (parent == null || parent.equals(cur) || BigId.NONE.equals(parent)) {
+                break;
+            }
+            cur = parent;
+        }
+        for (BigId id : visited) {
+            systemToLaneCache.put(id, resolved);
+        }
+        return resolved;
+    }
+
+    private static String resolveSystemUidByInternalId(IObsSystemDatabase db, BigId systemId) {
+        if (db == null || db.getSystemDescStore() == null || systemId == null) {
+            return null;
+        }
+        var current = db.getSystemDescStore().getCurrentVersion(systemId);
+        if (current != null && current.getUniqueIdentifier() != null && !current.getUniqueIdentifier().isBlank()) {
+            return current.getUniqueIdentifier();
+        }
+        try (var historical = db.getSystemDescStore().select(
+                new SystemFilter.Builder().withInternalIDs(systemId).withAllVersions().withLimit(1).build())) {
+            return historical
+                    .map(sys -> sys.getUniqueIdentifier())
+                    .filter(uid -> uid != null && !uid.isBlank())
+                    .findFirst()
+                    .orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 

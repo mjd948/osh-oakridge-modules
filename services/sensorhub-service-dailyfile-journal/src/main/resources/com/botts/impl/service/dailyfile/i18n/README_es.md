@@ -18,8 +18,9 @@ El **Servicio de diario duradero de archivos diarios OSCAR** registra los mensaj
 - **Directorio de publicación (`Publication Directory`)**: Subcarpeta donde se publican los archivos CSV diarios y sus archivos `.manifest.json`.
 - **Zona horaria del archivo diario (`Daily File Time Zone`)**: Zona horaria IANA (por ejemplo, `UTC` o `America/New_York`) utilizada para el corte de medianoche.
 - **Modo de observación de archivo diario (`Daily File Observation Mode`)**:
-  - `NONE` *(recomendado con `PARQUET_PRIMARY`)*: Escribe el diario binario y los archivos CSV diarios directamente sin duplicar observaciones `dailyFile` en la base de datos.
-  - `LATEST` / `FULL`: Publica observaciones de compatibilidad en la base de datos y limpia automáticamente los días completados y verificados por manifiesto.
+  - `LATEST` *(valor predeterminado recomendado en OSCAR 4.0 con `PARQUET_PRIMARY` y `liveOnlyOutputNames: ["dailyFile"]`)*: Transmite mensajes `dailyFile` en directo mediante ConSys MQTT mientras escribe directamente en el diario binario CRC32C y el CSV/manifiesto de medianoche sin duplicar filas en PostgreSQL, WAL ni Parquet; `/buckets/dailyfiles/dailyfile-slice` sirve tanto los registros en vivo de hoy del diario como los CSV diarios publicados.
+  - `FULL`: Publica observaciones de compatibilidad para despliegues heredados y limpia automáticamente los días completados y verificados por manifiesto.
+  - `NONE`: Escribe únicamente el diario binario duradero y los archivos CSV diarios sin publicar observaciones `dailyFile` en directo por ConSys.
 - **Intervalo de Fsync (ms)**, **Máximo de registros sin forzar** y **Máximo de bytes sin forzar**: Controlan la frecuencia con la que se vuelcan los mensajes RPM al disco físico.
 - **Máximo de bytes por segmento** y **Edad máxima de segmento (segundos)**: Controlan cuándo se rota un archivo de segmento activo.
 - **Máximo de bytes por registro**: Tamaño máximo permitido para un único mensaje RPM en bytes UTF-8.

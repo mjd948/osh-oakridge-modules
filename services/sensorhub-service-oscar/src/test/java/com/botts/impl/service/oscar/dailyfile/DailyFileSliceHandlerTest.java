@@ -57,6 +57,8 @@ public class DailyFileSliceHandlerTest {
     private BucketService bucketService;
     private Path dailyFilesDir;
     private String endpoint;
+    private final java.util.concurrent.atomic.AtomicReference<org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService>
+            journalServiceRef = new java.util.concurrent.atomic.AtomicReference<>();
 
     @Before
     public void setUp() throws Exception {
@@ -96,7 +98,9 @@ public class DailyFileSliceHandlerTest {
 
         bucketService.ensureBucketRegistered(DatabasePurger.DAILY_FILES_BUCKET);
         bucketService.registerObjectHandler(new DailyFileSliceHandler(
-                bucketService.getBucketStore()));
+                bucketService.getBucketStore(),
+                () -> null,
+                journalServiceRef::get));
         dailyFilesDir = bucketRoot.resolve(DatabasePurger.DAILY_FILES_BUCKET);
         endpoint = httpServer.getPublicEndpointUrl(bucketConfig.endPoint);
     }
@@ -313,6 +317,95 @@ public class DailyFileSliceHandlerTest {
                 "2026-10-25T00:00:00Z", "2026-10-26T00:00:01Z", null)).statusCode());
         assertEquals(400, sendAuth(client, "GET", sliceQuery(heavyLane, null,
                 "2026-10-26T01:00:00Z", "2026-10-26T01:01:00Z", 1001)).statusCode());
+    }
+
+    @Test
+    public void servesLiveTodayJournalRecordsAndMidnightStraddleWithoutPublishedCsv() throws Exception {
+        String laneUid = "urn:osh:system:lane:lane-live-today";
+        LocalDate yesterday = LocalDate.of(2026, 10, 27);
+        LocalDate today = LocalDate.of(2026, 10, 28);
+
+        // Yesterday has an immutable published CSV + manifest.
+        writePublishedJournalDay(laneUid, yesterday, ZoneOffset.UTC, List.of(
+                new RawRecord(Instant.parse("2026-10-27T23:59:58.500Z"), "GS,published-yesterday-1"),
+                new RawRecord(Instant.parse("2026-10-27T23:59:59.500Z"), "GA,published-yesterday-2")));
+
+        // Today has NO published CSV yet; records live only in the active journal.
+        List<org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord> liveToday = List.of(
+                new org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord(
+                        Instant.parse("2026-10-28T00:00:00.250Z"), "GA,live-today-1"),
+                new org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord(
+                        Instant.parse("2026-10-28T00:00:01.250Z"), "GX,live-today-2"),
+                new org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord(
+                        Instant.parse("2026-10-28T12:30:00.500Z"), "GS,live-today-midday"));
+
+        org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService stubJournal =
+                new org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService() {
+                    @Override
+                    public org.sensorhub.impl.utils.rad.dailyfile.DailyFileWriterHandle openWriter(String laneId) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public org.sensorhub.impl.utils.rad.dailyfile.DailyFileObservationMode getObservationMode() {
+                        return org.sensorhub.impl.utils.rad.dailyfile.DailyFileObservationMode.NONE;
+                    }
+
+                    @Override
+                    public ZoneId getJournalZoneId() {
+                        return ZoneOffset.UTC;
+                    }
+
+                    @Override
+                    public boolean isPublished(String laneId, Instant startInclusive, Instant endExclusive) {
+                        return false;
+                    }
+
+                    @Override
+                    public List<org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord> readLiveRecords(
+                            String requestedLane, LocalDate day, Instant startInclusive, Instant endExclusive, int limit) {
+                        if (!laneUid.equals(requestedLane) || !today.equals(day))
+                            return List.of();
+                        return liveToday.stream()
+                                .filter(r -> !r.timestamp().isBefore(startInclusive) && r.timestamp().isBefore(endExclusive))
+                                .limit(limit)
+                                .toList();
+                    }
+                };
+
+        journalServiceRef.set(stubJournal);
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+
+            // 1. Live-today only query (zero PostgreSQL dailyFile rows, no published CSV).
+            HttpResponse<String> todayResp = sendAuth(client, "GET", sliceQuery(
+                    laneUid, null,
+                    "2026-10-28T12:29:59Z", "2026-10-28T12:30:01Z", null));
+            assertEquals(200, todayResp.statusCode());
+            DailyFileSliceHandler.SliceResponse todayParsed =
+                    GSON.fromJson(todayResp.body(), DailyFileSliceHandler.SliceResponse.class);
+            assertFalse(todayParsed.truncated());
+            assertEquals(1, todayParsed.items().size());
+            assertEquals("GS,live-today-midday", todayParsed.items().get(0).message());
+            assertEquals("2026-10-28T12:30:00.500Z", todayParsed.items().get(0).timestamp());
+
+            // 2. Midnight straddle seamlessly merges yesterday's published CSV with today's live journal.
+            HttpResponse<String> straddleResp = sendAuth(client, "GET", sliceQuery(
+                    laneUid, null,
+                    "2026-10-27T23:59:58Z", "2026-10-28T00:00:02Z", null));
+            assertEquals(200, straddleResp.statusCode());
+            DailyFileSliceHandler.SliceResponse straddleParsed =
+                    GSON.fromJson(straddleResp.body(), DailyFileSliceHandler.SliceResponse.class);
+            assertFalse(straddleParsed.truncated());
+            assertEquals(List.of(
+                    "GS,published-yesterday-1",
+                    "GA,published-yesterday-2",
+                    "GA,live-today-1",
+                    "GX,live-today-2"),
+                    straddleParsed.items().stream().map(DailyFileSliceHandler.SliceItem::message).toList());
+        } finally {
+            journalServiceRef.set(null);
+        }
     }
 
     private void assertSingleSliceMatch(HttpClient client, String laneUid,

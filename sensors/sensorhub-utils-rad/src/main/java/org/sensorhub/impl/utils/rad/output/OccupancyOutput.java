@@ -15,13 +15,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.vast.data.TextEncodingImpl;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class OccupancyOutput<SensorType extends IDataProducer> extends AbstractDataInterface<SensorType> {
 
@@ -29,18 +33,29 @@ public class OccupancyOutput<SensorType extends IDataProducer> extends AbstractD
     private static final String LABEL = "Occupancy";
 
     private static final Logger logger = LoggerFactory.getLogger(OccupancyOutput.class);
+    private static final ExecutorService SHARED_PUBLISH_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
+    private static final ScheduledExecutorService SHARED_TIMEOUT_SCHEDULER = createTimeoutScheduler();
+    private static final int TIMEOUT = 10;
 
     protected DataRecord dataStruct;
     protected DataEncoding dataEncoding;
     protected DataBlock dataBlock;
 
     protected final List<OccupancyCallback> occupancyCallbacks = new CopyOnWriteArrayList<>();
-    ExecutorService executor = Executors.newCachedThreadPool();
-    ScheduledExecutorService scheduledExecutor = Executors.newSingleThreadScheduledExecutor();
-    private static final int TIMEOUT = 10;
 
     double avgSamplingPeriod = 10.0;
     int avgSampleCount = 0;
+
+    private static ScheduledExecutorService createTimeoutScheduler() {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "oscar-occupancy-timeout");
+            t.setDaemon(true);
+            return t;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
+    }
 
     public OccupancyOutput(SensorType parentSensor) {
         super(NAME, parentSensor);
@@ -89,30 +104,54 @@ public class OccupancyOutput<SensorType extends IDataProducer> extends AbstractD
     }
 
     public void setData(Occupancy occupancy) {
-        var task = executor.submit(() -> augmentPublish(occupancy));
-
-        scheduledExecutor.schedule(() -> {
-            if (!task.isDone()) {
-                logger.warn("Timeout waiting for occupancy publish task to complete. Canceling task.");
-                task.cancel(true);
+        AtomicReference<ScheduledFuture<?>> timeoutRef = new AtomicReference<>();
+        AtomicBoolean completed = new AtomicBoolean(false);
+        Future<?> task = SHARED_PUBLISH_EXECUTOR.submit(() -> {
+            try {
+                augmentPublish(occupancy);
+            } finally {
+                completed.set(true);
+                ScheduledFuture<?> tf = timeoutRef.getAndSet(null);
+                if (tf != null) {
+                    tf.cancel(false);
+                }
             }
-        }, TIMEOUT, TimeUnit.SECONDS);
+        });
+
+        if (!completed.get()) {
+            ScheduledFuture<?> tf = SHARED_TIMEOUT_SCHEDULER.schedule(() -> {
+                if (!task.isDone()) {
+                    logger.warn("Timeout waiting for occupancy publish task to complete. Canceling task.");
+                    task.cancel(true);
+                }
+            }, TIMEOUT, TimeUnit.SECONDS);
+            if (completed.get()) {
+                tf.cancel(false);
+            } else {
+                timeoutRef.set(tf);
+                if (completed.get()) {
+                    ScheduledFuture<?> late = timeoutRef.getAndSet(null);
+                    if (late != null) {
+                        late.cancel(false);
+                    }
+                }
+            }
+        }
     }
 
     protected void augmentPublish(Occupancy occupancy) {
         augmentOccupancy(occupancy);
 
-        dataBlock = Occupancy.fromOccupancy(occupancy);
-
-        dataStruct.setData(dataBlock);
-
-        latestRecord = dataBlock;
-
+        DataBlock record = Occupancy.fromOccupancy(occupancy);
         long now = System.currentTimeMillis();
-        updateSamplingPeriod(now);
-        latestRecordTime = now;
+        synchronized (this) {
+            dataBlock = record;
+            latestRecord = record;
+            updateSamplingPeriod(now);
+            latestRecordTime = now;
+        }
 
-        eventHandler.publish(new DataEvent(System.currentTimeMillis(), this, dataBlock));
+        eventHandler.publish(new DataEvent(now, this, record));
     }
 
     /**

@@ -3,6 +3,7 @@ package com.botts.impl.service.dailyfile;
 import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.impl.module.AbstractModule;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileObservationMode;
+import org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileWriterHandle;
 import org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService;
 
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 /** OSH module wrapper around {@link DailyFileJournalStore}. */
@@ -103,6 +105,19 @@ public class DailyFileJournalService extends AbstractModule<DailyFileJournalServ
     @Override
     public Optional<LocalDate> findEarliestJournalDay(String laneId) throws IOException {
         return requireStore().findEarliestJournalDay(laneId);
+    }
+
+    @Override
+    public List<DailyFileRecord> readLiveRecords(String laneId,
+                                                 LocalDate day,
+                                                 Instant startInclusive,
+                                                 Instant endExclusive,
+                                                 int limit) throws IOException {
+        DailyFileJournalStore activeStore = store;
+        if (activeStore == null) {
+            return List.of();
+        }
+        return activeStore.readLiveRecords(laneId, day, startInclusive, endExclusive, limit);
     }
 
     private DailyFileJournalStore requireStore() throws IOException {

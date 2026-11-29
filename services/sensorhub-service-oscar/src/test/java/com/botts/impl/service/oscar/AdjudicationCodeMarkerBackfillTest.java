@@ -395,6 +395,75 @@ public class AdjudicationCodeMarkerBackfillTest {
         assertEquals(0, backfill.runSynchronouslyForTest());
     }
 
+    @Test
+    public void freshDatabaseFastPathsCompletionMarkerWithoutScanningKeys() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger statusSelectCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicInteger obsSelectKeyCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        BigId occDsId = BigId.fromLong(1, 77L);
+        org.sensorhub.api.datastore.obs.IDataStreamStore dsStore =
+                (org.sensorhub.api.datastore.obs.IDataStreamStore) java.lang.reflect.Proxy.newProxyInstance(
+                        org.sensorhub.api.datastore.obs.IDataStreamStore.class.getClassLoader(),
+                        new Class<?>[]{org.sensorhub.api.datastore.obs.IDataStreamStore.class},
+                        (proxy, method, args) -> {
+                            if ("selectKeys".equals(method.getName())) {
+                                return java.util.stream.Stream.of(new org.sensorhub.api.datastore.obs.DataStreamKey(occDsId));
+                            }
+                            throw new UnsupportedOperationException(method.getName());
+                        });
+
+        org.sensorhub.api.datastore.obs.IObsStore obsStore =
+                (org.sensorhub.api.datastore.obs.IObsStore) java.lang.reflect.Proxy.newProxyInstance(
+                        org.sensorhub.api.datastore.obs.IObsStore.class.getClassLoader(),
+                        new Class<?>[]{org.sensorhub.api.datastore.obs.IObsStore.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getDataStreams" -> dsStore;
+                            case "countMatchingEntries" -> 0L;
+                            case "selectKeys" -> {
+                                obsSelectKeyCalls.incrementAndGet();
+                                yield java.util.stream.Stream.empty();
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        });
+
+        org.sensorhub.api.datastore.command.ICommandStatusStore statusStore =
+                (org.sensorhub.api.datastore.command.ICommandStatusStore) java.lang.reflect.Proxy.newProxyInstance(
+                        org.sensorhub.api.datastore.command.ICommandStatusStore.class.getClassLoader(),
+                        new Class<?>[]{org.sensorhub.api.datastore.command.ICommandStatusStore.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "countMatchingEntries" -> 0L;
+                            case "select" -> {
+                                statusSelectCalls.incrementAndGet();
+                                yield java.util.stream.Stream.empty();
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        });
+
+        org.sensorhub.api.database.IObsSystemDatabase freshDb =
+                (org.sensorhub.api.database.IObsSystemDatabase) java.lang.reflect.Proxy.newProxyInstance(
+                        org.sensorhub.api.database.IObsSystemDatabase.class.getClassLoader(),
+                        new Class<?>[]{org.sensorhub.api.database.IObsSystemDatabase.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getObservationStore" -> obsStore;
+                            case "getCommandStatusStore" -> statusStore;
+                            case "getDataStreamStore" -> dsStore;
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        });
+
+        Path freshMarker = tempFolder.getRoot().toPath().resolve(".fresh-backfill-v1.done");
+        var backfill = new AdjudicationCodeMarkerBackfill(
+                freshDb,
+                hub.getIdEncoders().getObsIdEncoder(),
+                freshMarker,
+                LoggerFactory.getLogger(AdjudicationCodeMarkerBackfillTest.class));
+
+        int updated = backfill.runSynchronouslyForTest();
+        assertEquals(0, updated);
+        assertTrue("Fresh-install fast path must write completion marker", Files.isRegularFile(freshMarker));
+        assertEquals("Fresh DB must not open command status select stream", 0, statusSelectCalls.get());
+        assertEquals("Fresh DB must not open occupancy selectKeys stream", 0, obsSelectKeyCalls.get());
+    }
+
     private BigId addSystem(String uid) throws DataStoreException {
         AbstractProcess process = new SMLHelper().createPhysicalComponent().uniqueID(uid).name(uid).build();
         return database.getSystemDescStore().add(new SystemWrapper(process)).getInternalID();

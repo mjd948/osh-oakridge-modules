@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 /** Service capability exposed by the durable daily-file journal module. */
@@ -66,5 +67,22 @@ public interface IDailyFileJournalService {
     /** Earliest on-disk journal day for a lane, used to seed first-run catch-up. */
     default Optional<LocalDate> findEarliestJournalDay(String laneId) throws IOException {
         return Optional.empty();
+    }
+
+    /**
+     * Reads live journal records for an unpublished day within the half-open window
+     * {@code [startInclusive, endExclusive)}, scanning sealed ({@code .seg}) and active
+     * ({@code .open}) segments safely without disrupting concurrent appends.
+     *
+     * <p>Returns at most {@code limit} matching records in segment order, or an empty
+     * list when no live segments exist for the lane/day or when the implementation does
+     * not support live reads.</p>
+     */
+    default List<DailyFileRecord> readLiveRecords(String laneId,
+                                                  LocalDate day,
+                                                  Instant startInclusive,
+                                                  Instant endExclusive,
+                                                  int limit) throws IOException {
+        return List.of();
     }
 }

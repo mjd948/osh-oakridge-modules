@@ -235,27 +235,55 @@ not change journal capture or CSV publication:
 
 - `FULL` (service default for upgrade compatibility) publishes every compatibility observation and
   retains the completed day until its journal manifest is verified.
-- `LATEST` is the production compatibility label: it publishes for live consumers and uses the
-  same manifest-gated completed-day cleanup as `FULL`. It does not discard observations from the
-  current unsealed day merely to retain one row.
-- `NONE` does not publish the compatibility observation. Raw journal capture still occurs.
+- `LATEST` is the standard OSCAR 4.0 production mode: drivers continue publishing live `dailyFile`
+  events over the OSH EventBus and ConSys MQTT so lane occupancy transitions and live views receive
+  real-time messages identically.
+- `NONE` does not publish the compatibility observation. Raw journal capture still occurs, though
+  live `dailyFile` ConSys streaming is disabled.
 
-The 3.11.0 standard production profile selects `LATEST`: the lane system subscribes to each live
-`dailyFile` event to derive occupancy transitions, so `NONE` is not operationally equivalent. The
-direct journal and immutable daily CSV remain the historical record. `LATEST` still incurs the
-initial database/WAL write because OSH currently couples live observation delivery with storage.
-It bounds the compatibility table to the current unsealed local day plus any manifest-blocked
-backlog; it never removes a row merely to retain a single latest value. `FULL` and `LATEST` retain
-their established configuration names, but completed-day cleanup is manifest-gated in either
-publishing mode.
+In OSCAR 4.0 (`PARQUET_PRIMARY`), the standard storage configuration sets
+`liveOnlyOutputNames: ["dailyFile"]` and removes `"dailyFile"` from the 25 persisted
+`archive.outputNames` (`9` `RAW_EVENTS` + `16` `RAW_TELEMETRY`). `OscarTieredObsStore` therefore
+routes `dailyFile` as a **live-only** output: live ConSys MQTT streaming, synchronous CRC32C
+journal capture, and midnight v1 CSV/SHA-256 manifest publication remain active while redundant
+PostgreSQL `osg_*` staging inserts, WAL writes, and Parquet duplication are eliminated (`~35%`
+reduction in 50-lane persisted telemetry rows). Any pre-4.0 historical `dailyFile` Parquet archives
+remain transparently readable.
 
-When the configured database implements its own tiered hot/cold lifecycle, set
-`OSCARServiceConfig.delegateObservationLifecycleToDatabase` to `true`. OSCAR then skips only its
-legacy occupancy-gated high-volume purge. Connection-status maintenance and manifest-gated
-daily-file observation cleanup continue; gamma/neutron lifecycle belongs to the tiered database.
-Set `OSCARServiceConfig.dailyFilePurgeWorkLimit` to the maximum lane/day windows one scheduled
-catch-up invocation may attempt; the standard production configuration uses `50`. The limit applies
-separately to the midnight attempt and to each hourly retry.
+When `OSCARServiceConfig.delegateObservationLifecycleToDatabase` is `true` (standard `PARQUET_PRIMARY`
+profile), `DatabasePurger` short-circuits legacy SQL retention passes and skips completed-day
+`dailyFile` observation cleanup whenever no legacy pre-4.0 `dailyFile` rows remain in PostgreSQL.
+If upgraded deployments still contain historical compatibility `dailyFile` rows, manifest-gated
+oldest-first cleanup continues bounded by `OSCARServiceConfig.dailyFilePurgeWorkLimit` (default `50`
+lane/day windows per midnight or hourly invocation).
+
+## Live-today journal slicing (`GET /sensorhub/buckets/dailyfiles/dailyfile-slice`)
+
+Because OSCAR 4.0 keeps `"dailyFile"` out of PostgreSQL and Parquet persistence, both live-today and
+completed-day historical daily-file reads are served through the authenticated, read-only slice
+endpoint `GET /sensorhub/buckets/dailyfiles/dailyfile-slice` implemented by
+`DailyFileSliceHandler`:
+
+- **Completed days:** Verified against the immutable v1 `.manifest.v1.json` (lane identity, exact
+  half-open window, record count, byte count) and binary-searched directly in the published legacy
+  CSV without loading full days into heap.
+- **Live-today unsealed days (`DailyFileJournalStore.readLiveRecords`):** When no published CSV
+  exists yet for `(laneUid, day)`, `DailyFileSliceHandler` queries
+  `IDailyFileJournalService.readLiveRecords(laneId, day, startInclusive, endExclusive, limit)`.
+  `DailyFileJournalStore` briefly acquires the lane lock solely to snapshot `.seg` segment paths
+  and the exact frame-aligned `channel.size()` of the active `.open` segment (never holding the
+  write lock across disk I/O), falls back seamlessly to the renamed `.seg` twin if segment rotation
+  occurs concurrently, verifies every CRC32C frame while skipping UTF-8 string decoding for
+  out-of-window records, tolerates unrecovered partial tails read-only without mutating files, and
+  stops immediately at `limit` (`~11 ms` typical live-slice latency).
+- **Midnight-straddling windows:** Queries crossing a day boundary automatically merge yesterday's
+  immutable published CSV with today's live `.seg`/`.open` journal segments in chronological order,
+  applying the `±5 ms` IEEE-754 timestamp rounding guard and strict `MAX_JSON_RESPONSE_BYTES`
+  response capping.
+
+This unified slice path powers both **`DailyFileTable`** in OSCAR Viewer Event Details and
+**`DailyFileMessage`** live-journal fallback backfill in Lane View with zero `dailyFile` rows in
+PostgreSQL.
 
 Database maintenance is also a module-lifecycle boundary. On stop, OSCAR first marks the purge as
 cancelled, interrupts its scheduled task, and checks that flag between bounded selection/deletion
@@ -337,7 +365,8 @@ Run the self-contained targeted checks from the distribution worktree root:
 ```sh
 ./gradlew :sensorhub-service-dailyfile-journal:test --no-daemon
 ./gradlew :sensorhub-service-oscar:test \
-  --tests com.botts.impl.service.oscar.purge.DatabasePurgerSafetyTest --no-daemon
+  --tests com.botts.impl.service.oscar.purge.DatabasePurgerSafetyTest \
+  --tests com.botts.impl.service.oscar.dailyfile.DailyFileSliceHandlerTest --no-daemon
 ./gradlew :sensorhub-driver-rapiscan:compileJava \
   :sensorhub-driver-aspect:compileJava \
   :sensorhub-driver-rs350:compileJava --no-daemon

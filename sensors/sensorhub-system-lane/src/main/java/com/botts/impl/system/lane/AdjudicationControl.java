@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class AdjudicationControl extends AbstractSensorControl<LaneSystem> implements IStreamingControlInterfaceWithResult {
 
@@ -38,6 +40,8 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
     public static final String RES_DESCRIPTION = "Adjudications of occupancy events";
     private static final int MAX_CONCURRENT_ADJUDICATION_COMMANDS = 8;
     private static final int OBSERVATION_LOCK_STRIPES = 64;
+    private static final ExecutorService ADJUDICATION_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
 
     DataComponent commandStructure;
     DataComponent resultStructure;
@@ -176,7 +180,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                getLogger().error("Adjudication command failed", e);
                return CommandStatus.failed(command.getID(), "Failed to accept command: " + e.getMessage());
            }
-        });
+        }, ADJUDICATION_EXECUTOR);
     }
 
     @Override

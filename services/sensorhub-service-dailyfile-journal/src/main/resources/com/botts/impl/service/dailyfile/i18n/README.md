@@ -18,8 +18,9 @@ The **Durable OSCAR Daily File Journal Service** records raw Radiation Portal Mo
 - **Publication Directory**: Subfolder inside **Storage Root** where completed daily CSV files and their `.manifest.json` integrity files are published.
 - **Daily File Time Zone**: Local IANA time zone (for example, `UTC` or `America/New_York`) used to determine midnight rollover for daily files.
 - **Daily File Observation Mode**:
-  - `NONE` *(recommended default with `PARQUET_PRIMARY`)*: Writes the durable binary journal and daily CSV files directly without duplicating `dailyFile` observations into the SensorHub observation database.
-  - `LATEST` / `FULL`: Publishes compatibility `dailyFile` observations to the observation database and automatically cleans up database rows once a completed day's CSV and manifest are verified.
+  - `LATEST` *(recommended OSCAR 4.0 default with `PARQUET_PRIMARY` and `liveOnlyOutputNames: ["dailyFile"]`)*: Streams live `dailyFile` messages over ConSys MQTT while writing directly to the durable CRC32C journal and midnight CSV/manifest without duplicating rows into PostgreSQL, WAL, or Parquet; `/buckets/dailyfiles/dailyfile-slice` serves both today's unsealed live journal records and completed-day CSVs.
+  - `FULL`: Publishes compatibility `dailyFile` observations for legacy deployments and cleans up completed database rows once the day's CSV and manifest are verified.
+  - `NONE`: Writes only the durable binary journal and daily CSV files without publishing live `dailyFile` ConSys observations.
 - **Fsync Interval (milliseconds)**, **Max Unforced Records**, and **Max Unforced Bytes**: Control how frequently accepted RPM lines are flushed to physical disk (`1000 ms`, `256 records`, or `262144 bytes` by default).
 - **Max Segment Bytes** and **Max Segment Age (seconds)**: Control when an active journal file rolls over to a new segment file.
 - **Max Record Bytes**: Maximum allowed size of a single raw RPM message in UTF-8 bytes.

@@ -1,4 +1,4 @@
-# Manual de administración y operación de OSCAR 3.12.2
+# Manual de administración y operación de OSCAR 4.0.0
 
 Este manual cubre el primer uso y la operación completa: certificado, acceso, plano georreferenciado, importación/creación de carriles, adjudicación y evidencias, eventos, estadísticas nacionales, informes y federación de nodos.
 
@@ -32,7 +32,7 @@ La interfaz de administración selecciona automáticamente la versión del manua
 
 Necesita:
 
-- un despliegue OSCAR 3.12.2 instalado y en ejecución;
+- un despliegue OSCAR 4.0.0 instalado y en ejecución;
 - la URL de OSCAR, normalmente `https://oscar.local/` salvo que se haya elegido otro host;
 - una cuenta administradora para `/sensorhub/admin`;
 - la imagen aprobada del sitio y la latitud/longitud de sus esquinas inferior izquierda y superior derecha;
@@ -60,22 +60,22 @@ Consulte la [Guía de inicio rápido](https://github.com/ORNL/oscar/blob/main/di
 | **EML (Aprendizaje automático mejorado / Enhanced Machine Learning) y Código `9999`** | Algoritmo para pórticos Rapiscan que compara ventanas gamma de baja, media y alta energía para distinguir carga **NORM** benigna de fuentes de amenaza. Cuando EML clasifica una alarma como no amenazante, OSCAR registra una adjudicación automática (`Code 9999: EML Non-Threat`). |
 | **Ocupación prolongada (`Fault - Extended Occupancy`) y Código `9998`** | Cuando un vehículo ocupa un carril durante al menos su **Umbral de ocupación prolongada (min)** (`extendedOccupancyThresholdMinutes`, `1`–`1440` min, predeterminado `1` min), OSCAR publica `Fault - Extended Occupancy` y contabiliza la falla en informes y estadísticas hasta que el carril quede libre. Si esa ocupación prolongada finaliza con una **alarma solo gamma** (`gammaAlarm = true`, `neutronAlarm = false`), OSCAR la suprime de la cola activa del panel y registra una adjudicación automática (`Code 9998: Extended Occupancy Gamma Alarm`). Cualquier ocupación prolongada con alarma de neutrones nunca se adjudica automáticamente. |
 | **WebID y DRF (Función de respuesta del detector)** | **WebID** es el servicio Full Spectrum de Sandia para identificar isótopos en espectros cargados (`.n42`, `.spe` ASCII de Ortec, `.spc` binario de Ortec/Canberra y `.xml`), con identificación local automática por fotopicos cuando Full Spectrum está sin conexión; los espectrogramas gamma usan escala logarítmica `Cuentas (Log)` por defecto con cambio en un clic a `Lineal`. Una **DRF** indica a WebID el modelo físico y la geometría del detector usado. |
-| **Archivo diario y códigos (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Registro CSV diario por carril con mensajes RPM sin procesar: `GB`/`NB` = fondo gamma/neutrones, `GS` = inicio de ocupación, `GC`/`NC` = perfil de conteo, `GA`/`NA`/`NS` = alarma gamma/neutrones, `GX` = fin de ocupación, `TT`/`TC` = fallo/restablecimiento de manipulación, y `SG1`–`SG3`/`SN1`–`SN2` = parámetros diarios de configuración gamma/neutrones (que actualizan automáticamente los parámetros del controlador Rapiscan en memoria y agrupan cambios en `config.json`). |
+| **Archivo diario y códigos (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Registro CSV diario por carril con mensajes RPM sin procesar capturados síncronamente en el diario binario CRC32C recuperable ante fallos (`liveOnlyOutputNames: ["dailyFile"]`, manteniendo transmisión ConSys MQTT en vivo sin triple almacenamiento en PostgreSQL/Parquet) y consultados sin cortes entre el diario vivo de hoy (`~11 ms`) y los CSV publicados mediante `/buckets/dailyfiles/dailyfile-slice`: `GB`/`NB` = fondo gamma/neutrones, `GS` = inicio de ocupación, `GC`/`NC` = perfil de conteo, `GA`/`NA`/`NS` = alarma gamma/neutrones, `GX` = fin de ocupación, `TT`/`TC` = fallo/restablecimiento de manipulación, y `SG1`–`SG3`/`SN1`–`SN2` = parámetros diarios de configuración gamma/neutrones (que actualizan automáticamente los parámetros del controlador Rapiscan en memoria y agrupan cambios en `config.json`). |
 | **UUID de evento (`Event UUID`)** | Identificador único global asignado a cada evento de ocupación para buscarlo, exportar resúmenes QR y rastrearlo en informes y nodos federados. |
 | **Vista operativa (`Operational View`)** | Filtro con nombre seleccionable desde el menú desplegable **Vista operativa** de la barra superior (o mediante URLs `?view=<clave>` / `/view/<clave>`) que limita el Panel, Eventos, Estado de salud, Mapa y Generador de informes a un grupo específico de carriles respetando los permisos `allowedViews` del usuario. |
-| **Nivel frío Parquet (`PARQUET_PRIMARY`)** | Modo de almacenamiento predeterminado de OSCAR donde PostgreSQL mantiene una ventana temporal de 30 minutos y las particiones cerradas se dividen directamente al exportar en perfiles Apache Parquet V2 con ZSTD (`archive/datasets/observations/`): `RAW_TELEMETRY` de escritura única (flujos 1 Hz que nunca se reescriben) y `RAW_EVENTS` con filtros Bloom (las 9 salidas de eventos buscables, compactadas en `DAILY_EVENTS` y `MONTHLY_EVENTS`). |
+| **Nivel frío Parquet (`PARQUET_PRIMARY`)** | Único modo de almacenamiento de OSCAR 4.0 sobre PostgreSQL 19.0 ajustado + PostGIS 3.7.0, donde PostgreSQL mantiene una ventana temporal de 30 minutos y el archivado sin desbordamiento divide las particiones cerradas directamente al exportar en perfiles Apache Parquet V2 con ZSTD (`archive/datasets/observations/`) para las 25 salidas persistidas: `RAW_TELEMETRY` de escritura única (16 flujos de telemetría 1 Hz/estado que nunca se reescriben) y `RAW_EVENTS` con filtros Bloom (9 salidas de eventos buscables, compactadas en `DAILY_EVENTS` y `MONTHLY_EVENTS`), mientras `dailyFile` opera solo en directo (`liveOnlyOutputNames: ["dailyFile"]`). |
 | **Medios retenidos de 5 fotogramas** | En cada ocupación con alarma, OSCAR extrae 5 instantáneas JPEG (`frame-01.jpg` a `frame-05.jpg`). Tras 30 días, se depuran los fotogramas secundarios (`01`, `02`, `04`, `05`) y se conserva el fotograma central (`frame-03.jpg`). |
 | **OCR de vehículos (`ocrConfig`)** | Reconocimiento óptico opcional por carril (`Activar OCR de vehículos = false` de forma predeterminada) que lee de forma asíncrona códigos de contenedor ISO 6346 (con dígito de control) y matrículas según lo permitan los recursos de CPU y memoria (`OcrResourceGovernor`), publicando candidatos `vehicleOcr` (`PARQUET_PRIMARY`), recortes JPEG particionados por fecha (`/sensorhub/buckets/ocr/crops/<YYYY-MM-DD>/`, alineados con `frame-03.jpg` y `ocrCropRetentionDays = 365`) y autocompletado de **ID del vehículo** para contenedores ISO válidos o matrículas con confianza `>= 85%`. Si se desmarca `Solo alarmas`, los clips sin alarma se analizan de forma transitoria y se eliminan tras el OCR manteniendo `occupancy.videoPaths` vacío (`[]`). |
 | **SAN (Nombre alternativo del sujeto)** | Lista de nombres de host y direcciones IP (como `oscar.local` y `192.0.2.10`) incluidos dentro de un certificado HTTPS que el navegador comprueba antes de confiar en la conexión. |
 | **Llaves de acceso (WebAuthn / FIDO2) y sesiones persistentes** | Inicio de sesión con clave pública (`ES256` / `RS256`) resistente al phishing mediante Windows Hello, Touch ID, Face ID o llaves físicas USB/NFC (como YubiKey), verificado localmente en el servidor OSCAR sin depender de internet. Las estaciones dedicadas permanecen conectadas tras reinicios del navegador, del servidor y `oscar upgrade` hasta pulsar **Cerrar sesión** o revocación administrativa; los sitios sin teléfonos pueden usar contraseñas locales PBKDF2 individuales. |
 | **Tokens de servicio de federación (`oscar_fed_...`)** | Credenciales revocables con alcance limitado (`Visor` de solo lectura u `Operador`) emitidas en **Usuarios y acceso (`/users`)** para federar flujos HTTP y MQTT sin compartir contraseñas de administrador. |
 | **Copias USB (`/usb-backups`)** | Copia incremental opcional sin interrupción (`0.0 s`) en una unidad SSD NVMe USB 3.x externa (`NTFS` predeterminado) gestionada desde **OSCAR Viewer -> Copias USB** o `oscar usb-backup`, con modo `continual` u `occasional`, expulsión segura (`SAFE_TO_UNPLUG`) y restauración `usb-backup restore`. |
-| **Extensiones conectables (`/extensions`)** | Panel de administración (**OSCAR Viewer -> Extensiones**) para cargar paquetes regionales de OCR (`plate-rules.json`, `.onnx` o `.jar` `OcrEngine`), mapas sin conexión `.pmtiles`, bibliotecas de espectroscopia, certificados CA corporativos (`.pem`/`.crt`), paquetes de políticas de adjudicación y complementos EML sin sobrescribir las personalizaciones durante `oscar upgrade` y con restablecimiento en un clic a los valores predeterminados incluidos. |
-| **Entorno práctico de formación (`oscar-sandbox`, `:8444`)** | Pila Docker Compose efímera y aislada (`sudo bash oscar.sh sandbox start` / `.\oscar.bat sandbox start`) que reutiliza las imágenes instaladas en `:8444` con microemuladores locales Rapiscan RPM (`127.0.0.1:10099`), mochila móvil RS-350 (`127.0.0.1:10110`), cámara RTSP de contenedores (`127.0.0.1:8554/tutorial-cam`) y `WebRelay-Quad` (`127.0.0.1:10180`), 15 laboratorios guiados (`Ver · Leer · Practicar · Autoverificar`) en pistas de Operador, Supervisor y Administrador (con apertura automática de `/event-log` y `/health` según el escenario, práctica de paneles personalizados en `/dashboards` y vista dividida `/sensorhub/admin`), `archive.enabled = false`, marca de agua `TRAINING SANDBOX — NON-OPERATIONAL` y borrado total al ejecutar `sandbox stop` sin tocar PostgreSQL ni archivos Parquet operativos. |
+| **Extensiones conectables (`/extensions`)** | Panel de administración (**OSCAR Viewer -> Extensiones**) para cargar paquetes regionales de OCR (`plate-rules.json`, `.onnx` o `.jar` `OcrEngine`), mapas sin conexión Leaflet `.pmtiles` (única pila de mapas en OSCAR 4.0), bibliotecas de espectroscopia, certificados CA corporativos (`.pem`/`.crt`), paquetes de políticas de adjudicación y complementos EML sin sobrescribir las personalizaciones durante `oscar upgrade` y con restablecimiento en un clic a los valores predeterminados incluidos. |
+| **Entorno práctico de formación (`oscar-sandbox`, `:8444`)** | Pila Docker Compose efímera y aislada (`sudo bash oscar.sh sandbox start` / `.\oscar.bat sandbox start`) que reutiliza las imágenes instaladas en `:8444` en modo `PARQUET_PRIMARY` con `archive.enabled = false`, microemuladores locales Rapiscan RPM (`127.0.0.1:10099`), mochila móvil RS-350 (`127.0.0.1:10110`), cámara RTSP de contenedores (`127.0.0.1:8554/tutorial-cam`) y `WebRelay-Quad` (`127.0.0.1:10180`), 22 laboratorios guiados totalmente localizados en 4 idiomas (`Practicar · Decodificar · Ver · Leer · Autoverificar`) en pistas de Operador (`8`), Supervisor (`5`) y Administrador (`9`) (con glosario rápido de términos clave, consejos de errores frecuentes, guía de roles, barras de progreso, `/dashboards`, Copias USB/DR, canales de actualización y vista dividida `/sensorhub/admin`), marca de agua `TRAINING SANDBOX — NON-OPERATIONAL` y borrado total al ejecutar `sandbox stop` sin tocar PostgreSQL ni archivos Parquet operativos. |
 | **Luces y sonido del RPM (`webRelayConfig` — WebRelay-Quad)** | Integración opcional de relés en red por carril (`Activar control WebRelay = false` por defecto) para módulos ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) mediante HTTP/XML (`stateFull.xml` / `state.xml`) en unidad primaria y unidad auxiliar opcional de contactos secos. Admite modo **Automático (`AUTO`)** (arma `R1=1, R2=1` durante la ocupación, suprime luces y sirena en `Code 9999: EML Non-Threat` y opcionalmente `Code 9998: Extended Occupancy Gamma Alarm`, pulsa `R3` luz roja gamma + sirena y/o `R4` luz azul de neutrones en alarmas reales y vuelve a `0,0,0,0` al detenerse), **Paso directo (`PASS_THROUGH`)**, **Silenciado (`MUTED`)** y controles manuales en vivo para administradores en `/sensorhub/admin`, **Estado de salud (`/health`)** y **Vista de carril (`/lane-view`)**. |
 | **Proxy de borde RPM para operación paralela con CAS (`oscar-rpm-proxy`)** | Servicio Docker Compose aislado opcional (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) para operar OSCAR junto a una estación central de alarmas (CAS) existente. Distribuye `1–50` flujos TCP Rapiscan RPM en tiempo real (`< 1 ms`) mediante puertos mapeados (`11601..11650`) o IP virtual transparente `:1600` en Ubuntu 24.04, reproduce tramas `SG1..SG3` / `SN1..SN2`, mantiene la CAS conectada durante reinicios/actualizaciones de OSCAR y propaga desconexiones físicas del RPM en `<= 4,0 s`. |
 | **Paneles personalizados (`/dashboards`)** | Espacio de trabajo opcional con múltiples widgets accesible desde **Paneles personalizados** (icono de mosaico con `+`) en la barra lateral izquierda mientras las rutas principales de OSCAR (`/`, `/event-log`, `/event-details`, `/lane-view`, `/health`, `/map`, `/national-view`, `/report`) permanecen intactas. Incluye **Plantillas iniciales** (**Muro multicarril**, **Resumen de alarmas y mapa**, **Resumen estadístico**, **Panel** y **Panel en blanco**), aislamiento de diseño por operador y por **Vista operativa**, exportación/importación JSON validada (`<= 512 KiB`), estado de lectura aislado en cada tabla de eventos personalizada, audio global de alarma activo en todas las rutas y límites de escala para 50 carriles (`<= 4` widgets de vídeo en vivo y `<= 6` gráficos de conteo por panel; actualización estadística automática `>= 60 s` mediante contadores de resumen `phenomenonTime` en PostgreSQL con `POOL <= 2`). |
-| **Sistema de detector móvil (`MobileDetectorSystem`)** | Módulo dedicado en SensorHub Admin (`http://sensorml.com/ont/swe/system/MobileDetectorLane`, formulario `MobileDetectorConfigForm`) para detectores portátiles **mochila RS-350** (`STX..ETX` ANSI N42.42, espectros de 1.024 canales + `WebID`) y **Kromek D5** (protocolo RFC 1055 SLIP, espectros de 4.096 canales). Activa automáticamente la salida GPS `location` manteniendo separados los pórticos fijos RS-350/D5 (`enableLocationOutput = false`) y ocultando opciones de cámaras fijas, OCR de vehículos, Ocupación prolongada (`Code 9998`) y WebRelay; archiva `location`, `alarm`, `KromekDetectorRadiometricsV1Report` y `KromekSerialRadiometricStatusReport` en las 26 salidas `PARQUET_PRIMARY`; conserva la supervisión de latido en interiores sin GPS (`foregroundReport` / estado radiométrico D5); y muestra trazas GPS en vivo y ventanas emergentes de alarmas en `/map` junto con espectroscopia en `/lane-view`. |
+| **Sistema de detector móvil (`MobileDetectorSystem`)** | Módulo dedicado en SensorHub Admin (`http://sensorml.com/ont/swe/system/MobileDetectorLane`, formulario `MobileDetectorConfigForm`) para detectores portátiles **mochila RS-350** (`STX..ETX` ANSI N42.42, espectros de 1.024 canales + `WebID`) y **Kromek D5** (protocolo RFC 1055 SLIP, espectros de 4.096 canales). Activa automáticamente la salida GPS `location` manteniendo separados los pórticos fijos RS-350/D5 (`enableLocationOutput = false`) y ocultando opciones de cámaras fijas, OCR de vehículos, Ocupación prolongada (`Code 9998`) y WebRelay; archiva `location`, `alarm`, `KromekDetectorRadiometricsV1Report` y `KromekSerialRadiometricStatusReport` en las 25 salidas persistidas de `PARQUET_PRIMARY`; conserva la supervisión de latido en interiores sin GPS (`foregroundReport` / estado radiométrico D5); y muestra trazas GPS en vivo y ventanas emergentes de alarmas en el mapa Leaflet `/map` junto con espectroscopia en `/lane-view`. |
 
 ## 2. Confiar en el certificado de OSCAR
 
@@ -263,10 +263,10 @@ más de 1,2 millones de ocupaciones distribuidas uniformemente por hora. Un
 JSON permanente por cámara. Copie y restaure como una unidad todo `videos/retained-media/v1`,
 incluidos índices, puntos de control, colas, manifiestos y libros de trabajo.
 
-Este formato compacto aparece por primera vez en 3.12.2 y no migra los prototipos previos
+Este formato compacto aparece por primera vez en 4.0.0 y no migra los prototipos previos
 `.deleted.json` ni árboles de marcadores por observación. Los sistemas de prueba deben comenzar con
-una base de datos y un prefijo de medios nuevos de 3.12.2. Para volver atrás, restaure ambos desde la
-misma copia coordinada anterior a 3.12.2; no ejecute un binario antiguo sobre este almacenamiento.
+una base de datos y un prefijo de medios nuevos de 4.0.0. Para volver atrás, restaure ambos desde la
+misma copia coordinada anterior a 4.0.0; no ejecute un binario antiguo sobre este almacenamiento.
 
 ### Códigos de disposición personalizados
 
@@ -758,7 +758,7 @@ La página puede incluir:
 - UUID del evento, carril, ocupación, horas, alarma, velocidad y otros campos;
 - gráficos gamma, umbral, neutrones y RS-350 compatibles, incluido **Mostrar detectores individuales** (que combina los detectores gamma `G1`–`G4+` en un gráfico y los de neutrones `N1`–`N4+` en otro, con un conmutador **Gráficos separados (Accesibilidad)** para daltonismo);
 - la tira de 5 instantáneas JPEG retenidas (`FIRST`, `QUARTER`, `MIDDLE`, `THREE_QUARTERS`, `LAST`) y vídeo grabado durante el evento;
-- mensajes de **Salida de archivo diario**, metadatos de **Análisis automatizado EML**, resultados WebID y el historial completo de **Adjudicaciones registradas** (de solo adición);
+- mensajes de **Salida de archivo diario** (servidos sin cortes desde el diario en vivo de hoy y los CSV publicados de días cerrados —incluidos cruces de medianoche— mediante `/buckets/dailyfiles/dailyfile-slice` en la interfaz Next.js 16 SWC), metadatos de **Análisis automatizado EML**, resultados WebID y el historial completo de **Adjudicaciones registradas** (de solo adición);
 - evidencias cargadas o escaneadas por QR;
 - análisis Web ID e isótopos opcionales;
 - ID de vehículo, notas, inspección secundaria y código; y
@@ -1048,39 +1048,49 @@ Con nodos remotos conectados mediante tokens `oscar_fed_...`, **Eventos -> Compa
 
 ## 12. Retención de datos y almacenamiento
 
-El perfil estándar 3.12.2 utiliza la arquitectura por niveles PostgreSQL + Apache Parquet V2 en modo
-`PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`). Los flujos de configuración estáticos
-(`sensorLocation`, `adjudicationCodes`, `siteInfo`) permanecen en PostgreSQL `ONLY oscar.obs`, mientras
-que las 26 salidas operativas, probatorias y móviles permitidas (`gammaCounts`, `gammaThreshold`, `neutronCounts`,
+El perfil estándar de OSCAR 4.0.0 utiliza la arquitectura por niveles sobre PostgreSQL 19.0 ajustado +
+PostGIS 3.7.0 y Apache Parquet V2 en modo `PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`),
+único modo de almacenamiento en OSCAR 4.0 (el entorno efímero de formación también opera en
+`PARQUET_PRIMARY` con `archive.enabled = false`). Los flujos de configuración estáticos (`sensorLocation`,
+`adjudicationCodes`, `siteInfo`) permanecen en PostgreSQL `ONLY oscar.obs`, mientras que las 25 salidas
+persistidas operativas, probatorias y móviles permitidas (`gammaCounts`, `gammaThreshold`, `neutronCounts`,
 `setupGamma`, `setupNeutron`, `speed`, `backgroundReport`, `foregroundReport`, `status`, `emlContextual`,
-`emlScanContextual`, `emlAnalysis`, `dailyFile`, `connectionStatus`, `occupancyStatus`, `tamper`,
-`occupancy`, `adjudication`, `report`, `siteStatistics`, `nationalSummary`, `vehicleOcr`, `location`, `alarm`,
+`emlScanContextual`, `emlAnalysis`, `connectionStatus`, `occupancyStatus`, `tamper`, `occupancy`,
+`adjudication`, `report`, `siteStatistics`, `nationalSummary`, `vehicleOcr`, `location`, `alarm`,
 `KromekDetectorRadiometricsV1Report`, `KromekSerialRadiometricStatusReport`) se escriben en particiones
-temporales de 30 minutos (`osg_*`). Cinco minutos después del cierre de cada ventana de 30 minutos,
-trabajos de fondo dividen la partición directamente al exportar en dos perfiles complementarios Apache
-Parquet V2 comprimidos con ZSTD (`archive/datasets/observations/`): **`RAW_EVENTS`** (las 9 salidas de
+temporales de 30 minutos (`osg_*`). Por su parte, **`dailyFile`** se enruta mediante
+**`liveOnlyOutputNames: ["dailyFile"]`**, manteniendo transmisión en vivo ConSys MQTT y captura síncrona en
+el diario CRC32C sin triple almacenamiento redundante en PostgreSQL, WAL ni Parquet (`~35%` menos filas de
+telemetría en 50 carriles), al tiempo que se mantiene la lectura transparente de archivos Parquet `dailyFile`
+anteriores a 4.0. Cinco minutos después del cierre de cada ventana de 30 minutos, trabajos de fondo de
+archivado sin desbordamiento dividen la partición directamente al exportar en dos perfiles complementarios
+Apache Parquet V2 comprimidos con ZSTD (`archive/datasets/observations/`): **`RAW_EVENTS`** (las 9 salidas de
 eventos buscables con columnas escalares proyectadas y filtros Bloom, compactadas en segundo plano hacia
 `DAILY_EVENTS` y `MONTHLY_EVENTS` con límites de rotación de `1.000.000` filas / `192 MiB`, plegado de
 superposiciones asentadas y limpieza automática de `.partial` obsoletos `>= 2h`) y **`RAW_TELEMETRY`** de
-escritura única (las 17 salidas restantes de telemetría 1 Hz y estado, escritas una sola vez sin
+escritura única (las 16 salidas restantes de telemetría 1 Hz y estado, escritas una sola vez sin
 reescritura posterior). Cada exportación actualiza `oscar_obs_latest`, los contadores de resumen de
 `oscar_archive_schema` (con `ocr_bloom` selectivo solo en eventos) y `oscar_event_locator`, verifica la
 paridad exacta de filas/hashes y retira la partición temporal para mantener compacto PostgreSQL (y al
 iniciar, OSCAR reconcilia las rutas existentes y exporta retroactivamente a Parquet cualquier fila
-heredada sin archivar en la tabla principal para esas 26 salidas). Las adjudicaciones y readjudicaciones
+heredada sin archivar en la tabla principal para esas 25 salidas). Las adjudicaciones y readjudicaciones
 de ocupaciones archivadas se registran en `oscar_obs_overlay` + `oscar_obs_latest` sin reescribir
 Parquet (hasta su plegado durante la compactación de eventos), y cada hora se depuran los comandos
 operativos transitorios en `cmd_commands`/`cmd_status` con más de 24 horas (conservando permanentemente
-los comandos de auditoría `%adjudicate%`). (Los sitios que configuran explícitamente `HOT_RETENTION`
-conservan filas calientes durante los días configurados más el margen de reversión antes de retirarlas).
-Antes de eliminar se vuelven a comprobar, con fallo seguro, la propiedad del archivo, la integridad de los
-objetos, la paridad y las retenciones activas.
+los comandos de auditoría `%adjudicate%`). Antes de eliminar se vuelven a comprobar, con fallo seguro, la
+propiedad del archivo, la integridad de los objetos, la paridad y las retenciones activas.
 
-Cada controlador RPM requiere el diario directo de archivos diarios. Captura el registro fuente
-antes del análisis cuando es posible y publica el día terminado como CSV heredado inmutable más un
-manifiesto SHA-256. La retención de la base de datos nunca debe sustituir este diario. El
-mantenimiento del estado de conexión y la limpieza, validada por manifiesto, de observaciones
-`dailyFile` heredadas continúan por separado.
+Cada controlador RPM requiere el diario directo de archivos diarios. Captura el registro fuente de forma
+síncrona en segmentos binarios CRC32C antes del análisis cuando es posible y publica el día terminado como
+CSV heredado inmutable más un manifiesto SHA-256. La retención de la base de datos nunca debe sustituir este
+diario. Como OSCAR 4.0 mantiene `dailyFile` solo en directo (`liveOnlyOutputNames: ["dailyFile"]`), el punto
+de conexión autenticado de solo lectura `GET /sensorhub/buckets/dailyfiles/dailyfile-slice` entrega tanto los
+segmentos vivos sin sellar de hoy (`~11 ms` de latencia habitual) como los CSV publicados de días cerrados
+(incluidos cortes que cruzan la medianoche), alimentando **Detalles del evento** y **Vista de carril** dentro
+de la interfaz Next.js 16 SWC más rápida (junto con la pila única de mapas Leaflet + `.pmtiles` sin conexión).
+En `PARQUET_PRIMARY`, `DatabasePurger` omite las pasadas heredadas de purga SQL cuando no quedan filas
+heredadas `dailyFile` anteriores a 4.0, mientras que el mantenimiento del estado de conexión y la limpieza
+validada por manifiesto de cualquier fila `dailyFile` migrada continúan por separado.
 Los segmentos privados sellados del diario se conservan durante 30 días desde el momento posterior
 entre el cierre del día y la publicación real. Con el valor predeterminado
 `requireBackupBeforeSealedJournalDeletion=false`, la eliminación exige además validar el CSV
@@ -1109,22 +1119,23 @@ medios retenidos. No elimina archivos diarios, informes, adjudicaciones, vídeo 
 ni el archivo Parquet.
 
 Las copias gestionadas por OSCAR están desactivadas de forma predeterminada. En ese modo, `backup`,
-`backup-verify`, `backup-prune` y `restore` se rechazan antes de cualquier cambio. PostgreSQL se
-ejecuta con `archive_mode=off`, sin orden de archivado externa ni montaje WAL del host. Un sitio que
-necesite un punto de recuperación gestionado puede usar la actualización validada para elegir el
-modo `single` con una ruta de copia de seguridad absoluta y segura, elegida por el operador, que no
-se solape con las raíces de la versión ni del archivo. Se recomienda una unidad física
-separada para aislar fallos, pero no es obligatoria. Cada copia manual es una instantánea
-autocontenida con el WAL necesario transmitido dentro de la copia base; la nueva instantánea debe
-verificarse antes de cambiar `CURRENT` y eliminar la instantánea gestionada anterior. El comando
-heredado `backup-prune` está retirado.
+`backup-verify` y `restore` se rechazan antes de cualquier cambio. PostgreSQL 19.0 + PostGIS 3.7.0 se
+ejecuta con `PGDATA` versionado nativo (`/var/lib/postgresql/19/docker`), `archive_mode=off`, sin
+orden de archivado externa ni montaje WAL del host. Un sitio que necesite un punto de recuperación
+gestionado puede usar la actualización validada para elegir el modo `single` con una ruta de copia de
+seguridad absoluta y segura, elegida por el operador, que no se solape con las raíces de la versión ni
+del archivo. Se recomienda una unidad física separada para aislar fallos, pero no es obligatoria. Cada
+copia manual es una instantánea autocontenida con el WAL necesario transmitido dentro de la copia base;
+la nueva instantánea debe verificarse antes de cambiar `CURRENT` y reemplazar automáticamente la
+instantánea gestionada anterior.
 
 Use los comandos `archive status`, `archive verify`, retenciones, exportación portátil y eliminación
 con vista previa y token del lanzador, y `backup` y `backup-verify` solo en modo `single`. Proteja por
 separado la clave de cifrado y conserve una copia externa si la política del sitio exige otro dominio
-de fallo. Nunca borre directamente archivos catalogados. Una actualización anterior a 3.12.2 conserva
-la base y configuración anteriores: no crea todo el perfil ni activa las sumas de comprobación de
-PostgreSQL. Inicialice un despliegue 3.12.2 nuevo o aplique una migración de producción validada aparte.
+de fallo. Nunca borre directamente archivos catalogados. OSCAR 4.0.0 establece la línea base global
+de inicio limpio: las instalaciones piloto anteriores a 4.0 (`3.5`–`3.12`) realizan una instalación nueva
+con `oscar init`, y todas las versiones futuras `4.0.0 -> 4.x -> 5.x` — incluidas futuras versiones
+mayores de PostgreSQL — se actualizan en el sitio con reversión automática instantánea en caso de fallo.
 Las guías de almacenamiento de `documentation/` son los procedimientos autorizados.
 
 Use el lanzador de la versión para `stop` y `restart` de todo el despliegue. Primero detiene la
@@ -1247,7 +1258,7 @@ En instalaciones con escáneres NII de rayos X (`UFF 2.0` o `UFF 3.0.0`), un adm
 
 - [ ] ID de nodo único; base de datos, Web ID, estadísticas y Auto Start revisados.
 - [ ] Retención de vídeo y presión revisadas antes de activar limpieza.
-- [ ] Se usó una base/configuración 3.12.2 nueva o una migración aprobada; el estado y la integridad del archivo son correctos.
+- [ ] Se usó una base/configuración 4.0.0 nueva o una migración aprobada; el estado y la integridad del archivo son correctos.
 - [ ] Se ha registrado el modo de copia. El modo desactivado no crea copias gestionadas por OSCAR; si se activa `single`, su instantánea actual se verifica, la clave externa se custodia aparte y se ha superado una restauración aislada.
 - [ ] Un carril de muestra publica CSV/manifiesto desde el diario; eventos retenidos muestran cinco JPEG y los heredados siguen reproduciéndose.
 - [ ] Servicios de buckets y OSCAR están iniciados.
@@ -1282,14 +1293,14 @@ En instalaciones con escáneres NII de rayos X (`UFF 2.0` o `UFF 3.0.0`), un adm
 
 ### Recorrido guiado de repaso (`:443`) y entorno práctico efímero de formación (`:8444`)
 
-Cualquier usuario autenticado puede pulsar **Recorrido guiado** (**icono de birrete** en la barra superior, o dentro de **Ayuda (`?`)**, **icono de signo de interrogación en círculo (`?`)**) en cualquier momento en la consola operativa (`:443`) para abrir el **Modo de repaso de solo lectura** — consultando los **15 laboratorios por rol**, las **33 videoguías sin conexión `1080p` a `30 fps`** (con subtítulos nativos en inglés `en`, español `es`, francés `fr` y griego `el` que cambian automáticamente según el idioma activo), capturas comentadas y botones **Resaltar icono** de 1 clic para señalar **Estado de salud** (icono de monitor de pulso cardíaco) o cualquier otra página o control sin inyectar alarmas simuladas ni modificar registros reales.
+Cualquier usuario autenticado puede pulsar **Recorrido guiado** (**icono de birrete** en la barra superior, o dentro de **Ayuda (`?`)**, **icono de signo de interrogación en círculo (`?`)**) en cualquier momento en la consola operativa (`:443`) para abrir el **Modo de repaso de solo lectura** — consultando los **22 laboratorios por rol** totalmente traducidos a 4 idiomas (con términos clave, errores frecuentes, guía de permisos y progreso), las **33 videoguías sin conexión `1080p` a `30 fps`** (con subtítulos nativos en inglés `en`, español `es`, francés `fr` y griego `el` que cambian automáticamente según el idioma activo), capturas comentadas y botones **Resaltar icono** de 1 clic para señalar **Estado de salud** (icono de monitor de pulso cardíaco) o cualquier otra página o control sin inyectar alarmas simuladas ni modificar registros reales.
 
 Para practicar la inyección de alarmas, subida de muestras o edición de carriles sin tocar sensores reales, inicie el **Entorno práctico de formación (`oscar-sandbox`)** aislado en el puerto HTTPS `8444` (en 1 clic desde **Recorrido guiado** / **Ayuda (`?`)** cuando `sudo bash oscar.sh sandbox enable-ui-bridge` está activo en Ubuntu, o por CLI; el inicio idempotente `start` está abierto a cualquier usuario autenticado, mientras que `stop`/`reset` anticipado requiere **Administrador**):
 
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh sandbox start` (detener y purgar con `sudo bash oscar.sh sandbox stop`).
 - **Windows 11 + WSL 2:** `.\oscar.bat sandbox start` (detener y purgar con `.\oscar.bat sandbox stop`).
 
-El entorno reutiliza las imágenes OSCAR instaladas con volúmenes desechables (`oscar_sandbox_state`, `oscar_sandbox_pg`), copia unidireccional de credenciales y Passkeys (inicie sesión en `https://<host>:8444` con su cuenta habitual sin afectar `:443`), verificación previa de `>= 3.5 GiB` de RAM libre, `archive.enabled = false` (`0` archivos `.parquet`), apagado automático tras `120 min` (2 horas) con cuenta atrás en vivo que purga todos los datos de práctica al expirar (`< 2 s`), marca `TRAINING SANDBOX — NON-OPERATIONAL` en cada exportación y microemuladores locales Rapiscan (`127.0.0.1:10099`), mochila móvil RS-350 (`127.0.0.1:10110`), cámara RTSP (`127.0.0.1:8554/tutorial-cam`) y `WebRelay-Quad` (`127.0.0.1:10180`) en **15 laboratorios guiados** (incluidos el Laboratorio de operador `1.6` para crear y exportar un muro personalizado en `/dashboards` y el Laboratorio de administrador `3.6` para configurar y supervisar un detector móvil RS-350 local en `127.0.0.1:10110`, abriendo automáticamente `/event-log` con la columna **`Código de adjudicación`** visible para `Code 9999`, `Code 9998` y pases limpios, `/health` para fallos y Laboratorio `3.5` WebRelay, y **vista dividida `/sensorhub/admin`**) más certificado PDF de finalización (descárguelo antes de que finalice el temporizador).
+El entorno reutiliza las imágenes OSCAR instaladas con volúmenes desechables (`oscar_sandbox_state`, `oscar_sandbox_pg`), copia unidireccional de credenciales y Passkeys (inicie sesión en `https://<host>:8444` con su cuenta habitual sin afectar `:443`), verificación previa de `>= 3.5 GiB` de RAM libre, modo `PARQUET_PRIMARY` con `archive.enabled = false` (`0` archivos `.parquet`), apagado automático tras `120 min` (2 horas) con cuenta atrás en vivo que purga todos los datos de práctica al expirar (`< 2 s`), marca `TRAINING SANDBOX — NON-OPERATIONAL` en cada exportación y microemuladores locales Rapiscan (`127.0.0.1:10099`), mochila móvil RS-350 (`127.0.0.1:10110`), cámara RTSP (`127.0.0.1:8554/tutorial-cam`) y `WebRelay-Quad` (`127.0.0.1:10180`) en **22 laboratorios guiados** (`8` Operador/Visor, `5` Supervisor y `9` Administrador — incluidos Orientación `1.1`, Paneles personalizados `1.8`, Auditoría y retención `2.2`, Federación `2.4`, EML/OCR/Proxy `3.3`, WebRelay `3.6`, Detector móvil RS-350 `3.7`, Copias USB/DR `3.8` y Actualizaciones/Canales y 10 años `3.9`, abriendo automáticamente `/event-log` para `Code 9999`/`9998`/limpios, `/health` para fallos y WebRelay, y **vista dividida `/sensorhub/admin`**) más certificado PDF de finalización (descárguelo antes de que finalice el temporizador).
 
 ![Asistente de formación y laboratorio de operador en el entorno aislado](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
@@ -1308,7 +1319,7 @@ El entorno reutiliza las imágenes OSCAR instaladas con volúmenes desechables (
 
 ### 13.3 Actualización del sistema sin login de GitHub y creador USB de autoinstalación
 
-Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer -> Usuarios y acceso (`/users?tab=update`) -> Actualización del sistema** (o mediante `sudo bash oscar.sh update check|apply` en Ubuntu 24.04 y `.\oscar.bat update check|apply` en Windows 11) **sin cuenta ni token de GitHub**. OSCAR consulta de forma anónima las versiones oficiales de `ORNL/oscar`, verifica el resumen SHA-256 antes de extraer en un directorio limpio paralelo, conserva `.env`, `secrets/`, `tls/` y los volúmenes Docker, y revierte automáticamente si falla `/healthz`. En portales aislados sin internet, se puede cargar `oscar-<version>.zip` directamente en el mismo panel.
+Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer -> Usuarios y acceso (`/users?tab=update`) -> Actualización del sistema** (o mediante `sudo bash oscar.sh update check|apply` en Ubuntu 24.04/26.04 LTS y `.\oscar.bat update check|apply` en Windows 11) **sin cuenta ni token de GitHub**. De forma predeterminada, OSCAR sigue el canal **`Producción (Estable — Última oficial)`** (`releases/latest`), mientras que los portales de evaluación pueden activar opcionalmente **`Desarrollo (Pre-lanzamiento — Opcional)`** en el mismo panel (o mediante `--channel dev` / `update channel dev`) para consultar versiones preliminares de desarrollo de forma anónima vía `releases.atom` y volver a Producción en cualquier momento. OSCAR verifica el resumen SHA-256 antes de extraer en un directorio limpio paralelo, conserva `.env`, `secrets/`, `tls/` y los volúmenes Docker, y revierte automáticamente si falla `/healthz`. En portales aislados sin internet, se puede cargar `oscar-<version>.zip` directamente en el mismo panel.
 
 ![Actualización del sistema desde GitHub sin login y sin conexión](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/54-zero-login-github-system-update.png)
 
@@ -1323,7 +1334,7 @@ Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer ->
   </video>
 </details>
 
-Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-3.12.2-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-3.12.2-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
+Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-4.0.0-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-4.0.0-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
 
 ![Creador USB de autoinstalación Ubuntu 24.04 sin conexión](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1350,7 +1361,7 @@ Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete in
 | OSM 403/bloqueado | No use directamente servidores voluntarios incumpliendo su política. Configure proveedor/proxy OSM aprobado o use Esri mientras se corrige. |
 | CSV rechazado | Revise encabezado/orden, grupos de seis, índices secuenciales, número de celdas, numéricos, vacíos sin comillas y ausencia de comas internas. |
 | Falta un carril tras CSV | Busque UniqueID ya cargado, nombre mayor de 12, errores de hijos y espere la carga asíncrona. |
-| **Sensores** está vacío tras reiniciar después de cargar el CSV | La carga creó módulos en memoria, pero no se conservó la configuración completa. Vuelva a cargar si hace falta, espere a que aparezcan todos los carriles e hijos, pulse **Guardar** globalmente, reinicie OSCAR y compruebe otra vez **Sensores**. Si un nodo 3.12.2 sigue perdiendo los carriles, revise los logs de OSCAR y verifique que el propietario pueda escribir en `/var/lib/oscar/config.json`. |
+| **Sensores** está vacío tras reiniciar después de cargar el CSV | La carga creó módulos en memoria, pero no se conservó la configuración completa. Vuelva a cargar si hace falta, espere a que aparezcan todos los carriles e hijos, pulse **Guardar** globalmente, reinicie OSCAR y compruebe otra vez **Sensores**. Si un nodo 4.0.0 sigue perdiendo los carriles, revise los logs de OSCAR y verifique que el propietario pueda escribir en `/var/lib/oscar/config.json`. |
 | Una vista operativa está vacía o rechaza su clave | Confirme que **Claves de vista operativa** del carril contiene exactamente la clave en minúsculas, aplique y guarde globalmente, reinicie el carril si procede y use `?view=<clave>` o `/view/<clave>`. Una asignación vacía nunca coincide con una vista delimitada. |
 | RPM no inicia | Pruebe alcance del host, puerto, cortafuegos, rango Aspect y disponibilidad; revise el error del hijo. |
 | Cámara no inicia | Pruebe RTSP/credenciales, quite `rtsp://` del host, no duplique puerto, confirme códec Axis o ruta Custom y pruebe desde el host OSCAR. |
@@ -1407,4 +1418,4 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
 
 ---
 
-Base del documento: comportamiento del código OSCAR 3.12.2, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.
+Base del documento: comportamiento del código OSCAR 4.0.0, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.

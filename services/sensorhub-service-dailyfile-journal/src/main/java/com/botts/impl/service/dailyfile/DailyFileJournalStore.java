@@ -26,6 +26,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -803,6 +804,221 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
                 }
             }).filter(Objects::nonNull).min(Comparator.naturalOrder());
         }
+    }
+
+    @Override
+    public List<DailyFileRecord> readLiveRecords(String laneId,
+                                                 LocalDate day,
+                                                 Instant startInclusive,
+                                                 Instant endExclusive,
+                                                 int limit) throws IOException {
+        ensureOpen();
+        String checkedLaneId = requireLaneId(laneId);
+        Objects.requireNonNull(day, "day");
+        Objects.requireNonNull(startInclusive, "startInclusive");
+        Objects.requireNonNull(endExclusive, "endExclusive");
+        if (limit <= 0 || !startInclusive.isBefore(endExclusive)) {
+            return List.of();
+        }
+        DayWindow window = DayWindow.forDate(day, zoneId);
+        if (!endExclusive.isAfter(window.startInclusive) || !startInclusive.isBefore(window.endExclusive)) {
+            return List.of();
+        }
+
+        Path laneDirectory = segmentsDirectory.resolve(directoryId(checkedLaneId));
+        if (!Files.isDirectory(laneDirectory, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(laneDirectory)) {
+            return List.of();
+        }
+        Path idFile = laneDirectory.resolve("lane.id");
+        if (Files.exists(idFile, LinkOption.NOFOLLOW_LINKS)) {
+            if (!isRegularFileNoFollow(idFile) || fileSizeNoFollow(idFile) > MAX_IDENTIFIER_BYTES) {
+                throw new IOException("Journal lane identity is linked, non-regular, or oversized: " + idFile);
+            }
+            if (!checkedLaneId.equals(readBoundedUtf8(idFile, MAX_IDENTIFIER_BYTES, "journal lane identity"))) {
+                return List.of();
+            }
+        }
+
+        Path dayDirectory = laneDirectory.resolve(day.toString());
+        if (!Files.isDirectory(dayDirectory, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(dayDirectory)) {
+            return List.of();
+        }
+
+        List<Path> sealedSegments;
+        List<Path> extraOpenSegments = List.of();
+        Path activeOpenSegment = null;
+        long activeOpenSafeEnd = -1L;
+
+        // Briefly lock the active lane only to snapshot segment paths and the exact
+        // frame-aligned size of the active .open segment; never hold the write lock
+        // across disk reads.
+        LaneState activeLane = lanes.get(checkedLaneId);
+        if (activeLane != null) {
+            activeLane.lock.lock();
+            try {
+                sealedSegments = listSegments(dayDirectory, ".seg");
+                if (day.equals(activeLane.activeDay)) {
+                    if (activeLane.openSegment != null && activeLane.channel != null) {
+                        activeOpenSegment = activeLane.openSegment;
+                        activeOpenSafeEnd = activeLane.channel.size();
+                    }
+                } else {
+                    extraOpenSegments = listSegments(dayDirectory, ".open");
+                }
+            } finally {
+                activeLane.lock.unlock();
+            }
+        } else {
+            sealedSegments = listSegments(dayDirectory, ".seg");
+            extraOpenSegments = listSegments(dayDirectory, ".open");
+        }
+
+        List<DailyFileRecord> results = new ArrayList<>();
+        for (Path segment : sealedSegments) {
+            if (results.size() >= limit) {
+                break;
+            }
+            scanLiveSegment(segment, -1L, false, startInclusive, endExclusive, limit, results);
+        }
+        if (activeOpenSegment != null && results.size() < limit) {
+            scanLiveSegment(activeOpenSegment, activeOpenSafeEnd, true, startInclusive, endExclusive, limit, results);
+        } else {
+            for (Path openSegment : extraOpenSegments) {
+                if (results.size() >= limit) {
+                    break;
+                }
+                scanLiveSegment(openSegment, -1L, true, startInclusive, endExclusive, limit, results);
+            }
+        }
+        return results;
+    }
+
+    /**
+     * Read-only scan of one sealed ({@code .seg}) or live ({@code .open}) segment, collecting
+     * CRC-verified records in {@code [startInclusive, endExclusive)} up to {@code limit}.
+     * Avoids allocating UTF-8 strings for records outside the requested window.
+     */
+    private void scanLiveSegment(Path segment,
+                                 long snapshotByteLimit,
+                                 boolean allowPartialTail,
+                                 Instant startInclusive,
+                                 Instant endExclusive,
+                                 int limit,
+                                 List<DailyFileRecord> out) throws IOException {
+        Path target = resolveLiveReadableSegment(segment, allowPartialTail);
+        if (target == null) {
+            return;
+        }
+        if (!isRegularFileNoFollow(target)) {
+            throw new IOException("Refusing linked or non-regular journal segment: " + target);
+        }
+        try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ,
+                LinkOption.NOFOLLOW_LINKS)) {
+            long channelSize = channel.size();
+            long maxBytes = snapshotByteLimit >= 0L ? Math.min(snapshotByteLimit, channelSize) : channelSize;
+            if (maxBytes < SEGMENT_HEADER_BYTES) {
+                if (allowPartialTail) {
+                    return;
+                }
+                throw new IOException("Journal segment has a truncated header: " + target);
+            }
+            validateHeader(channel, target);
+            channel.position(SEGMENT_HEADER_BYTES);
+
+            long logicalOffset = SEGMENT_HEADER_BYTES;
+            ByteBuffer readBuffer = ByteBuffer.allocate(64 * 1024);
+            readBuffer.flip();
+            while (logicalOffset < maxBytes && out.size() < limit) {
+                long frameStart = logicalOffset;
+                if (maxBytes - frameStart < FRAME_HEADER_BYTES) {
+                    if (allowPartialTail) {
+                        break;
+                    }
+                    throw new IOException("Journal segment has a truncated frame header: "
+                            + target + " at offset " + frameStart);
+                }
+                ensureBuffered(channel, readBuffer, FRAME_HEADER_BYTES, maxBytes - logicalOffset);
+                int length = readBuffer.getInt();
+                int expectedCrc = readBuffer.getInt();
+                logicalOffset += FRAME_HEADER_BYTES;
+                if (length < RECORD_TIMESTAMP_BYTES || length > RECORD_TIMESTAMP_BYTES + maxRecordBytes) {
+                    if (allowPartialTail) {
+                        break;
+                    }
+                    validatePayloadLength(length, target, frameStart);
+                }
+                if (maxBytes - logicalOffset < length) {
+                    if (allowPartialTail) {
+                        break;
+                    }
+                    throw new IOException("Journal segment has a truncated frame payload: "
+                            + target + " at offset " + frameStart);
+                }
+                byte[] bytes = new byte[length];
+                if (length <= readBuffer.capacity()) {
+                    ensureBuffered(channel, readBuffer, length, maxBytes - logicalOffset);
+                    readBuffer.get(bytes);
+                } else {
+                    int buffered = readBuffer.remaining();
+                    if (buffered > 0) {
+                        readBuffer.get(bytes, 0, buffered);
+                    }
+                    readFully(channel, ByteBuffer.wrap(bytes, buffered, length - buffered));
+                }
+                logicalOffset += length;
+                if (crc32c(bytes) != expectedCrc) {
+                    throw new IOException("CRC mismatch in " + target + " at offset " + frameStart);
+                }
+                ByteBuffer tsBuf = ByteBuffer.wrap(bytes, 0, RECORD_TIMESTAMP_BYTES);
+                long epochSecond = tsBuf.getLong();
+                int nano = tsBuf.getInt();
+                if (nano < 0 || nano > 999_999_999) {
+                    throw new IOException("Invalid journal timestamp nanoseconds: " + nano);
+                }
+                Instant recordInstant = Instant.ofEpochSecond(epochSecond, nano);
+                if (!recordInstant.isBefore(startInclusive) && recordInstant.isBefore(endExclusive)) {
+                    String rawLine = new String(
+                            bytes,
+                            RECORD_TIMESTAMP_BYTES,
+                            bytes.length - RECORD_TIMESTAMP_BYTES,
+                            StandardCharsets.UTF_8);
+                    out.add(new DailyFileRecord(recordInstant, rawLine));
+                }
+            }
+        } catch (NoSuchFileException missing) {
+            if (allowPartialTail) {
+                Path sealedTwin = sealedTwinOf(segment);
+                if (sealedTwin != null && !sealedTwin.equals(target)
+                        && Files.exists(sealedTwin, LinkOption.NOFOLLOW_LINKS)) {
+                    scanLiveSegment(sealedTwin, snapshotByteLimit, false, startInclusive, endExclusive, limit, out);
+                    return;
+                }
+            }
+            // Segment directory may have been concurrently aged out after publication; ignore cleanly.
+        }
+    }
+
+    private static Path resolveLiveReadableSegment(Path segment, boolean allowSealedTwinFallback) {
+        if (Files.exists(segment, LinkOption.NOFOLLOW_LINKS)) {
+            return segment;
+        }
+        if (allowSealedTwinFallback) {
+            Path sealedTwin = sealedTwinOf(segment);
+            if (sealedTwin != null && Files.exists(sealedTwin, LinkOption.NOFOLLOW_LINKS)) {
+                return sealedTwin;
+            }
+        }
+        return null;
+    }
+
+    private static Path sealedTwinOf(Path segment) {
+        String name = segment.getFileName().toString();
+        if (!name.endsWith(".open")) {
+            return null;
+        }
+        return segment.resolveSibling(name.substring(0, name.length() - 5) + ".seg");
     }
 
     /** Visible for tests and for an explicit administrative flush. */

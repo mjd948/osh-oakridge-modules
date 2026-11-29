@@ -2045,6 +2045,58 @@ public class DailyFileJournalStoreTest {
         }
     }
 
+    @Test
+    public void readLiveRecordsScansSealedAndActiveOpenSegmentsWithinBoundsAndLimit() throws Exception {
+        String laneId = "urn:osh:system:lane:live-slice-lane";
+        LocalDate today = LocalDate.of(2026, 10, 16);
+        Instant base = today.atTime(10, 0).atZone(NEW_YORK).toInstant();
+        clock.set(base);
+        // Force small segments so multiple .seg rotations + an unforced .open segment coexist today.
+        config.maxSegmentBytes = 256;
+        config.maxUnforcedRecords = 1000;
+
+        try (DailyFileJournalStore store = newStore();
+             DailyFileWriterHandle writer = store.openWriter(laneId)) {
+            for (int i = 0; i < 12; i++) {
+                writer.append(new DailyFileRecord(
+                        base.plusSeconds(i),
+                        String.format("GS,live-record-%02d,0010,0012,0011,0013", i)));
+            }
+
+            // Day is NOT published yet, and latest records sit in an unforced .open segment.
+            assertFalse(store.isPublished(laneId,
+                    today.atStartOfDay(NEW_YORK).toInstant(),
+                    today.plusDays(1).atStartOfDay(NEW_YORK).toInstant()));
+
+            // Slice spanning sealed .seg and active .open segments [base+3s, base+11s)
+            List<DailyFileRecord> slice = store.readLiveRecords(
+                    laneId, today, base.plusSeconds(3), base.plusSeconds(11), 100);
+            assertEquals(8, slice.size());
+            assertEquals("GS,live-record-03,0010,0012,0011,0013", slice.get(0).rawLine());
+            assertEquals(base.plusSeconds(3), slice.get(0).timestamp());
+            assertEquals("GS,live-record-10,0010,0012,0011,0013", slice.get(7).rawLine());
+            assertEquals(base.plusSeconds(10), slice.get(7).timestamp());
+
+            // Verify tail-only slice from the active .open segment
+            List<DailyFileRecord> tail = store.readLiveRecords(
+                    laneId, today, base.plusSeconds(10), base.plusSeconds(12), 100);
+            assertEquals(2, tail.size());
+            assertEquals("GS,live-record-10,0010,0012,0011,0013", tail.get(0).rawLine());
+            assertEquals("GS,live-record-11,0010,0012,0011,0013", tail.get(1).rawLine());
+
+            // Verify limit cap
+            List<DailyFileRecord> capped = store.readLiveRecords(
+                    laneId, today, base, base.plusSeconds(12), 4);
+            assertEquals(4, capped.size());
+            assertEquals("GS,live-record-00,0010,0012,0011,0013", capped.get(0).rawLine());
+            assertEquals("GS,live-record-03,0010,0012,0011,0013", capped.get(3).rawLine());
+
+            // Verify non-existent lane or non-overlapping window returns empty
+            assertTrue(store.readLiveRecords("urn:osh:system:lane:missing", today, base, base.plusSeconds(12), 10).isEmpty());
+            assertTrue(store.readLiveRecords(laneId, today.plusDays(1), base, base.plusSeconds(12), 10).isEmpty());
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private volatile Instant instant;
 

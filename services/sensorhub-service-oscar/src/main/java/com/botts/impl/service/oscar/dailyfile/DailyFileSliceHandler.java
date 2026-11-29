@@ -13,6 +13,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import org.sensorhub.api.database.IObsSystemDatabase;
 import org.sensorhub.api.datastore.DataStoreException;
+import org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord;
 import org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService;
 
 import javax.servlet.http.HttpServletRequest;
@@ -293,7 +294,38 @@ public final class DailyFileSliceHandler implements IObjectHandler {
         if (legacyCsvPath != null)
             return sliceExportedHeaderCsv(legacyCsvPath, effectiveStart, effectiveEnd, remainingCeiling);
 
-        return new DayReadResult(false, List.of(), false);
+        return readLiveJournalDaySlice(laneUid, day, effectiveStart, effectiveEnd, remainingCeiling);
+    }
+
+    private DayReadResult readLiveJournalDaySlice(String laneUid,
+                                                  LocalDate day,
+                                                  Instant effectiveStart,
+                                                  Instant effectiveEnd,
+                                                  int remainingCeiling) throws IOException {
+        IDailyFileJournalService service;
+        try {
+            service = journalServiceSupplier.get();
+        } catch (RuntimeException ignored) {
+            return new DayReadResult(false, List.of(), false);
+        }
+        if (service == null || !service.isJournalReady()) {
+            return new DayReadResult(false, List.of(), false);
+        }
+
+        Instant endExclusive = plusNanosClamped(effectiveEnd, 1L);
+        List<DailyFileRecord> liveRecords = service.readLiveRecords(
+                laneUid, day, effectiveStart, endExclusive, remainingCeiling);
+        if (liveRecords == null || liveRecords.isEmpty()) {
+            return new DayReadResult(false, List.of(), false);
+        }
+
+        List<MatchedRecord> matches = new ArrayList<>(liveRecords.size());
+        for (DailyFileRecord record : liveRecords) {
+            if (record != null && record.timestamp() != null && record.rawLine() != null) {
+                matches.add(new MatchedRecord(record.timestamp(), record.rawLine()));
+            }
+        }
+        return new DayReadResult(!matches.isEmpty(), matches, matches.size() >= remainingCeiling);
     }
 
     private DayReadResult sliceJournalLegacyCsv(Path csvPath,
@@ -936,6 +968,14 @@ public final class DailyFileSliceHandler implements IObjectHandler {
     private static Instant plusMillisClamped(Instant instant, long millis) {
         try {
             return instant.plusMillis(millis);
+        } catch (DateTimeException | ArithmeticException overflow) {
+            return Instant.MAX;
+        }
+    }
+
+    private static Instant plusNanosClamped(Instant instant, long nanos) {
+        try {
+            return instant.plusNanos(nanos);
         } catch (DateTimeException | ArithmeticException overflow) {
             return Instant.MAX;
         }

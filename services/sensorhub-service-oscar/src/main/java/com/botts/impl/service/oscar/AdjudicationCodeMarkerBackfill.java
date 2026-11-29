@@ -47,9 +47,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -147,6 +149,8 @@ public final class AdjudicationCodeMarkerBackfill {
 
     private record TimestampedCode(Instant reportTime, String occupancyObsId, int code) {}
 
+    private static final String ADJUDICATED_OCCUPANCY_CQL = "adjudicatedIdsCount > 0";
+
     private int performBackfill() {
         if (stopRequested || Files.isRegularFile(markerPath))
             return 0;
@@ -156,7 +160,6 @@ public final class AdjudicationCodeMarkerBackfill {
         if (obsStore == null || statusStore == null)
             return 0;
 
-        List<TimestampedCode> candidates = new ArrayList<>();
         CommandStatusFilter statusFilter = new CommandStatusFilter.Builder()
                 .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
                 .withCommands(new CommandFilter.Builder()
@@ -166,96 +169,128 @@ public final class AdjudicationCodeMarkerBackfill {
                         .build())
                 .build();
 
-        try (var stream = statusStore.select(statusFilter)) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
-                if (stopRequested)
-                    return 0;
-                ICommandStatus status = it.next();
-                AdjudicationControl.extractCompletedResultSummary(status).ifPresent(summary -> candidates.add(
-                        new TimestampedCode(
-                                status.getReportTime() != null ? status.getReportTime() : Instant.EPOCH,
-                                summary.occupancyObsId(),
-                                summary.adjudicationCode())));
-            }
-        }
+        long completedAdjudications = countCompletedAdjudications(statusStore, statusFilter);
+        Set<BigId> occStreamIds = resolveOccupancyStreamIds(database, obsStore);
+        long adjudicatedOccupancyCount = occStreamIds == null
+                ? -1L
+                : (occStreamIds.isEmpty() ? 0L : countAdjudicatedOccupancies(obsStore, occStreamIds));
 
-        candidates.sort(Comparator.comparing(TimestampedCode::reportTime));
-        Map<String, Integer> latestCodeByEncodedObsId = new LinkedHashMap<>();
-        for (TimestampedCode candidate : candidates) {
-            latestCodeByEncodedObsId.put(candidate.occupancyObsId(), candidate.code());
+        // Fresh-install / zero-adjudication fast path: avoid opening command-status or
+        // occupancy key streams when neither completed adjudications nor adjudicated
+        // occupancies exist.
+        if (completedAdjudications == 0L && adjudicatedOccupancyCount == 0L) {
+            if (!stopRequested) {
+                writeCompletionMarker(0);
+                logger.info("No historical adjudicated occupancies found; marked adjudication code backfill complete");
+            }
+            return 0;
         }
 
         int updatedOccupancies = 0;
-        for (var entry : latestCodeByEncodedObsId.entrySet()) {
-            if (stopRequested)
-                return updatedOccupancies;
-            BigId obsId;
-            try {
-                obsId = obsIdEncoder.decodeID(entry.getKey());
-            } catch (Exception ignored) {
-                continue;
+        if (completedAdjudications != 0L) {
+            List<TimestampedCode> candidates = new ArrayList<>();
+            try (var stream = statusStore.select(statusFilter)) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    if (stopRequested)
+                        return 0;
+                    ICommandStatus status = it.next();
+                    AdjudicationControl.extractCompletedResultSummary(status).ifPresent(summary -> candidates.add(
+                            new TimestampedCode(
+                                    status.getReportTime() != null ? status.getReportTime() : Instant.EPOCH,
+                                    summary.occupancyObsId(),
+                                    summary.adjudicationCode())));
+                }
             }
-            if (obsId == null)
-                continue;
-            if (applyMarkerIfMissing(obsStore, obsId, entry.getValue(), null))
-                updatedOccupancies++;
+
+            candidates.sort(Comparator.comparing(TimestampedCode::reportTime));
+            Map<String, Integer> latestCodeByEncodedObsId = new LinkedHashMap<>();
+            for (TimestampedCode candidate : candidates) {
+                latestCodeByEncodedObsId.put(candidate.occupancyObsId(), candidate.code());
+            }
+
+            for (var entry : latestCodeByEncodedObsId.entrySet()) {
+                if (stopRequested)
+                    return updatedOccupancies;
+                BigId obsId;
+                try {
+                    obsId = obsIdEncoder.decodeID(entry.getKey());
+                } catch (Exception ignored) {
+                    continue;
+                }
+                if (obsId == null)
+                    continue;
+                if (applyMarkerIfMissing(obsStore, obsId, entry.getValue(), null))
+                    updatedOccupancies++;
+            }
         }
 
         if (stopRequested)
             return updatedOccupancies;
 
-        ObsFilter emlFilter = new ObsFilter.Builder()
-                .withDataStreams(new DataStreamFilter.Builder()
+        if ((occStreamIds == null || !occStreamIds.isEmpty()) && adjudicatedOccupancyCount != 0L) {
+            // Conjoin adjudicatedIdsCount > 0 so tiered archive stores prune zero-adjudication
+            // Parquet generations via oscar_archive_schema.adjudicated_alarm_count.
+            ObsFilter.Builder emlBuilder = new ObsFilter.Builder()
+                    .withCQLFilter(ADJUDICATED_OCCUPANCY_CQL + " AND adjudicatedIds='" + Adjudication.EML_NON_THREAT_MARKER + "'");
+            if (occStreamIds != null) {
+                emlBuilder.withDataStreams(occStreamIds);
+            } else {
+                emlBuilder.withDataStreams(new DataStreamFilter.Builder()
                         .withObservedProperties(RADHelper.DEF_OCCUPANCY)
-                        .build())
-                .withCQLFilter("adjudicatedIds='" + Adjudication.EML_NON_THREAT_MARKER + "'")
-                .build();
-        List<BigId> emlObsIds = new ArrayList<>();
-        try (var stream = obsStore.selectKeys(emlFilter)) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
+                        .build());
+            }
+            ObsFilter emlFilter = emlBuilder.build();
+            List<BigId> emlObsIds = new ArrayList<>();
+            try (var stream = obsStore.selectKeys(emlFilter)) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    if (stopRequested)
+                        return updatedOccupancies;
+                    emlObsIds.add(it.next());
+                }
+            } catch (Exception e) {
+                logger.debug("Skipping EML marker scan during adjudication code backfill: {}", e.getMessage());
+            }
+
+            for (BigId obsId : emlObsIds) {
                 if (stopRequested)
                     return updatedOccupancies;
-                emlObsIds.add(it.next());
+                if (applyMarkerIfMissing(obsStore, obsId, Adjudication.EML_NON_THREAT_CODE, Adjudication.EML_NON_THREAT_MARKER))
+                    updatedOccupancies++;
             }
-        } catch (Exception e) {
-            logger.debug("Skipping EML marker scan during adjudication code backfill: {}", e.getMessage());
-        }
 
-        for (BigId obsId : emlObsIds) {
             if (stopRequested)
                 return updatedOccupancies;
-            if (applyMarkerIfMissing(obsStore, obsId, Adjudication.EML_NON_THREAT_CODE, Adjudication.EML_NON_THREAT_MARKER))
-                updatedOccupancies++;
-        }
 
-        if (stopRequested)
-            return updatedOccupancies;
-
-        ObsFilter extOccFilter = new ObsFilter.Builder()
-                .withDataStreams(new DataStreamFilter.Builder()
+            ObsFilter.Builder extOccBuilder = new ObsFilter.Builder()
+                    .withCQLFilter(ADJUDICATED_OCCUPANCY_CQL + " AND adjudicatedIds='" + Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER + "'");
+            if (occStreamIds != null) {
+                extOccBuilder.withDataStreams(occStreamIds);
+            } else {
+                extOccBuilder.withDataStreams(new DataStreamFilter.Builder()
                         .withObservedProperties(RADHelper.DEF_OCCUPANCY)
-                        .build())
-                .withCQLFilter("adjudicatedIds='" + Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER + "'")
-                .build();
-        List<BigId> extOccObsIds = new ArrayList<>();
-        try (var stream = obsStore.selectKeys(extOccFilter)) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
+                        .build());
+            }
+            ObsFilter extOccFilter = extOccBuilder.build();
+            List<BigId> extOccObsIds = new ArrayList<>();
+            try (var stream = obsStore.selectKeys(extOccFilter)) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    if (stopRequested)
+                        return updatedOccupancies;
+                    extOccObsIds.add(it.next());
+                }
+            } catch (Exception e) {
+                logger.debug("Skipping Extended Occupancy Gamma marker scan during adjudication code backfill: {}", e.getMessage());
+            }
+
+            for (BigId obsId : extOccObsIds) {
                 if (stopRequested)
                     return updatedOccupancies;
-                extOccObsIds.add(it.next());
+                if (applyMarkerIfMissing(obsStore, obsId, Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE, Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER))
+                    updatedOccupancies++;
             }
-        } catch (Exception e) {
-            logger.debug("Skipping Extended Occupancy Gamma marker scan during adjudication code backfill: {}", e.getMessage());
-        }
-
-        for (BigId obsId : extOccObsIds) {
-            if (stopRequested)
-                return updatedOccupancies;
-            if (applyMarkerIfMissing(obsStore, obsId, Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE, Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER))
-                updatedOccupancies++;
         }
 
         if (!stopRequested) {
@@ -263,6 +298,51 @@ public final class AdjudicationCodeMarkerBackfill {
             logger.info("Backfilled adjudication code markers onto {} historical occupancies", updatedOccupancies);
         }
         return updatedOccupancies;
+    }
+
+    private long countCompletedAdjudications(
+            org.sensorhub.api.datastore.command.ICommandStatusStore statusStore,
+            CommandStatusFilter statusFilter) {
+        try {
+            return statusStore.countMatchingEntries(statusFilter);
+        } catch (Exception e) {
+            logger.debug("Falling back to full command-status scan during adjudication code backfill: {}", e.getMessage());
+            return -1L;
+        }
+    }
+
+    private Set<BigId> resolveOccupancyStreamIds(IObsSystemDatabase db, IObsStore obsStore) {
+        var dsStore = db.getDataStreamStore();
+        if (dsStore == null)
+            dsStore = obsStore.getDataStreams();
+        if (dsStore == null)
+            return Set.of();
+        Set<BigId> ids = new LinkedHashSet<>();
+        DataStreamFilter filter = new DataStreamFilter.Builder()
+                .withObservedProperties(RADHelper.DEF_OCCUPANCY)
+                .build();
+        try (var keys = dsStore.selectKeys(filter)) {
+            keys.forEach(key -> {
+                if (key != null && key.getInternalID() != null)
+                    ids.add(key.getInternalID());
+            });
+        } catch (Exception e) {
+            logger.debug("Unable to pre-resolve occupancy datastreams during adjudication code backfill: {}", e.getMessage());
+            return null;
+        }
+        return ids;
+    }
+
+    private long countAdjudicatedOccupancies(IObsStore obsStore, Set<BigId> occStreamIds) {
+        try {
+            return obsStore.countMatchingEntries(new ObsFilter.Builder()
+                    .withDataStreams(occStreamIds)
+                    .withCQLFilter(ADJUDICATED_OCCUPANCY_CQL)
+                    .build());
+        } catch (Exception e) {
+            logger.debug("Falling back to marker scans during adjudication code backfill: {}", e.getMessage());
+            return -1L;
+        }
     }
 
     private boolean applyMarkerIfMissing(IObsStore obsStore, BigId obsId, int code, String requiredMarker) {

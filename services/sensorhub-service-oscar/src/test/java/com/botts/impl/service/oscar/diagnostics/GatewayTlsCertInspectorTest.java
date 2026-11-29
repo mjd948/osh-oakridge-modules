@@ -127,6 +127,99 @@ public class GatewayTlsCertInspectorTest {
         ResponseCapture notFound = new ResponseCapture();
         servlet.doGet(stubRequest("/unknown", "operator"), notFound.proxy());
         assertEquals(HttpServletResponse.SC_NOT_FOUND, notFound.status);
+
+        ResponseCapture unauthCert = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-certificate", null), unauthCert.proxy());
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, unauthCert.status);
+
+        ResponseCapture missingCert = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-certificate", "viewer"), missingCert.proxy());
+        assertEquals(HttpServletResponse.SC_NOT_FOUND, missingCert.status);
+    }
+
+    @Test
+    public void exportsRootCaFromChainStripsNonCertMaterialAndSupportsFullChainScope() throws Exception {
+        // Generate real self-signed leaf + Root CA PEMs using JDK keytool (always available in JDK 25)
+        Path ksCa = tempFolder.getRoot().toPath().resolve("ca.p12");
+        Path ksLeaf = tempFolder.getRoot().toPath().resolve("leaf.p12");
+        Path caPem = tempFolder.getRoot().toPath().resolve("ca.pem");
+        Path leafPem = tempFolder.getRoot().toPath().resolve("leaf.pem");
+
+        runKeytool("-genkeypair", "-alias", "ca", "-keyalg", "RSA", "-keysize", "2048",
+                "-validity", "365", "-dname", "CN=OSCAR Test Root CA",
+                "-ext", "BasicConstraints:critical=ca:true",
+                "-keystore", ksCa.toString(), "-storepass", "changeit", "-keypass", "changeit");
+        runKeytool("-exportcert", "-rfc", "-alias", "ca",
+                "-keystore", ksCa.toString(), "-storepass", "changeit", "-file", caPem.toString());
+
+        runKeytool("-genkeypair", "-alias", "leaf", "-keyalg", "RSA", "-keysize", "2048",
+                "-validity", "365", "-dname", "CN=oscar.test",
+                "-ext", "BasicConstraints=ca:false",
+                "-keystore", ksLeaf.toString(), "-storepass", "changeit", "-keypass", "changeit");
+        runKeytool("-exportcert", "-rfc", "-alias", "leaf",
+                "-keystore", ksLeaf.toString(), "-storepass", "changeit", "-file", leafPem.toString());
+
+        String caContent = Files.readString(caPem, StandardCharsets.UTF_8);
+        String leafContent = Files.readString(leafPem, StandardCharsets.UTF_8);
+
+        // Combine leaf + CA + a decoy PRIVATE KEY block to verify private material is NEVER returned
+        Path chainFile = tempFolder.getRoot().toPath().resolve("server-chain.crt");
+        Files.writeString(chainFile,
+                leafContent + "\n-----BEGIN PRIVATE KEY-----\nSECRET_NEVER_EXPOSE\n-----END PRIVATE KEY-----\n" + caContent,
+                StandardCharsets.UTF_8);
+
+        var inspector = new GatewayTlsCertInspector(chainFile, Clock.systemUTC());
+        var status = inspector.inspect();
+        assertTrue(status.available());
+        assertTrue(status.downloadAvailable());
+        assertTrue(status.trustCertificateIsCa());
+        assertEquals(2, status.chainLength());
+        assertTrue(status.trustCertificateSubject().contains("OSCAR Test Root CA"));
+        assertTrue(status.trustCertificateSha256() != null && status.trustCertificateSha256().length() == 95);
+
+        var servlet = new SystemDiagnosticsServlet(inspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
+
+        // Default download extracts ONLY the Root CA certificate with CA filename & MIME type
+        ResponseCapture caResp = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-certificate", "viewer"), caResp.proxy());
+        assertEquals(HttpServletResponse.SC_OK, caResp.status);
+        assertEquals("application/x-x509-ca-cert", caResp.contentType);
+        assertEquals("attachment; filename=\"oscar-ca-certificate.crt\"", caResp.headers.get("Content-Disposition"));
+        assertEquals("true", caResp.headers.get("X-OSCAR-Cert-Is-CA"));
+        assertEquals(status.trustCertificateSha256(), caResp.headers.get("X-OSCAR-Cert-SHA256"));
+        assertFalse(caResp.bodyUtf8().contains("PRIVATE KEY"));
+        assertFalse(caResp.bodyUtf8().contains("SECRET_NEVER_EXPOSE"));
+        assertEquals(1, caResp.bodyUtf8().split("BEGIN CERTIFICATE").length - 1);
+
+        // ?scope=chain returns both public certificates without private key material
+        ResponseCapture chainResp = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-certificate", "viewer", Map.of("scope", "chain")), chainResp.proxy());
+        assertEquals(HttpServletResponse.SC_OK, chainResp.status);
+        assertEquals("attachment; filename=\"oscar-https-chain.crt\"", chainResp.headers.get("Content-Disposition"));
+        assertFalse(chainResp.bodyUtf8().contains("PRIVATE KEY"));
+        assertEquals(2, chainResp.bodyUtf8().split("BEGIN CERTIFICATE").length - 1);
+
+        // Single leaf-only self-signed certificate reports isCa=false and oscar-https-certificate.crt
+        var leafInspector = new GatewayTlsCertInspector(leafPem, Clock.systemUTC());
+        var leafStatus = leafInspector.inspect();
+        assertTrue(leafStatus.available());
+        assertFalse(leafStatus.trustCertificateIsCa());
+        var leafServlet = new SystemDiagnosticsServlet(leafInspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
+        ResponseCapture leafResp = new ResponseCapture();
+        leafServlet.doGet(stubRequest("/tls-certificate", "operator"), leafResp.proxy());
+        assertEquals(HttpServletResponse.SC_OK, leafResp.status);
+        assertEquals("attachment; filename=\"oscar-https-certificate.crt\"", leafResp.headers.get("Content-Disposition"));
+        assertEquals("false", leafResp.headers.get("X-OSCAR-Cert-Is-CA"));
+    }
+
+    private static void runKeytool(String... args) throws Exception {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int code = p.waitFor();
+        assertEquals("keytool failed: " + output, 0, code);
     }
 
     private static X509Certificate stubCert(Instant notBefore, Instant notAfter, String subjectDn, String issuerDn) {
@@ -163,11 +256,16 @@ public class GatewayTlsCertInspectorTest {
     }
 
     private static HttpServletRequest stubRequest(String pathInfo, String username) {
+        return stubRequest(pathInfo, username, Map.of());
+    }
+
+    private static HttpServletRequest stubRequest(String pathInfo, String username, Map<String, String> params) {
         return (HttpServletRequest) Proxy.newProxyInstance(
                 HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getPathInfo" -> pathInfo;
+                    case "getParameter" -> params.get(args[0]);
                     case "getRemoteUser" -> username;
                     case "getUserPrincipal" -> username == null ? null : (Principal) () -> username;
                     default -> null;
@@ -176,6 +274,7 @@ public class GatewayTlsCertInspectorTest {
 
     private static final class ResponseCapture {
         int status = 200;
+        String contentType;
         final Map<String, String> headers = new HashMap<>();
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
@@ -190,6 +289,7 @@ public class GatewayTlsCertInspectorTest {
                     new Class<?>[]{HttpServletResponse.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "setStatus" -> { status = (Integer) args[0]; yield null; }
+                        case "setContentType" -> { contentType = (String) args[0]; yield null; }
                         case "setHeader" -> { headers.put((String) args[0], (String) args[1]); yield null; }
                         case "getOutputStream" -> sos;
                         default -> null;

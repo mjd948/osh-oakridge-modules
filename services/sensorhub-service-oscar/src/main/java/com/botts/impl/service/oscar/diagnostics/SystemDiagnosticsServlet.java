@@ -33,9 +33,13 @@ import java.util.Objects;
  * {@code /sensorhub/oscar/diagnostics/*}.
  *
  * <ul>
- *   <li>{@code GET /tls-status}: returns public X.509 expiry status for the
- *       HTTPS gateway certificate so operators receive early renewal alerts on
- *       the Status of Health view without exposing any private key material.</li>
+ *   <li>{@code GET /tls-status}: returns public X.509 expiry status and trust
+ *       certificate metadata for the HTTPS gateway certificate without exposing
+ *       any private key material.</li>
+ *   <li>{@code GET /tls-certificate}: downloads the public X.509 PEM certificate
+ *       needed for client OS/browser HTTPS trust (extracting the Root CA when a
+ *       CA-signed chain is configured, or the leaf certificate otherwise; pass
+ *       {@code ?scope=chain} for the full public PEM chain).</li>
  * </ul>
  */
 public final class SystemDiagnosticsServlet extends HttpServlet {
@@ -68,6 +72,28 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
         if ("/tls-status".equals(sub)) {
             GatewayTlsCertInspector.GatewayTlsStatus status = tlsInspector.inspect();
             sendJson(resp, HttpServletResponse.SC_OK, status.toMap());
+            return;
+        }
+        if ("/tls-certificate".equals(sub)) {
+            boolean fullChain = "chain".equalsIgnoreCase(req.getParameter("scope"));
+            var downloadOpt = tlsInspector.exportTrustCertificate(fullChain);
+            if (downloadOpt.isEmpty()) {
+                sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "HTTPS gateway certificate is unavailable");
+                return;
+            }
+            GatewayTlsCertInspector.TrustCertificateDownload cert = downloadOpt.get();
+            byte[] pemBytes = cert.pem().getBytes(StandardCharsets.US_ASCII);
+            resp.setStatus(HttpServletResponse.SC_OK);
+            resp.setContentType("application/x-x509-ca-cert");
+            resp.setHeader("Content-Disposition", "attachment; filename=\"" + cert.filename() + "\"");
+            resp.setHeader("Cache-Control", "no-store");
+            resp.setHeader("X-Content-Type-Options", "nosniff");
+            resp.setHeader("X-OSCAR-Cert-Is-CA", String.valueOf(cert.isCa()));
+            if (cert.sha256Fingerprint() != null) {
+                resp.setHeader("X-OSCAR-Cert-SHA256", cert.sha256Fingerprint());
+            }
+            resp.setContentLength(pemBytes.length);
+            resp.getOutputStream().write(pemBytes);
             return;
         }
         sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown diagnostics endpoint: " + sub);

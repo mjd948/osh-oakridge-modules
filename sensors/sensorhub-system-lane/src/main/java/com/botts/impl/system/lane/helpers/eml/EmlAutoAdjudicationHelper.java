@@ -2,6 +2,7 @@ package com.botts.impl.system.lane.helpers.eml;
 
 import com.botts.impl.system.lane.AdjudicationControl;
 import com.botts.impl.system.lane.LaneSystem;
+import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.CommandData;
@@ -28,11 +29,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -45,13 +51,27 @@ import java.util.function.BooleanSupplier;
 public final class EmlAutoAdjudicationHelper implements AutoCloseable {
     private static final Logger logger = LoggerFactory.getLogger(EmlAutoAdjudicationHelper.class);
     private static final AtomicLong CORRELATION_IDS = new AtomicLong(1_000_000L);
+    private static final ExecutorService SHARED_VIRTUAL_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
+
+    // Fixed leading scalar field indices shared by Occupancy and OccupancyExtended DataBlocks.
+    private static final int OCC_SAMPLING_TIME_IDX = 0;
+    private static final int OCC_COUNT_IDX = 1;
+    private static final int OCC_GAMMA_ALARM_IDX = 5;
+    private static final int OCC_NEUTRON_ALARM_IDX = 6;
+    private static final int OCC_ADJUDICATED_IDS_COUNT_IDX = 9;
+    private static final int OCC_MIN_HEADER_ATOMS = 10;
 
     private final LaneSystem laneSystem;
     private final ISensorHub hub;
     private final IDataProducerModule<?> occupancyProducer;
     private final IObsStore occupancyObsStore;
     private final IdEncoder obsIdEncoder;
-    private final ExecutorService worker;
+    private final Map<BigId, DataComponent> recordStructureCache = new ConcurrentHashMap<>();
+    private final Object taskLock = new Object();
+    private final Deque<Runnable> pendingTasks = new ArrayDeque<>();
+    private boolean drainActive = false;
+    private Future<?> activeTask;
     private volatile Flow.Subscription subscription;
     private volatile boolean stopped = false;
     private volatile boolean subscriptionRequested;
@@ -65,11 +85,6 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
         this.occupancyProducer = occupancyProducer;
         this.occupancyObsStore = occupancyObsStore;
         this.obsIdEncoder = hub.getIdEncoders().getObsIdEncoder();
-        this.worker = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "eml-auto-adj-" + laneSystem.getConfiguration().name);
-            t.setDaemon(true);
-            return t;
-        });
         subscribe();
     }
 
@@ -92,7 +107,7 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
         subscriptionRequested = true;
     }
 
-    private void onOccupancyEvent(ObsEvent event) {
+    void onOccupancyEvent(ObsEvent event) {
         if (stopped || event == null || event.getObservations() == null)
             return;
 
@@ -101,51 +116,118 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
             if (obs == null || obs.getResult() == null)
                 continue;
 
-            DataComponent struct = resolveRecordStructure(obs);
-            Occupancy occupancy = OccupancyExtended.readOccupancy(struct, obs.getResult());
+            DataBlock block = obs.getResult();
+            if (block.getAtomCount() < OCC_MIN_HEADER_ATOMS)
+                continue;
+
+            boolean gammaAlarm = block.getBooleanValue(OCC_GAMMA_ALARM_IDX);
+            boolean neutronAlarm = block.getBooleanValue(OCC_NEUTRON_ALARM_IDX);
+            if (neutronAlarm) {
+                // Absolute Neutron Safety: NEVER auto-adjudicate neutron or gamma+neutron alarms.
+                double samplingTime = block.getDoubleValue(OCC_SAMPLING_TIME_IDX);
+                int occupancyCount = block.getIntValue(OCC_COUNT_IDX);
+                PendingExtendedOccupancyAutoAdjudicationRegistry.claim(producerUid, samplingTime, occupancyCount);
+                PendingEmlAutoAdjudicationRegistry.remove(producerUid, samplingTime, occupancyCount);
+                continue;
+            }
+            // Fast-reject non-alarming occupancies with zero DB lookups and zero allocations.
+            if (!gammaAlarm)
+                continue;
+
+            double samplingTime = block.getDoubleValue(OCC_SAMPLING_TIME_IDX);
+            int occupancyCount = block.getIntValue(OCC_COUNT_IDX);
 
             PendingExtendedOccupancyAutoAdjudicationRegistry.ExtendedOccupancyEvaluation extEval =
                     PendingExtendedOccupancyAutoAdjudicationRegistry.claim(
-                            producerUid, occupancy.getSamplingTime(), occupancy.getOccupancyCount());
-            if (extEval == null
-                    && occupancy.getAdjudicatedIds() != null
-                    && occupancy.getAdjudicatedIds().contains(Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER)) {
-                extEval = PendingExtendedOccupancyAutoAdjudicationRegistry.ExtendedOccupancyEvaluation.create(
-                        occupancy.getEndTime() - occupancy.getStartTime(),
-                        laneSystem.getExtendedOccupancyThresholdMinutes(),
-                        occupancy.getMaxGammaCount());
-            }
-            if (extEval != null) {
+                            producerUid, samplingTime, occupancyCount);
+            boolean hasExtOccMarker = extEval == null
+                    && hasAdjudicationMarker(block, Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER);
+            if (extEval != null || hasExtOccMarker) {
+                DataComponent struct = resolveRecordStructure(obs);
+                Occupancy occupancy = OccupancyExtended.readOccupancy(struct, block);
+                if (extEval == null) {
+                    extEval = PendingExtendedOccupancyAutoAdjudicationRegistry.ExtendedOccupancyEvaluation.create(
+                            occupancy.getEndTime() - occupancy.getStartTime(),
+                            laneSystem.getExtendedOccupancyThresholdMinutes(),
+                            occupancy.getMaxGammaCount());
+                }
                 PendingEmlAutoAdjudicationRegistry.remove(
                         producerUid, occupancy.getSamplingTime(), occupancy.getOccupancyCount());
                 final var capturedExtEval = extEval;
-                if (!stopped) {
-                    worker.execute(() -> submitAutoAdjudication(
-                            producerUid,
-                            obs,
-                            occupancy,
-                            Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE,
-                            Adjudication.EXTENDED_OCCUPANCY_AUTO_ADJUDICATOR_USERNAME,
-                            capturedExtEval.feedback(),
-                            "Extended Occupancy Gamma Alarm"));
-                }
+                enqueueTask(() -> submitAutoAdjudication(
+                        producerUid,
+                        obs,
+                        occupancy,
+                        Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE,
+                        Adjudication.EXTENDED_OCCUPANCY_AUTO_ADJUDICATOR_USERNAME,
+                        capturedExtEval.feedback(),
+                        "Extended Occupancy Gamma Alarm"));
                 continue;
             }
 
             EmlEvaluationResult eval = PendingEmlAutoAdjudicationRegistry.claim(
-                    producerUid, occupancy.getSamplingTime(), occupancy.getOccupancyCount());
+                    producerUid, samplingTime, occupancyCount);
             if (eval == null)
                 continue;
 
-            if (!stopped) {
-                worker.execute(() -> submitAutoAdjudication(
-                        producerUid,
-                        obs,
-                        occupancy,
-                        Adjudication.EML_NON_THREAT_CODE,
-                        Adjudication.EML_AUTO_ADJUDICATOR_USERNAME,
-                        eval.toAdjudicationFeedback(),
-                        "EML Non-Threat"));
+            DataComponent struct = resolveRecordStructure(obs);
+            Occupancy occupancy = OccupancyExtended.readOccupancy(struct, block);
+            enqueueTask(() -> submitAutoAdjudication(
+                    producerUid,
+                    obs,
+                    occupancy,
+                    Adjudication.EML_NON_THREAT_CODE,
+                    Adjudication.EML_AUTO_ADJUDICATOR_USERNAME,
+                    eval.toAdjudicationFeedback(),
+                    "EML Non-Threat"));
+        }
+    }
+
+    private static boolean hasAdjudicationMarker(DataBlock block, String marker) {
+        int count = block.getIntValue(OCC_ADJUDICATED_IDS_COUNT_IDX);
+        if (count <= 0 || count > 256)
+            return false;
+        int maxIdx = Math.min(OCC_ADJUDICATED_IDS_COUNT_IDX + count, block.getAtomCount() - 1);
+        for (int i = OCC_ADJUDICATED_IDS_COUNT_IDX + 1; i <= maxIdx; i++) {
+            if (marker.equals(block.getStringValue(i)))
+                return true;
+        }
+        return false;
+    }
+
+    private void enqueueTask(Runnable task) {
+        if (stopped || task == null)
+            return;
+        synchronized (taskLock) {
+            if (stopped)
+                return;
+            pendingTasks.addLast(task);
+            if (!drainActive) {
+                drainActive = true;
+                activeTask = SHARED_VIRTUAL_EXECUTOR.submit(this::drainTasks);
+            }
+        }
+    }
+
+    private void drainTasks() {
+        while (true) {
+            Runnable next;
+            synchronized (taskLock) {
+                next = pendingTasks.pollFirst();
+                if (next == null) {
+                    drainActive = false;
+                    activeTask = null;
+                    taskLock.notifyAll();
+                    return;
+                }
+            }
+            try {
+                next.run();
+            } catch (Throwable t) {
+                if (!stopped) {
+                    logger.error("Unexpected failure in EML auto-adjudication task on {}",
+                            laneSystem.getUniqueIdentifier(), t);
+                }
             }
         }
     }
@@ -213,9 +295,11 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
         }
     }
 
-    static final int PERSISTED_OBS_MAX_ATTEMPTS = 60;
+    static final int PERSISTED_OBS_MAX_ATTEMPTS = 20;
     static final long PERSISTED_OBS_INITIAL_RETRY_MS = 100L;
     static final long PERSISTED_OBS_RETRY_MS = 250L;
+    static final long PERSISTED_OBS_MAX_RETRY_MS = 1_000L;
+    static final int PERSISTED_OBS_COMMIT_STRIDE = 4;
     static final long PHENOMENON_TIME_TOLERANCE_MS = 5L;
 
     BigId resolvePersistedObsId(String producerUid, IObsData eventObs, Occupancy targetOccupancy) {
@@ -256,11 +340,13 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
                 .done()
                 .build();
 
+        Map<BigId, DataComponent> structCache = new HashMap<>();
         for (int attempt = 0; attempt < maxAttempts && !isStopped.getAsBoolean(); attempt++) {
-            if (attempt > 0) {
+            if (attempt == 1 || (attempt > 1 && attempt % PERSISTED_OBS_COMMIT_STRIDE == 0)) {
                 // DataStreamTransactionHandler publishes ObsEvent prior to calling
                 // obsStore.add(obs), and PostgisBatchObsStoreImpl buffers queued
                 // observations in memory until commit() or autoCommitPeriod.
+                // Commit on first miss and throttle subsequent forced commits.
                 try {
                     obsStore.commit();
                 } catch (Exception e) {
@@ -275,16 +361,25 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
             }
             if (!entries.isEmpty()) {
                 for (var entry : entries) {
-                    DataComponent struct = resolveRecordStructure(obsStore, entry.getValue());
-                    Occupancy candidate = OccupancyExtended.readOccupancy(struct, entry.getValue().getResult());
+                    IObsData candidateObs = entry.getValue();
+                    if (candidateObs == null || candidateObs.getResult() == null)
+                        continue;
+                    BigId dsId = candidateObs.getDataStreamID();
+                    DataComponent struct = dsId != null
+                            ? structCache.computeIfAbsent(dsId, ignored -> resolveRecordStructure(obsStore, candidateObs))
+                            : resolveRecordStructure(obsStore, candidateObs);
+                    Occupancy candidate = OccupancyExtended.readOccupancy(struct, candidateObs.getResult());
                     if (candidate.getOccupancyCount() == targetOccupancy.getOccupancyCount()) {
                         return entry.getKey();
                     }
                 }
             }
             if (attempt + 1 < maxAttempts && !isStopped.getAsBoolean()) {
+                long sleepMs = attempt == 0
+                        ? initialRetryMs
+                        : Math.min(PERSISTED_OBS_MAX_RETRY_MS, retryMs << Math.min(attempt - 1, 2));
                 try {
-                    Thread.sleep(attempt == 0 ? initialRetryMs : retryMs);
+                    Thread.sleep(Math.max(1L, sleepMs));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return null;
@@ -295,7 +390,15 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
     }
 
     private DataComponent resolveRecordStructure(IObsData obs) {
-        return resolveRecordStructure(occupancyObsStore, obs);
+        if (obs == null || obs.getDataStreamID() == null)
+            return null;
+        DataComponent cached = recordStructureCache.get(obs.getDataStreamID());
+        if (cached != null)
+            return cached;
+        DataComponent resolved = resolveRecordStructure(occupancyObsStore, obs);
+        if (resolved != null)
+            recordStructureCache.putIfAbsent(obs.getDataStreamID(), resolved);
+        return resolved;
     }
 
     private static DataComponent resolveRecordStructure(IObsStore obsStore, IObsData obs) {
@@ -318,14 +421,27 @@ public final class EmlAutoAdjudicationHelper implements AutoCloseable {
         subscription = null;
         if (sub != null)
             sub.cancel();
-        worker.shutdown();
-        try {
-            if (!worker.awaitTermination(2, TimeUnit.SECONDS))
-                worker.shutdownNow();
-        } catch (InterruptedException e) {
-            worker.shutdownNow();
-            Thread.currentThread().interrupt();
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        synchronized (taskLock) {
+            pendingTasks.clear();
+            while (drainActive) {
+                long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                if (remainingMillis <= 0L) {
+                    if (activeTask != null)
+                        activeTask.cancel(true);
+                    break;
+                }
+                try {
+                    taskLock.wait(remainingMillis);
+                } catch (InterruptedException e) {
+                    if (activeTask != null)
+                        activeTask.cancel(true);
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
         }
+        recordStructureCache.clear();
     }
 
     @Override
