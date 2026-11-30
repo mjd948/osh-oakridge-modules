@@ -18,3 +18,7 @@ OSCAR-MIKE keeps a byte-for-byte copy in `core/src/test/resources/oscar-contract
 `tools/check-oscar-contract.sh <this modules checkout>` to diff the two. Change both in the same
 piece of work. A breaking change means a new `v2/` folder and a node that reads v1 and v2 for a
 release.
+
+Units: rates in counts per second, dose in µSv/h, times as ISO-8601 UTC with milliseconds,
+`nuclides[].confidence` in percent (0-100; the app maps the identifier's H/M/F/L to 90/60/45/30
+when the detector gives no number).
