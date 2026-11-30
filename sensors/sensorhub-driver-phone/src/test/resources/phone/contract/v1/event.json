@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "eventId": "20261126T120001Z-ab12",
+  "startTime": "2026-11-26T12:00:01.000Z",
+  "endTime": "2026-11-26T12:00:09.000Z",
+  "alarmKind": "GAMMA",
+  "alarmLevel": null,
+  "maxGammaCps": 910.0,
+  "maxNeutronCps": 0.5,
+  "neutronBackgroundCps": 0.25,
+  "maxDoseUSvh": 0.4123,
+  "peakSigma": 7.85,
+  "alarmFix": {"lat": 35.93111, "lon": -84.31071},
+  "model": "D3S",
+  "serial": "SGM900001",
+  "identification": "Cs-137",
+  "nuclides": [{"name": "Cs-137", "category": "Industrial", "confidence": 0.92}],
+  "webId": {"enabled": true, "drf": "D3S"}
+}

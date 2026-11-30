@@ -1,0 +1,13 @@
+{
+  "parameters": {
+    "feedback": "Secondary inspection by OSCAR-MIKE: Cs-137 check source in the cab",
+    "adjudicationCode": 9,
+    "isotopesCount": 1,
+    "isotopes": ["Cs-137"],
+    "secondaryInspectionStatus": "COMPLETED",
+    "filePathCount": 2,
+    "filePaths": ["adjudication/0f8a2c41e7/20261126T121500Z-c3.n42", "adjudication/0f8a2c41e7/photo-1.jpg"],
+    "occupancyObsId": "0f8a2c41e7",
+    "vehicleId": "ABC-1234"
+  }
+}
