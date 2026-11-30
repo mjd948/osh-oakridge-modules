@@ -30,6 +30,7 @@ import com.botts.impl.sensor.kromek.d5.D5Sensor;
 import com.botts.impl.sensor.rapiscan.EMLConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanSensor;
+import com.botts.impl.sensor.phone.PhonePushSensor;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.sensor.rs350.RS350Sensor;
 import com.botts.impl.system.lane.helpers.eml.EmlAutoAdjudicationHelper;
@@ -88,6 +89,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
     private static final String RAPISCAN_URI = URN_PREFIX + "osh:sensor:rapiscan";
     private static final String RS350_URI = URN_PREFIX + "osh:sensor:rsi:rs350";
     private static final String D5_URI = URN_PREFIX + "osh:sensor:kromek:d5";
+    // Must match PhonePushSensor.UID_PREFIX (urn:osh:sensor:phone:)
+    private static final String PHONE_URI = URN_PREFIX + "osh:sensor:phone";
     private static final String ASPECT_URI = URN_PREFIX + "osh:sensor:aspect";
     private static final String PROCESS_URI = URN_PREFIX + "osh:process:occupancy";
     private static final Set<Class<?>> WEBID_SENSORS = Set.of(RS350Sensor.class);
@@ -186,7 +189,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
         // Check state members too in case config hasn't been updated
         for (var member : getMembers().values()) {
-            if (member instanceof RapiscanSensor || member instanceof AspectSensor) {
+            if (member instanceof RapiscanSensor || member instanceof AspectSensor || member instanceof PhonePushSensor) {
+                // these produce occupancies natively (a phone posts its own alarm events)
                 existingRPMModule = (AbstractSensorModule<?>) member;
                 occupancyProducer = (IDataProducerModule<?>) member;
             } else if (member instanceof FFMPEGSensor) {
@@ -255,7 +259,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 catch (Exception e) {
                     // If RPM fails to initialize, then don't load process module
                     if (module instanceof RapiscanSensor || module instanceof AspectSensor
-                            || module instanceof RS350Sensor || module instanceof D5Sensor)
+                            || module instanceof RS350Sensor || module instanceof D5Sensor
+                            || module instanceof PhonePushSensor)
                         rpmFailedToInit = true;
                     getLogger().error("Cannot initialize system component {}", MsgUtils.moduleString(module), e);
                 }
@@ -712,6 +717,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     private synchronized void startRpmRecovery() {
         stopRpmRecovery();
+        // RpmRecoverySupervisor.needsRecovery also skips push drivers (a phone that goes quiet
+        // is offline, not failed), so a phone lane's RPM is never restarted by it
         rpmRecovery = new RpmRecoverySupervisor(() -> existingRPMModule,
                 () -> getCurrentState() == ModuleEvent.ModuleState.STARTED, getLogger());
         rpmRecovery.start(getName());
@@ -792,7 +799,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 if (event.getSystemUID().contains(RAPISCAN_URI)
                         || event.getSystemUID().contains(ASPECT_URI)
                         || event.getSystemUID().contains(RS350_URI)
-                        || event.getSystemUID().contains(D5_URI)) {
+                        || event.getSystemUID().contains(D5_URI)
+                        || event.getSystemUID().contains(PHONE_URI)) {
                     if (occupancyWrapper != null)
                         occupancyWrapper.removeRpmSensor();
                     existingRPMModule = null;
@@ -837,7 +845,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 else if ((event.getModule() instanceof RapiscanSensor
                         || event.getModule() instanceof AspectSensor
                         || event.getModule() instanceof RS350Sensor
-                        || event.getModule() instanceof D5Sensor)
+                        || event.getModule() instanceof D5Sensor
+                        || event.getModule() instanceof PhonePushSensor)
                 && getMembers().containsValue(event.getModule())) {
                     var state = event.getNewState();
 
@@ -905,7 +914,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 if ((event.getModule() instanceof RapiscanSensor
                         || event.getModule() instanceof AspectSensor
                         || event.getModule() instanceof RS350Sensor
-                        || event.getModule() instanceof D5Sensor)
+                        || event.getModule() instanceof D5Sensor
+                        || event.getModule() instanceof PhonePushSensor)
                         && getMembers().containsValue(event.getModule())) {
                     var rpmModule = (AbstractSensorModule<?>) event.getModule();
                     syncSubsystemConfigReference(rpmModule);
@@ -1089,7 +1099,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             configDirty |= rpmResult.metadataUpdated();
             if (rpmResult.action() == LaneEndpointSync.SyncAction.REGISTER_NEW_CHILD) {
                 existingRPMModule = (AbstractSensorModule<?>) registerSubmodule(rpmResult.childConfig());
-                if (existingRPMModule instanceof RapiscanSensor || existingRPMModule instanceof AspectSensor) {
+                if (existingRPMModule instanceof RapiscanSensor || existingRPMModule instanceof AspectSensor
+                        || existingRPMModule instanceof PhonePushSensor) {
                     occupancyProducer = (IDataProducerModule<?>) existingRPMModule;
                 }
                 configDirty = true;
@@ -1105,7 +1116,8 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                     rawRpm.updateConfig(updatedChild);
                     syncSubsystemConfigReference(existingRPMModule);
                 }
-                if (existingRPMModule instanceof RapiscanSensor || existingRPMModule instanceof AspectSensor) {
+                if (existingRPMModule instanceof RapiscanSensor || existingRPMModule instanceof AspectSensor
+                        || existingRPMModule instanceof PhonePushSensor) {
                     occupancyProducer = (IDataProducerModule<?>) existingRPMModule;
                 }
                 configDirty = true;

@@ -27,6 +27,7 @@ import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.OcrConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
@@ -58,6 +59,9 @@ public class LaneConfigI18nTest
         assertEquals(
             "Σύστημα λωρίδας",
             AdminI18n.trConfig(new Locale("el"), LaneConfig.class, "module.name", "Lane System"));
+        assertEquals(
+            "Teléfono OSCAR-MIKE",
+            AdminI18n.trConfig(new Locale("es"), PhoneRPMConfig.class, "type.name", "OSCAR-MIKE Phone"));
         assertEquals(
             "Ενεργοποίηση ανάλυσης EML",
             AdminI18n.trConfig(new Locale("el"), RapiscanRPMConfig.EMLConfig.class, "emlEnabled.label", "Enable EML Analysis"));
@@ -110,6 +114,7 @@ public class LaneConfigI18nTest
             RapiscanRPMConfig.EMLConfig.class,
             D5RPMConfig.class,
             MobileDetectorConfig.class,
+            PhoneRPMConfig.class,
             AxisCameraConfig.class,
             CustomCameraConfig.class))
         {

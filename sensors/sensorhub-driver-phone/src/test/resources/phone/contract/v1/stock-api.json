@@ -1,0 +1,27 @@
+{
+  "about": "What OSCAR-MIKE's secondary inspection (core/remote/OscarInspect.kt) uses from stock ORNL OSCAR. Nothing here is fork code: when ORNL changes any of it, the phone breaks. tools/nightly-upstream/contract-check.sh checks it after every ORNL merge.",
+  "routes": [
+    "GET /sensorhub/api/systems?searchMembers=true&validTime=latest&limit=1000",
+    "GET /sensorhub/api/datastreams?system={ids}&validTime=latest&limit=2500",
+    "GET /sensorhub/api/datastreams/{id}/observations?resultTime={since}/now&filter={filter}&limit=200",
+    "GET /sensorhub/api/observations/{occupancyObsId}",
+    "GET /sensorhub/api/controlstreams?system={laneSystemId}&validTime=latest&limit=200",
+    "GET /sensorhub/api/datastreams?observedProperty={CUSTOM_CODES_DEF}&validTime=latest&limit=1",
+    "POST /sensorhub/buckets/adjudication?occupancyObsId={id}&laneUid={uid}&webIdEnabled={bool}[&drf={drf}] (multipart, file field 'foreground')",
+    "POST /sensorhub/api/controlstreams/{id}/commands (adjudication-command.json)"
+  ],
+  "definitions": {
+    "OCCUPANCY_DEF": "http://www.opengis.net/def/PillarOccupancyCount",
+    "ADJUDICATION_DEF": "http://www.opengis.net/def/Feedback",
+    "CUSTOM_CODES_DEF": "urn:osh:def:property:CustomAdjudicationCodes"
+  },
+  "adjudicationFields": ["feedback", "adjudicationCode", "isotopesCount", "isotopes", "secondaryInspectionStatus",
+                         "filePathCount", "filePaths", "occupancyObsId", "vehicleId"],
+  "adjudicationCodes": {
+    "1": "Contraband Found", "2": "Other", "3": "Medical Isotope Found", "4": "NORM Found",
+    "5": "Declared Shipment of Radioactive Material", "6": "Physical Inspection Negative",
+    "7": "RIID/ASP Indicates Background Only", "8": "Other",
+    "9": "Authorized Test, Maintenance, or Training Activity", "10": "Unauthorized Activity", "11": "Other"
+  },
+  "sessionCookie": "OSCAR_SESSION"
+}

@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "device": {"appVersion": "0.9.3", "batteryPct": 81},
+  "detector": {
+    "kind": "d3s", "manufacturer": "Kromek", "model": "D3S", "serial": "SGM900001",
+    "firmware": "2.1", "batteryPct": 64, "neutronCapable": true, "spectrum": true, "channels": 4096
+  },
+  "samples": [
+    {
+      "t": "2026-11-26T12:00:00.000Z", "gCps": 152.3, "nCps": 0.25, "doseUSvh": 0.0812, "sigma": 0.4,
+      "alarm": {"active": false, "kind": "NONE", "level": null},
+      "fix": {"lat": 35.9311, "lon": -84.3107, "alt": 260.0, "hAcc": 4.0, "t": "2026-11-26T11:59:59.500Z"}
+    },
+    {
+      "t": "2026-11-26T12:00:01.000Z", "gCps": 910.0, "nCps": 0.5, "doseUSvh": 0.4123, "sigma": 7.85,
+      "alarm": {"active": true, "kind": "GAMMA", "level": null},
+      "fix": {"lat": 35.93111, "lon": -84.31071, "alt": 260.2, "hAcc": 4.5, "t": "2026-11-26T12:00:00.500Z"}
+    },
+    {
+      "t": "2026-11-26T12:00:02.000Z", "gCps": null,
+      "alarm": {"active": true, "kind": "GAMMA_NEUTRON", "level": 3}
+    }
+  ]
+}
