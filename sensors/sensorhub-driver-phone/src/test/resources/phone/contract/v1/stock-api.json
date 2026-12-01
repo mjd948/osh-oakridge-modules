@@ -3,7 +3,7 @@
   "routes": [
     "GET /sensorhub/api/systems?searchMembers=true&validTime=latest&limit=1000",
     "GET /sensorhub/api/datastreams?observedProperty={OCCUPANCY_DEF}&validTime=latest&limit=2500",
-    "GET /sensorhub/api/observations?dataStream={dsIds, up to 100}&phenomenonTime={since}/now&order=desc&filter={filter}&limit=200",
+    "GET /sensorhub/api/observations?dataStream={dsIds, up to 100}&phenomenonTime={since}/now&order=desc&filter={filter}&limit=200[&offset={n}] (paged while a page is full or links rel=next, up to 10 pages)",
     "GET /sensorhub/api/observations/{occupancyObsId}",
     "GET /sensorhub/api/controlstreams?system={laneSystemId}&validTime=latest&limit=200",
     "GET /sensorhub/api/datastreams?observedProperty={CUSTOM_CODES_DEF}&validTime=latest&limit=1",
