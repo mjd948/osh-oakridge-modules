@@ -142,18 +142,51 @@ public final class UffSmbConnector {
         return new ParsedSmbEndpoint(host.trim(), port, shareName, combinedSub);
     }
 
+    public static final String ENV_SMB_REQUIRE_SIGNING = "OSCAR_UFF_SMB_REQUIRE_SIGNING";
+    public static final String PROP_SMB_REQUIRE_SIGNING = "oscar.uff.smb.requireSigning";
+    public static final String ENV_SMB_ENCRYPT_DATA = "OSCAR_UFF_SMB_ENCRYPT_DATA";
+    public static final String PROP_SMB_ENCRYPT_DATA = "oscar.uff.smb.encryptData";
+
+    public static boolean isSmbSigningRequired() {
+        String prop = System.getProperty(PROP_SMB_REQUIRE_SIGNING);
+        if (prop != null && !prop.isBlank()) {
+            return !"false".equalsIgnoreCase(prop.trim()) && !"0".equals(prop.trim());
+        }
+        String env = System.getenv(ENV_SMB_REQUIRE_SIGNING);
+        if (env != null && !env.isBlank()) {
+            return !"false".equalsIgnoreCase(env.trim()) && !"0".equals(env.trim());
+        }
+        return true;
+    }
+
+    public static boolean isSmbEncryptionRequired() {
+        String prop = System.getProperty(PROP_SMB_ENCRYPT_DATA);
+        if (prop != null && !prop.isBlank()) {
+            return "true".equalsIgnoreCase(prop.trim()) || "1".equals(prop.trim());
+        }
+        String env = System.getenv(ENV_SMB_ENCRYPT_DATA);
+        return env != null && ("true".equalsIgnoreCase(env.trim()) || "1".equals(env.trim()));
+    }
+
+    public static SmbConfig buildSmbConfig(boolean authenticated) {
+        return SmbConfig.builder()
+                .withTimeout(4, TimeUnit.SECONDS)
+                .withTransactTimeout(5, TimeUnit.SECONDS)
+                .withSoTimeout(6, TimeUnit.SECONDS)
+                .withDfsEnabled(false)
+                .withSigningRequired(authenticated && isSmbSigningRequired())
+                .withEncryptData(authenticated && isSmbEncryptionRequired())
+                .build();
+    }
+
     public static SmbSessionHandle connectSmb(
             ParsedSmbEndpoint endpoint,
             String domain,
             String username,
             String password
     ) throws IOException {
-        SmbConfig smbConfig = SmbConfig.builder()
-                .withTimeout(4, TimeUnit.SECONDS)
-                .withTransactTimeout(5, TimeUnit.SECONDS)
-                .withSoTimeout(6, TimeUnit.SECONDS)
-                .withDfsEnabled(false)
-                .build();
+        boolean authenticated = username != null && !username.isBlank();
+        SmbConfig smbConfig = buildSmbConfig(authenticated);
 
         SMBClient client = new SMBClient(smbConfig);
         Connection connection = null;
@@ -280,6 +313,16 @@ public final class UffSmbConnector {
             throw new IllegalArgumentException("Local UFF directory path is required.");
         }
         Path p = Paths.get(rawPath.trim()).toAbsolutePath().normalize();
+        assertSafeLocalPath(p);
+        if (!Files.isDirectory(p)) {
+            throw new IOException("Configured local UFF directory does not exist or is not a directory: " + p);
+        }
+        Path real = p.toRealPath();
+        assertSafeLocalPath(real);
+        return real;
+    }
+
+    private static void assertSafeLocalPath(Path p) {
         if (p.getNameCount() < 2) {
             throw new SecurityException("UFF directory path must be a dedicated directory at least two levels below filesystem root: " + p);
         }
@@ -289,13 +332,9 @@ public final class UffSmbConnector {
                 throw new SecurityException("Disallowed system directory for UFF integration: " + p);
             }
         }
-        if (unixNorm.contains("/secrets")) {
+        if (unixNorm.equals("/secrets") || unixNorm.contains("/secrets/") || unixNorm.endsWith("/secrets")) {
             throw new SecurityException("UFF directory must not reference a secrets path: " + p);
         }
-        if (!Files.isDirectory(p)) {
-            throw new IOException("Configured local UFF directory does not exist or is not a directory: " + p);
-        }
-        return p.toRealPath();
     }
 
     public static List<RemoteUffFileEntry> listLocalUffFiles(Path rootDir) throws IOException {

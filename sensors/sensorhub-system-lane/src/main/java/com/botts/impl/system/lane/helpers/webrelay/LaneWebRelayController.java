@@ -150,7 +150,8 @@ public final class LaneWebRelayController implements AutoCloseable {
         EndpointSpec nextPrimary = null;
         if (cfg.enabled && !cfg.primaryHost.isBlank()) {
             try {
-                nextPrimary = new EndpointSpec(cfg.primaryHost, cfg.primaryPort, cfg.username, cfg.password);
+                String validatedPrimary = client.validateHost(cfg.primaryHost);
+                nextPrimary = new EndpointSpec(validatedPrimary, cfg.primaryPort, cfg.username, cfg.password);
             } catch (IllegalArgumentException ex) {
                 this.latestPrimaryState = RelayStateSnapshot.offline(ex.getMessage(), 0L);
             }
@@ -162,7 +163,8 @@ public final class LaneWebRelayController implements AutoCloseable {
         EndpointSpec nextAncillary = null;
         if (cfg.enabled && cfg.ancillaryEnabled && !cfg.ancillaryHost.isBlank()) {
             try {
-                nextAncillary = new EndpointSpec(cfg.ancillaryHost, cfg.ancillaryPort, cfg.username, cfg.password);
+                String validatedAncillary = client.validateHost(cfg.ancillaryHost);
+                nextAncillary = new EndpointSpec(validatedAncillary, cfg.ancillaryPort, cfg.username, cfg.password);
             } catch (IllegalArgumentException ex) {
                 this.latestAncillaryState = RelayStateSnapshot.offline(ex.getMessage(), 0L);
             }
@@ -574,7 +576,10 @@ public final class LaneWebRelayController implements AutoCloseable {
         WebRelayConfig cfg = this.activeConfig;
         if (cfg != null && cfg.enabled && (pri != null || (cfg.ancillaryEnabled && anc != null))) {
             try {
-                WebRelayQuadClient fastShutdownClient = new WebRelayQuadClient(SHUTDOWN_RELEASE_TIMEOUT, SHUTDOWN_RELEASE_TIMEOUT);
+                WebRelayQuadClient fastShutdownClient = new WebRelayQuadClient(
+                        SHUTDOWN_RELEASE_TIMEOUT,
+                        SHUTDOWN_RELEASE_TIMEOUT,
+                        this.client.isLoopbackAllowed());
                 if (pri != null && latestPrimaryState.online()) {
                     fastShutdownClient.setPassThrough(pri);
                 }

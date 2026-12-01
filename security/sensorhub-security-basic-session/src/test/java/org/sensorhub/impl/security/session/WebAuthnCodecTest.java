@@ -291,11 +291,11 @@ public class WebAuthnCodecTest {
                 BasicSessionAuthenticator.selectEffectiveRpId(
                         "south-gate-sandbox.hub.example.org", "", "hub.example.org", "", ""));
 
-        // Local LAN / Tailscale hostnames are unaffected and never forced onto hub.example.org
+        // Local LAN / Headscale hostnames are unaffected and never forced onto hub.example.org
         assertEquals(
-                "oscar.ubuntu",
+                "portal-north.local",
                 BasicSessionAuthenticator.selectEffectiveRpId(
-                        "oscar.ubuntu", "hub.example.org", "hub.example.org", oidcIssuer, ""));
+                        "portal-north.local", "hub.example.org", "hub.example.org", oidcIssuer, ""));
         assertEquals(
                 "localhost",
                 BasicSessionAuthenticator.selectEffectiveRpId(

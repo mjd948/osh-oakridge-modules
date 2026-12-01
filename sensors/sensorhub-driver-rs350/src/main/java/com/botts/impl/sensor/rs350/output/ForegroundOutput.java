@@ -24,9 +24,11 @@ public class ForegroundOutput extends AbstractSensorOutput<RS350Sensor> implemen
     protected DataRecord dataStruct;
     protected DataRecord liveDataStruct;
     protected DataEncoding dataEncoding;
+    private final Rs350ClockSanitizer clockSanitizer;
 
     public ForegroundOutput(RS350Sensor parentSensor) {
         super(SENSOR_OUTPUT_NAME, parentSensor);
+        this.clockSanitizer = parentSensor != null ? parentSensor.getClockSanitizer() : new Rs350ClockSanitizer();
     }
 
 
@@ -74,10 +76,13 @@ public class ForegroundOutput extends AbstractSensorOutput<RS350Sensor> implemen
         dataBlock.updateAtomCount();
         workingStruct.setData(dataBlock);
 
-        latestRecordTime = System.currentTimeMillis() / 1000;
+        long nowMillis = System.currentTimeMillis();
+        long sanitizedTimeMillis = clockSanitizer.sanitizeTimestampMillis(
+                message.getRs350ForegroundMeasurement().getStartDateTime(), nowMillis, SENSOR_OUTPUT_NAME);
+        latestRecordTime = nowMillis / 1000;
 
         int index = 0;
-        dataBlock.setLongValue(index++, message.getRs350ForegroundMeasurement().getStartDateTime() / 1000);
+        dataBlock.setLongValue(index++, sanitizedTimeMillis / 1000);
         dataBlock.setDoubleValue(index++, message.getRs350ForegroundMeasurement().getRealTimeDuration());
 
         int linearSpectrumSize = message.getRs350ForegroundMeasurement().getLinEnCalSpectrum().size();

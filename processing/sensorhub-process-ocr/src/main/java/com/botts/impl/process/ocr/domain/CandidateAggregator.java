@@ -465,15 +465,30 @@ public final class CandidateAggregator {
         if (frame.frameWidth() <= 0 || frame.frameHeight() <= 0 || read.boundingBox() == null)
             return null;
         double cy = read.boundingBox().getCenterY();
-        boolean inEdge = cy <= frame.frameHeight() * STATIC_EDGE_BAND_FRACTION
-                || cy >= frame.frameHeight() * (1.0 - STATIC_EDGE_BAND_FRACTION);
+        double normY = cy / frame.frameHeight();
+        boolean inEdge = normY <= STATIC_EDGE_BAND_FRACTION
+                || normY >= (1.0 - STATIC_EDGE_BAND_FRACTION);
         if (!inEdge)
             return null;
 
         int qx = (int) Math.round((read.boundingBox().getCenterX() / frame.frameWidth()) * 25.0);
-        int qy = (int) Math.round((cy / frame.frameHeight()) * 25.0);
+        int qy = (int) Math.round(normY * 25.0);
         String normText = read.text().trim().toUpperCase(Locale.ROOT);
+        // Inside the extreme 8% top/bottom camera OSD strip, normalize ticking clock digits so
+        // burned-in date/time banners (e.g. "Wed Apr 15 17:15:41 2026", "L102 TOP CAM 2026-04-16 ...")
+        // collapse to one static edge key across frames even as seconds increment.
+        if ((normY <= 0.08 || normY >= 0.92) && looksLikeClockOrCameraBanner(normText)) {
+            String skeleton = normText.replaceAll("\\d", "#");
+            return "osd:" + qy + ":" + skeleton;
+        }
         return qx + ":" + qy + ":" + normText;
+    }
+
+    private static boolean looksLikeClockOrCameraBanner(String upperText) {
+        return upperText.contains(":")
+                || upperText.contains("CAM")
+                || upperText.matches(".*\\b(?:20\\d{2}|19\\d{2})\\b.*")
+                || upperText.matches(".*\\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\\b.*");
     }
 
     private static int prefixHammingDistance(String a, String b, int prefixLen) {

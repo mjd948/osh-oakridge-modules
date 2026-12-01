@@ -81,6 +81,7 @@ public class LaneWebRelayServletTest {
 
     @After
     public void tearDown() {
+        System.clearProperty("oscar.sandbox.mode");
         if (realHub != null) {
             realHub.stop();
         }
@@ -91,6 +92,8 @@ public class LaneWebRelayServletTest {
 
     @Test
     public void enforcesRbacCsrfSanitizesOperatorStatusControlsRelaysAndRoundTripsCsvAndRedactor() throws Exception {
+        // Explicit sandbox loopback opt-in for local mock WebRelay HTTP server
+        System.setProperty("oscar.sandbox.mode", "true");
         LaneConfig laneCfg = new LaneConfig();
         laneCfg.id = "lane-01-test-id";
         laneCfg.moduleClass = LaneSystem.class.getCanonicalName();
@@ -312,6 +315,55 @@ public class LaneWebRelayServletTest {
         if (ctrl != null) {
             ctrl.close();
         }
+    }
+
+    @Test
+    public void blocksSsrfLoopbackAndMetadataInProductionModeAndRejectsRolelessPrincipal() throws Exception {
+        System.clearProperty("oscar.sandbox.mode");
+
+        LaneConfig laneCfg = new LaneConfig();
+        laneCfg.id = "lane-ssrf-test-id";
+        laneCfg.moduleClass = LaneSystem.class.getCanonicalName();
+        laneCfg.name = "LaneSsrf";
+        laneCfg.uniqueID = "lane-ssrf";
+        laneCfg.autoStart = false;
+        laneCfg.laneOptionsConfig = new LaneOptionsConfig();
+        laneCfg.webRelayConfig.enabled = false;
+
+        LaneSystem loadedLane = (LaneSystem) realHub.getModuleRegistry().loadModule(laneCfg);
+        realHub.getModuleRegistry().initModule(laneCfg.id);
+        realHub.getModuleRegistry().startModule(laneCfg.id);
+
+        ISensorHub wrappedHub = wrapHubWithRoles(realHub, Map.of(
+                "admin", List.of("admin"),
+                "operator1", List.of("operator")
+        ));
+        var logger = LoggerFactory.getLogger(LaneWebRelayServletTest.class);
+        LaneWebRelayServlet servlet = new LaneWebRelayServlet(wrappedHub, logger);
+
+        // C-1: Unknown / spoofed CN principal rejected with 403 on GET /status
+        MockResp spoofed = invoke(servlet, "GET", "/status", "CN=admin", Map.of(), null, Map.of());
+        assertEquals(403, spoofed.status);
+
+        // M-12: Default production servlet blocks loopback, metadata, IPv6 link-local, and non-HTTP schemes
+        for (String target : List.of("127.0.0.1", "localhost", "::1", "169.254.169.254", "fe80::1", "file:///etc/passwd")) {
+            String testBody = "{\"action\":\"test-connection\",\"host\":\"" + target + "\",\"port\":" + mockRelay.getAddress().getPort() + "}";
+            MockResp testResp = invoke(servlet, "POST", "/action", "admin", Map.of(),
+                    testBody.getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer"));
+            assertEquals("Expected 400 SSRF block for test-connection host " + target, 400, testResp.status);
+
+            String saveBody = "{\"action\":\"save-config\",\"laneUid\":\"urn:osh:system:lane:lane-ssrf\",\"enabled\":true,\"primaryHost\":\"" + target + "\",\"primaryPort\":80}";
+            MockResp saveResp = invoke(servlet, "POST", "/action", "admin", Map.of(),
+                    saveBody.getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer"));
+            assertEquals("Expected 400 SSRF block for save-config host " + target, 400, saveResp.status);
+        }
+
+        // H-11: Oversize JSON body (> 64 KiB) rejected with 413 Payload Too Large
+        byte[] huge = ("{\"action\":\"test-connection\",\"host\":\"" + "a".repeat(70_000) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        MockResp tooLarge = invoke(servlet, "POST", "/action", "admin", Map.of(),
+                huge, Map.of("X-Requested-With", "OSCAR-Viewer"));
+        assertEquals(413, tooLarge.status);
     }
 
     private synchronized void handleRelayRequest(HttpExchange ex) throws IOException {

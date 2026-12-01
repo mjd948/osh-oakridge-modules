@@ -80,7 +80,23 @@ public class SupportBundleHandlerTest {
         user.userID = USER;
         user.name = USER;
         user.password = PASSWORD;
+        user.roles.add("operator");
         realmConfig.users.add(user);
+
+        BasicSecurityRealmConfig.UserConfig viewer = new BasicSecurityRealmConfig.UserConfig();
+        viewer.userID = "support-viewer";
+        viewer.name = "support-viewer";
+        viewer.password = PASSWORD;
+        viewer.roles.add("viewer");
+        realmConfig.users.add(viewer);
+
+        BasicSecurityRealmConfig.UserConfig fedSvc = new BasicSecurityRealmConfig.UserConfig();
+        fedSvc.userID = "svc-fed-node01";
+        fedSvc.name = "svc-fed-node01";
+        fedSvc.password = PASSWORD;
+        fedSvc.roles.add("operator");
+        realmConfig.users.add(fedSvc);
+
         registry.loadModule(realmConfig).waitForState(ModuleEvent.ModuleState.STARTED, 5_000);
 
         HttpServerConfig httpConfig = new HttpServerConfig();
@@ -197,6 +213,21 @@ public class SupportBundleHandlerTest {
                 .uri(URI.create(endpoint + BUNDLE_PATH))
                 .GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(401, unauth.statusCode());
+
+        // 1b. Viewer role and federation service accounts are forbidden (403)
+        String viewerAuth = "Basic " + Base64.getEncoder()
+                .encodeToString(("support-viewer:" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+        assertEquals(403, client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + BUNDLE_PATH))
+                .header("Authorization", viewerAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofByteArray()).statusCode());
+
+        String fedAuth = "Basic " + Base64.getEncoder()
+                .encodeToString(("svc-fed-node01:" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+        assertEquals(403, client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + BUNDLE_PATH))
+                .header("Authorization", fedAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofByteArray()).statusCode());
 
         // 2. Write/delete methods on support-bundle are rejected with 405
         assertEquals(405, client.send(HttpRequest.newBuilder()

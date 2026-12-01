@@ -20,6 +20,7 @@ import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
 import com.botts.impl.system.lane.config.WebRelayOperatingMode;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
+import com.google.gson.JsonObject;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.CommandData;
 import org.sensorhub.api.command.ICommandStatus;
@@ -252,10 +253,24 @@ public final class TrainingSandboxManager implements Closeable {
                 (rapiscan1 != null && rapiscan1.isBusyOccupancy())
                         || (rapiscan2 != null && rapiscan2.isBusyOccupancy()));
         out.put("stageStatusMessage", stageStatusMessage);
-        out.put("startedEpochSeconds", TrainingSandboxEnvironment.getStartedEpochSeconds());
-        out.put("expiresEpochSeconds", TrainingSandboxEnvironment.getExpiresEpochSeconds());
-        out.put("remainingSeconds", TrainingSandboxEnvironment.getRemainingSeconds());
-        out.put("ttlMinutes", TrainingSandboxEnvironment.getTtlMinutes());
+        long startedEpoch = TrainingSandboxEnvironment.getStartedEpochSeconds();
+        long envExpires = TrainingSandboxEnvironment.getExpiresEpochSeconds();
+        JsonObject bridgeStatus = hostControlBridge != null ? hostControlBridge.readStatus() : null;
+        long bridgeExpires = extractBridgeExpiresEpochSeconds(bridgeStatus);
+        long effectiveExpires = Math.max(envExpires, bridgeExpires);
+        long effectiveRemaining = Math.max(0L, effectiveExpires - Instant.now().getEpochSecond());
+        int effectiveTtl = (int) Math.max(
+                TrainingSandboxEnvironment.getTtlMinutes(),
+                Math.max(1L, Math.round((effectiveExpires - startedEpoch) / 60.0)));
+        boolean canExtend = bridgeStatus != null
+                && bridgeStatus.has("agentActive")
+                && bridgeStatus.get("agentActive").isJsonPrimitive()
+                && bridgeStatus.get("agentActive").getAsBoolean();
+        out.put("startedEpochSeconds", startedEpoch);
+        out.put("expiresEpochSeconds", effectiveExpires);
+        out.put("remainingSeconds", effectiveRemaining);
+        out.put("ttlMinutes", effectiveTtl);
+        out.put("canExtend", canExtend);
         out.put("archiveEnabled", false);
 
         Map<String, Object> endpoints = new LinkedHashMap<>();
@@ -1137,6 +1152,34 @@ public final class TrainingSandboxManager implements Closeable {
             pdf.finishAndSave(out);
         }
         return out.toByteArray();
+    }
+
+    private static long extractBridgeExpiresEpochSeconds(JsonObject bridgeStatus) {
+        if (bridgeStatus == null) {
+            return 0L;
+        }
+        if (bridgeStatus.has("expiresEpochSeconds") && bridgeStatus.get("expiresEpochSeconds").isJsonPrimitive()) {
+            try {
+                long epoch = bridgeStatus.get("expiresEpochSeconds").getAsLong();
+                if (epoch > 1_700_000_000L) {
+                    return epoch;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (bridgeStatus.has("expiresAt") && bridgeStatus.get("expiresAt").isJsonPrimitive()) {
+            try {
+                String iso = bridgeStatus.get("expiresAt").getAsString();
+                if (iso != null && !iso.isBlank()) {
+                    long epoch = Instant.parse(iso.trim()).getEpochSecond();
+                    if (epoch > 1_700_000_000L) {
+                        return epoch;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return 0L;
     }
 
     private static void requireSandboxActive() {

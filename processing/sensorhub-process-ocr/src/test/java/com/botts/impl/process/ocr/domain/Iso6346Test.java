@@ -103,5 +103,15 @@ class Iso6346Test {
         assertTrue(withSizeStencil.isPresent());
         assertEquals("OOCU8171166", withSizeStencil.get().compact());
         assertTrue(withSizeStencil.get().checkDigitRepaired());
+
+        // Burned-in Axis/Bosch English month-day-year camera OSD banners must NEVER collapse
+        // into phantom container IDs like DAPR1520265 ("ed Apr 15 17:15:41 2026").
+        assertTrue(Iso6346.extractBest("ed Apr 15 17:15:41 2026").isEmpty());
+        assertTrue(Iso6346.extractBest("Wed Apr 15 17:15:41 2026").isEmpty());
+        assertTrue(Iso6346.extractBest("L102 TOP CAM 2026-03-28 23:42:29").isEmpty());
+        assertTrue(Iso6346.extractBest("L105 Top Cam 2026-03-28 08:04:08 AM").isEmpty());
+        assertTrue(Iso6346.extractBest("MAX, GROSS 31.480").isEmpty());
+        assertTrue(Iso6346.extractBest("MAXI GROSS 30480 kg").isEmpty());
+        assertTrue(Iso6346.extractBest("HAMMAR 267145 9").isEmpty());
     }
 }

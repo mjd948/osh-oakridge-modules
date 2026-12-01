@@ -6,6 +6,7 @@ package org.sensorhub.impl.utils.rad.webid;
 
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.impl.utils.rad.eml.EmlArchiveExtractor;
+import org.sensorhub.impl.utils.rad.eml.EmlLoadedRuntime;
 import org.sensorhub.impl.utils.rad.model.WebIdAnalysis;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -291,6 +292,7 @@ public final class SpectroscopyRuntimeRegistry {
             }
             String spiClass = discoverSpiClassName(extractDir, jars);
             if (spiClass != null || !jars.isEmpty()) {
+                EmlLoadedRuntime.verifyJarExtensionPolicy(jars, fileName, sha256);
                 List<URL> urls = new ArrayList<>();
                 urls.add(extractDir.toUri().toURL());
                 for (Path j : jars) {

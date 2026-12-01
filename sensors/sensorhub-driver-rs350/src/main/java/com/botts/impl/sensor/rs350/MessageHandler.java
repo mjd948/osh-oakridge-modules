@@ -22,6 +22,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -102,12 +103,22 @@ public class MessageHandler {
 
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 lastMessageReceivedMillis = System.currentTimeMillis();
+                Charset streamCharsetHint = null;
+                int prevByte = -1;
 
                 while (isProcessing.get()) {
                     int character = msgIn.read();
                     if (character == -1) {
                         break;
                     }
+
+                    // Track optional UTF-16 stream BOM outside STX..ETX frames
+                    if (prevByte == 0xFF && character == 0xFE) {
+                        streamCharsetHint = StandardCharsets.UTF_16LE;
+                    } else if (prevByte == 0xFE && character == 0xFF) {
+                        streamCharsetHint = StandardCharsets.UTF_16BE;
+                    }
+                    prevByte = character;
 
                     // Detected STX (0x02)
                     if (character == 0x02) {
@@ -133,7 +144,7 @@ public class MessageHandler {
                         // A complete message off the wire is the only proof the detector is
                         // still talking: RS350Sensor's heartbeat reports this as isConnected.
                         lastMessageReceivedMillis = System.currentTimeMillis();
-                        String rawPayload = buffer.toString(StandardCharsets.UTF_8);
+                        String rawPayload = decodeFramePayload(buffer.toByteArray(), streamCharsetHint);
                         String n42Message = journalBeforeParsing(rawPayload, Instant.now(),
                                 dailyFileJournal, MessageHandler::normalizeN42Message);
 
@@ -142,6 +153,7 @@ public class MessageHandler {
                             messageQueue.notifyAll();
                         }
                         buffer.reset();
+                        prevByte = -1;
                     }
                 }
             } catch (IOException exception) {
@@ -276,8 +288,85 @@ public class MessageHandler {
         return normalizer.apply(rawN42Message);
     }
 
+    /**
+     * Decodes a framed RS-350 STX..ETX byte payload supporting standard UTF-8
+     * as well as UTF-16LE and UTF-16BE streams (including 16-bit STX/ETX
+     * delimiters such as {@code 0x02 0x00 .. 0x03 0x00} where a leading or
+     * trailing NUL byte remains inside the raw byte buffer).
+     */
+    static String decodeFramePayload(byte[] rawBytes, Charset streamCharsetHint) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            return "";
+        }
+
+        // Explicit UTF-16 BOM inside the frame
+        if (rawBytes.length >= 2) {
+            int b0 = rawBytes[0] & 0xFF;
+            int b1 = rawBytes[1] & 0xFF;
+            if (b0 == 0xFF && b1 == 0xFE) {
+                int len = (rawBytes.length - 2) & ~1;
+                return stripLeadingBom(new String(rawBytes, 2, len, StandardCharsets.UTF_16LE));
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                int len = (rawBytes.length - 2) & ~1;
+                return stripLeadingBom(new String(rawBytes, 2, len, StandardCharsets.UTF_16BE));
+            }
+        }
+
+        int scanLimit = Math.min(rawBytes.length, 512);
+        int nulCount = 0;
+        int evenNulCount = 0;
+        int oddNulCount = 0;
+        for (int i = 0; i < scanLimit; i++) {
+            if (rawBytes[i] == 0x00) {
+                nulCount++;
+                if ((i & 1) == 0) {
+                    evenNulCount++;
+                } else {
+                    oddNulCount++;
+                }
+            }
+        }
+
+        // Fast path: standard UTF-8 stream with no NUL interleaving
+        if (nulCount == 0) {
+            return stripLeadingBom(new String(rawBytes, StandardCharsets.UTF_8));
+        }
+
+        // 16-bit STX/ETX framing leaves one NUL high-byte at the boundary:
+        // UTF-16LE (02 00 ... 03 00) -> [00, <LE bytes>], odd length, starts & ends with 0x00
+        // UTF-16BE (00 02 ... 00 03) -> [<BE bytes>, 00], odd length, starts & ends with 0x00
+        if (rawBytes.length >= 3
+                && rawBytes[0] == 0x00
+                && rawBytes[rawBytes.length - 1] == 0x00
+                && (rawBytes.length & 1) == 1) {
+            if (StandardCharsets.UTF_16BE.equals(streamCharsetHint)) {
+                return stripLeadingBom(new String(rawBytes, 0, rawBytes.length - 1, StandardCharsets.UTF_16BE));
+            }
+            return stripLeadingBom(new String(rawBytes, 1, rawBytes.length - 1, StandardCharsets.UTF_16LE));
+        }
+
+        // Single-byte STX/ETX around UTF-16 payload (even length)
+        int evenLen = rawBytes.length & ~1;
+        if (StandardCharsets.UTF_16BE.equals(streamCharsetHint)
+                || (!StandardCharsets.UTF_16LE.equals(streamCharsetHint) && evenNulCount > oddNulCount)) {
+            return stripLeadingBom(new String(rawBytes, 0, evenLen, StandardCharsets.UTF_16BE));
+        }
+        return stripLeadingBom(new String(rawBytes, 0, evenLen, StandardCharsets.UTF_16LE));
+    }
+
+    private static String stripLeadingBom(String text) {
+        if (text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF') {
+            return text.substring(1);
+        }
+        return text;
+    }
+
     private static String normalizeN42Message(String rawN42Message) {
-        return rawN42Message.replaceAll("\\<\\?xml(.+?)\\?\\>", "").trim();
+        if (rawN42Message == null) {
+            return "";
+        }
+        return stripLeadingBom(rawN42Message).replaceAll("(?s)<\\?xml.*?\\?>", "").trim();
     }
 
     public void addStatusListener(StatusListener listener) {

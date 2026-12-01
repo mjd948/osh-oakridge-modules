@@ -15,6 +15,10 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,10 +42,19 @@ public class BucketServlet extends HttpServlet {
     private final BucketSecurity sec;
     private final BucketHandler bucketHandler;
     private final boolean enableCors;
+    private final Set<String> allowedCorsOrigins;
 
     public BucketServlet(BucketService service, ModuleSecurity securityHandler, BucketHandler bucketHandler) {
+        this(service, securityHandler, bucketHandler, service.getCorsAllowedOrigins());
+    }
+
+    BucketServlet(BucketService service,
+                  ModuleSecurity securityHandler,
+                  BucketHandler bucketHandler,
+                  Collection<String> corsAllowedOrigins) {
         this.sec = (BucketSecurity) securityHandler;
         this.enableCors = service.getConfiguration().enableCORS;
+        this.allowedCorsOrigins = sanitizeAllowedCorsOrigins(corsAllowedOrigins);
         this.threadPool = service.getThreadPool();
         this.securityHandler = securityHandler;
         this.log = service.getLogger();
@@ -49,6 +62,48 @@ public class BucketServlet extends HttpServlet {
         var endpointUrl = service.getPublicEndpointUrl();
         this.rootUrl = endpointUrl.endsWith("/") ? endpointUrl.substring(0, endpointUrl.length()-1) : endpointUrl;
         this.bucketHandler = bucketHandler;
+    }
+
+    static Set<String> sanitizeAllowedCorsOrigins(Collection<String> origins) {
+        if (origins == null || origins.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> allowlist = new LinkedHashSet<>();
+        for (String origin : origins) {
+            if (origin == null) {
+                continue;
+            }
+            String trimmed = origin.trim();
+            // Never permit wildcard origins when Access-Control-Allow-Credentials: true is emitted.
+            if (trimmed.isEmpty() || trimmed.contains("*") || trimmed.contains("\r") || trimmed.contains("\n")) {
+                continue;
+            }
+            allowlist.add(trimmed);
+        }
+        return Collections.unmodifiableSet(allowlist);
+    }
+
+    boolean isAllowedCorsOrigin(String origin) {
+        if (origin == null) {
+            return false;
+        }
+        String trimmed = origin.trim();
+        if (trimmed.isEmpty() || trimmed.contains("\r") || trimmed.contains("\n")) {
+            return false;
+        }
+        return allowedCorsOrigins.contains(trimmed);
+    }
+
+    void applyCorsHeaders(HttpServletRequest req, HttpServletResponse resp) {
+        String origin = req.getHeader("Origin");
+        if (enableCors && isAllowedCorsOrigin(origin)) {
+            resp.setHeader("Access-Control-Allow-Origin", origin.trim());
+            resp.setHeader("Access-Control-Allow-Credentials", "true");
+            resp.addHeader("Vary", "Origin");
+            resp.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE, PUT");
+            resp.setHeader("Access-Control-Allow-Headers", "X-Requested-With, Content-Type, Accept, Authorization, Cache-Control, If-None-Match");
+            resp.setHeader("Access-Control-Expose-Headers", "ETag");
+        }
     }
 
     static final long ASYNC_TIMEOUT_MS = 120_000L;
@@ -275,14 +330,7 @@ public class BucketServlet extends HttpServlet {
     @Override
     protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         logRequest(req);
-        String origin = req.getHeader("Origin");
-        if (enableCors && origin != null && !origin.isBlank()) {
-            resp.setHeader("Access-Control-Allow-Origin", origin);
-            resp.setHeader("Access-Control-Allow-Credentials", "true");
-            resp.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE, PUT");
-            resp.setHeader("Access-Control-Allow-Headers", "X-Requested-With, Content-Type, Accept, Authorization, Cache-Control, If-None-Match");
-            resp.setHeader("Access-Control-Expose-Headers", "ETag");
-        }
+        applyCorsHeaders(req, resp);
         super.service(req, resp);
     }
 

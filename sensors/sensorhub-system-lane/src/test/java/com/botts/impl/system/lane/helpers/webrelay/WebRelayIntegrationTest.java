@@ -72,7 +72,7 @@ public class WebRelayIntegrationTest {
 
     @Test
     public void clientAutoNegotiatesEndpointsValidatesHostsAndEnforcesBasicAuth() {
-        WebRelayQuadClient client = new WebRelayQuadClient(Duration.ofMillis(1000), Duration.ofMillis(1500));
+        WebRelayQuadClient client = new WebRelayQuadClient(Duration.ofMillis(1000), Duration.ofMillis(1500), true);
 
         try {
             WebRelayQuadClient.sanitizeHost("https://webrelay-lane01.local");
@@ -133,7 +133,7 @@ public class WebRelayIntegrationTest {
         LaneSystem lane = new LaneSystem();
         lane.setConfiguration(laneCfg);
 
-        WebRelayQuadClient fastClient = new WebRelayQuadClient(Duration.ofMillis(1000), Duration.ofMillis(1500));
+        WebRelayQuadClient fastClient = new WebRelayQuadClient(Duration.ofMillis(1000), Duration.ofMillis(1500), true);
         try (LaneWebRelayController controller = new LaneWebRelayController(lane, null, wr, fastClient)) {
             ControllerStatusSnapshot armed = controller.pollAndReconcileNow();
             assertTrue(armed.primaryState().online());
@@ -254,6 +254,63 @@ public class WebRelayIntegrationTest {
         // 6. Clean controller close() must release both units to fail-safe hardware pass-through (0,0,0,0)!
         assertArrayEquals(new int[]{0, 0, 0, 0}, primaryMock.currentRelays());
         assertArrayEquals(new int[]{0, 0, 0, 0}, ancillaryMock.currentRelays());
+    }
+
+    @Test
+    public void defaultProductionClientBlocksSsrfLoopbackLinkLocalMetadataAndNonHttpSchemes() {
+        WebRelayQuadClient prodClient = new WebRelayQuadClient(Duration.ofMillis(500), Duration.ofMillis(500), false);
+
+        String[] blockedHosts = new String[] {
+                "127.0.0.1",
+                "127.0.1.5",
+                "localhost",
+                "sub.localhost",
+                "::1",
+                "[::1]",
+                "::ffff:127.0.0.1",
+                "0.0.0.0",
+                "169.254.169.254",
+                "fe80::1",
+                "[fe80::1]",
+                "metadata.google.internal",
+                "2130706433",
+                "0x7f000001",
+                "0177.0.0.1",
+                "file:///etc/passwd",
+                "gopher://127.0.0.1:25/",
+                "ftp://192.168.1.50"
+        };
+        for (String blocked : blockedHosts) {
+            try {
+                prodClient.validateHost(blocked);
+                fail("Expected SSRF rejection for host: " + blocked);
+            } catch (IllegalArgumentException expected) {
+                // expected
+            }
+        }
+
+        // Sending a request to local mock server with default non-sandbox client must fail closed without contacting it
+        int beforeQueries = primaryMock.recordedQueries().size();
+        RelayStateSnapshot snap = prodClient.readState(new EndpointSpec("127.0.0.1", primaryMock.port(), "admin", "secret123"));
+        assertFalse("Default production client must block loopback HTTP calls", snap.online());
+        assertTrue("Error should mention loopback / SSRF policy: " + snap.error(),
+                snap.error().toLowerCase().contains("loopback") || snap.error().toLowerCase().contains("ssrf"));
+        assertEquals(beforeQueries, primaryMock.recordedQueries().size());
+
+        // Legitimate RFC1918 LAN controller hosts must remain permitted
+        assertEquals("192.168.10.50", prodClient.validateHost("192.168.10.50"));
+        assertEquals("10.1.2.3", prodClient.validateHost("http://10.1.2.3/"));
+        assertEquals("172.16.0.25", prodClient.validateHost("172.16.0.25"));
+
+        // Even in sandbox loopback mode, link-local / cloud metadata must remain blocked!
+        WebRelayQuadClient sandboxClient = new WebRelayQuadClient(Duration.ofMillis(500), Duration.ofMillis(500), true);
+        assertEquals("127.0.0.1", sandboxClient.validateHost("127.0.0.1"));
+        try {
+            sandboxClient.validateHost("169.254.169.254");
+            fail("Cloud metadata must remain blocked even in sandbox mode");
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
     }
 
     private static void awaitCondition(Check cond, long timeoutMs) throws Exception {

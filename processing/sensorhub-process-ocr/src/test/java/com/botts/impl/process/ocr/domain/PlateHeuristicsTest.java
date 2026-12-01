@@ -40,5 +40,15 @@ class PlateHeuristicsTest {
         assertTrue(PlateHeuristics.normalizePlate("K514 097").isEmpty());
         assertTrue(PlateHeuristics.normalizePlate("0113024P").isEmpty());
         assertTrue(PlateHeuristics.normalizePlate("45G181").isEmpty());
+
+        // Reject container mass/capacity stencils and truncated known-BIC container prefixes
+        assertTrue(PlateHeuristics.normalizePlate("50KGS").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("7201LBS").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("32500KG").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("2700CUFT").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("GLDU9617").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("TEMU3287").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("MRSU539E").isEmpty());
+        assertTrue(PlateHeuristics.normalizePlate("U2812370").isEmpty());
     }
 }

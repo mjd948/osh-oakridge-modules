@@ -38,43 +38,46 @@ public final class Iso6346 {
             "(?i)(?:TEL|FAX|PHONE)\\s*[:.]?\\s*\\+?[0-9()\\s.\\-]{6,}"
                     + "|WWW\\.[A-Z0-9.\\-]+"
                     + "|\\+\\d{1,3}\\s*\\(?\\d+\\)?[\\s.\\-]*\\d[\\d\\s.\\-]{4,}"
-                    + "|MAX[.\\s]*(?:GROSS|CROSS|G\\.?\\s*W\\.?)"
-                    + "|\\b(?:TARE|PAYLOAD|NET\\s*WT|CU\\.?\\s*CAP)\\b"
+                    + "|(?:MAX|MAR|MIX|MALE|AU|AL|MAXI)[.,\\s]*(?:GROSS|CROSS|FROSS|GROST|G\\.?\\s*W\\.?)"
+                    + "|\\b(?:TARE|PAYLOAD|NET\\s*WT|CU\\.?\\s*CAP|GROSS|FROSS|GROST|HAMMAR|BAMMAR|CARGO)\\b"
                     + "|\\b(?:12|20|22|25|40|42|45|L2|L5)[CGHPRUTVBSK06][0-91I]\\b"
                     + "|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}"
                     + "|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}"
-                    + "|\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b");
+                    + "|(?:\\b(?:MON|TUE|WED|THU|FRI|SAT|SUN)\\b|\\b[A-Z]{1,2}ED\\b)?\\s*\\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\\b[\\s.,/-]+\\d{1,2}(?:[\\s,./-]+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*(?:AM|PM))?)?(?:[\\s,./-]+(?:19|20)\\d{2})?"
+                    + "|\\b\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*(?:AM|PM))?\\b");
 
     private static final Set<String> KNOWN_BIC_PREFIXES = Set.of(
             "ABEU", "ACLU", "AGMU", "AGNU", "AMFU", "AMHU", "ANBU", "APDU", "APHU", "APRU",
             "APXU", "APZU", "AXIU", "BEAU", "BGBU", "BGFU", "BHCU", "BHOU", "BIDU", "BMOU",
-            "BOLU", "BRTU", "BSIU", "BTEU", "BTLU", "CAAU", "CAIU", "CANU", "CARU", "CAXU",
-            "CBHU", "CCLU", "CDAU", "CEXU", "CFOU", "CGMU", "CHAU", "CICU", "CIMU", "CIQU",
-            "CLDU", "CLHU", "CMAU", "CNEU", "CNRU", "CNSU", "COCU", "COLU", "COSU", "CPPU",
-            "CPVU", "CRIU", "CRXU", "CSFU", "CSLU", "CSNU", "CSQU", "CTDU", "CXDU", "CXRU",
-            "CXSU", "CXTU", "DAYU", "DFOU", "DFSU", "DHAU", "DHDU", "DHIU", "DILU", "DJDU",
-            "DOCU", "DOLU", "DRYU", "DYPU", "ECBU", "ECHU", "ECMU", "ECSU", "EGHU", "EGSU",
-            "EISU", "EITU", "EKCU", "ELTU", "EMCU", "EMHU", "EMOU", "ENHU", "EUCU", "EURU",
-            "EUVU", "EXFU", "EXPU", "EXSU", "FANU", "FBIU", "FBLU", "FCIU", "FDXU", "FFAU",
-            "FICU", "FOTU", "FSCU", "FTAU", "FWRU", "GAOU", "GATU", "GCAU", "GCNU", "GCXU",
-            "GESU", "GILU", "GLDU", "GSTU", "GVCU", "GYCU", "HAMU", "HAPU", "HARU", "HASU",
-            "HDMU", "HGIU", "HGTU", "HHHU", "HIBU", "HLBU", "HLXU", "HMCU", "HMMU", "HOYU",
-            "HUKU", "IAMU", "IBRU", "ICKU", "ICLU", "IDEU", "ILBU", "IMAU", "IMTU", "ITNU",
-            "JBHU", "JBNU", "JZPU", "KKFU", "KKTU", "KMTU", "KOCU", "LTIU", "LYGU", "LYSU",
-            "MAGU", "MATU", "MBSU", "MCLU", "MEBU", "MEDU", "MEKU", "MEMU", "MERU", "MMAU",
-            "MNBU", "MOAU", "MOCU", "MOIU", "MORU", "MOTU", "MRKU", "MRSU", "MSAU", "MSBU",
-            "MSCU", "MSDU", "MSGU", "MSKU", "MSMU", "MSNU", "MSWU", "MWCU", "MXMU", "NESU",
-            "NEWU", "NFWU", "NIDU", "NPOU", "NRSU", "NYKU", "OCVU", "OERU", "ONAU", "ONEU",
-            "ONRU", "OOCU", "OOLU", "OPTU", "ORYU", "OULU", "PCVU", "PFAU", "PGHU", "PGRU",
-            "PONU", "POTU", "PSSU", "PVDU", "RANU", "RATU", "RCLU", "RLTU", "RROU", "RRSU",
-            "RSTU", "SAIU", "SANU", "SBKU", "SEGU", "SEKU", "SELU", "SENU", "SESU", "SEZU",
-            "SIMU", "SITU", "SKLU", "SKYU", "SLLU", "SLZU", "SNEU", "SNLU", "SNTU", "SPTU",
-            "STBU", "SUDU", "SWRU", "SZLU", "TANU", "TCIU", "TCKU", "TCLU", "TCNU", "TCVU",
-            "TDTU", "TEGU", "TEMU", "TENU", "TEXU", "TFAU", "TGBU", "TGHU", "TIFU", "TIIU",
-            "TKRU", "TLLU", "TRHU", "TRIU", "TRLU", "TSLU", "TTNU", "TXGU", "UACU", "UAEU",
-            "UASU", "UBHU", "UETU", "UMEU", "UMXU", "UNIU", "UNXU", "UPSU", "UTCU", "VENU",
-            "VODU", "VTGU", "WABU", "WEDU", "WHLU", "WHSU", "WILU", "XGRU", "XINU", "XPCU",
-            "XPOU", "XXLU", "XYLU", "YDHU", "YMLU", "YMMU", "ZCSU", "ZIMU", "ZMOU"
+            "BOLU", "BRTU", "BSCU", "BSIU", "BTEU", "BTLU", "CAAU", "CAIU", "CANU", "CARU",
+            "CAXU", "CBHU", "CCLU", "CDAU", "CEXU", "CFOU", "CGMU", "CHAU", "CICU", "CIMU",
+            "CIPU", "CIQU", "CLDU", "CLHU", "CMAU", "CNEU", "CNRU", "CNSU", "COCU", "COLU",
+            "COSU", "CPPU", "CPVU", "CRIU", "CRSU", "CRXU", "CSFU", "CSLU", "CSNU", "CSQU",
+            "CSYU", "CTDU", "CXDU", "CXRU", "CXSU", "CXTU", "DAYU", "DFOU", "DFSU", "DHAU",
+            "DHDU", "DHIU", "DILU", "DJDU", "DOCU", "DOLU", "DRYU", "DYPU", "ECBU", "ECHU",
+            "ECMU", "ECSU", "EGHU", "EGSU", "EISU", "EITU", "EKCU", "ELTU", "EMCU", "EMHU",
+            "EMOU", "ENHU", "ESDU", "EUCU", "EURU", "EUVU", "EXFU", "EXPU", "EXSU", "FANU",
+            "FBIU", "FBLU", "FCIU", "FDXU", "FFAU", "FGSU", "FICU", "FOTU", "FSCU", "FTAU",
+            "FWRU", "GAOU", "GATU", "GCAU", "GCNU", "GCXU", "GESU", "GILU", "GLDU", "GSTU",
+            "GVCU", "GYCU", "HAMU", "HAPU", "HARU", "HASU", "HDMU", "HGIU", "HGTU", "HHHU",
+            "HIBU", "HLBU", "HLXU", "HMCU", "HMMU", "HOYU", "HUKU", "IAMU", "IBRU", "ICKU",
+            "ICLU", "IDEU", "ILBU", "IMAU", "IMTU", "ITNU", "JBHU", "JBNU", "JHSU", "JZPU",
+            "KKFU", "KKTU", "KMTU", "KOCU", "LTIU", "LYGU", "LYSU", "MAGU", "MATU", "MBSU",
+            "MCCU", "MCLU", "MEBU", "MEDU", "MEKU", "MEMU", "MERU", "MMAU", "MNBU", "MOAU",
+            "MOCU", "MOIU", "MORU", "MOTU", "MRKU", "MRSU", "MSAU", "MSBU", "MSCU", "MSDU",
+            "MSGU", "MSKU", "MSMU", "MSNU", "MSWU", "MTMU", "MWCU", "MXMU", "NESU", "NEWU",
+            "NFWU", "NIDU", "NPOU", "NRSU", "NSSU", "NYKU", "OCVU", "OERU", "ONAU", "ONEU",
+            "ONRU", "OOCU", "OOLU", "OPTU", "ORYU", "OULU", "PCIU", "PCVU", "PFAU", "PGHU",
+            "PGRU", "PONU", "POTU", "PRSU", "PSSU", "PVDU", "RANU", "RATU", "RCLU", "RLTU",
+            "RROU", "RRSU", "RSTU", "SAIU", "SANU", "SBKU", "SEGU", "SEKU", "SELU", "SENU",
+            "SESU", "SEZU", "SIMU", "SITU", "SKLU", "SKYU", "SLLU", "SLZU", "SNEU", "SNLU",
+            "SNTU", "SPTU", "STBU", "SUDU", "SWRU", "SZLU", "TANU", "TCIU", "TCKU", "TCLU",
+            "TCNU", "TCVU", "TDTU", "TEGU", "TEMU", "TENU", "TEXU", "TFAU", "TGBU", "TGCU",
+            "TGHU", "TIFU", "TIIU", "TKRU", "TLLU", "TRHU", "TRIU", "TRLU", "TSLU", "TTNU",
+            "TXGU", "UACU", "UAEU", "UASU", "UBHU", "UETU", "UMEU", "UMXU", "UNIU", "UNXU",
+            "UPSU", "UTCU", "VENU", "VODU", "VTGU", "WABU", "WEDU", "WHLU", "WHSU", "WILU",
+            "XGRU", "XINU", "XPCU", "XPOU", "XXLU", "XYLU", "YDHU", "YMLU", "YMMU", "ZCSU",
+            "ZIMU", "ZMOU"
     );
 
     // ISO 6346 letter values count up from A=10 skipping multiples of 11 (11, 22, 33 unused)

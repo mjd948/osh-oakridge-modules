@@ -6,8 +6,9 @@ import org.slf4j.LoggerFactory;
 import org.vast.swe.SWEHelper;
 import org.vast.swe.helper.GeoPosHelper;
 
-import javax.validation.constraints.Null;
 import javax.xml.datatype.Duration;
+import java.util.Collections;
+import java.util.List;
 
 
 public class RS350Message {
@@ -36,33 +37,42 @@ public class RS350Message {
 
         // create Instrument Info
         RadInstrumentInformationType instrumentInfo = msg.getRadInstrumentInformation();
+        if (instrumentInfo != null) {
+            String classCode = instrumentInfo.getRadInstrumentClassCode() != null
+                    ? instrumentInfo.getRadInstrumentClassCode().name()
+                    : "";
+            rs350InstrumentInformation = new RS350InstrumentInformation(
+                    instrumentInfo.getRadInstrumentManufacturerName(),
+                    instrumentInfo.getRadInstrumentIdentifier(),
+                    instrumentInfo.getRadInstrumentModelName(),
+                    classCode);
 
-        rs350InstrumentInformation = new RS350InstrumentInformation(instrumentInfo.getRadInstrumentManufacturerName(), instrumentInfo.getRadInstrumentIdentifier(), instrumentInfo.getRadInstrumentModelName(), instrumentInfo.getRadInstrumentClassCode().name() );
-
-        // create Instrument Characteristics
-        CharacteristicsType InstrumentInfoChars, ItemInfoChars;
-        String deviceName, batteryCharge, scanMode, scanNumber, scanTimeoutNumber, analysisEnabled;
-
-        InstrumentInfoChars = msg.getRadInstrumentInformation().getRadInstrumentCharacteristics().get(0);
-
-        try {
-            deviceName = ((CharacteristicType) InstrumentInfoChars.getCharacteristicOrCharacteristicGroup().get(0)).getCharacteristicValue();
-            batteryCharge = ((CharacteristicType) InstrumentInfoChars.getCharacteristicOrCharacteristicGroup().get(1)).getCharacteristicValue();
-            rs350InstrumentCharacteristics = new RS350InstrumentCharacteristics(deviceName, Double.parseDouble(batteryCharge));
-        } catch (IndexOutOfBoundsException e) {
-            rs350InstrumentCharacteristics = null;
+            // create Instrument Characteristics
+            if (!instrumentInfo.getRadInstrumentCharacteristics().isEmpty()) {
+                CharacteristicsType instrumentInfoChars = instrumentInfo.getRadInstrumentCharacteristics().get(0);
+                try {
+                    String deviceName = ((CharacteristicType) instrumentInfoChars.getCharacteristicOrCharacteristicGroup().get(0)).getCharacteristicValue();
+                    String batteryCharge = ((CharacteristicType) instrumentInfoChars.getCharacteristicOrCharacteristicGroup().get(1)).getCharacteristicValue();
+                    rs350InstrumentCharacteristics = new RS350InstrumentCharacteristics(deviceName, Double.parseDouble(batteryCharge));
+                } catch (IndexOutOfBoundsException | NumberFormatException | ClassCastException | NullPointerException e) {
+                    rs350InstrumentCharacteristics = null;
+                }
+            }
         }
 
         // create Item
-        ItemInfoChars = msg.getRadItemInformation().get(0).getRadItemCharacteristics().get(0);
-        try {
-            scanMode = ((CharacteristicType) ItemInfoChars.getCharacteristicOrCharacteristicGroup().get(0)).getCharacteristicValue();
-            scanNumber = ((CharacteristicType) ItemInfoChars.getCharacteristicOrCharacteristicGroup().get(1)).getCharacteristicValue();
-            scanTimeoutNumber = ((CharacteristicType) ItemInfoChars.getCharacteristicOrCharacteristicGroup().get(2)).getCharacteristicValue();
-            analysisEnabled = ((CharacteristicType) ItemInfoChars.getCharacteristicOrCharacteristicGroup().get(3)).getCharacteristicValue();
-            rs350Item = new RS350Item(scanMode, Double.parseDouble(scanNumber), Double.parseDouble(scanTimeoutNumber), (Integer.parseInt(analysisEnabled)) != 0);
-        } catch (IndexOutOfBoundsException e) {
-            rs350Item = null;
+        if (!msg.getRadItemInformation().isEmpty()
+                && !msg.getRadItemInformation().get(0).getRadItemCharacteristics().isEmpty()) {
+            CharacteristicsType itemInfoChars = msg.getRadItemInformation().get(0).getRadItemCharacteristics().get(0);
+            try {
+                String scanMode = ((CharacteristicType) itemInfoChars.getCharacteristicOrCharacteristicGroup().get(0)).getCharacteristicValue();
+                String scanNumber = ((CharacteristicType) itemInfoChars.getCharacteristicOrCharacteristicGroup().get(1)).getCharacteristicValue();
+                String scanTimeoutNumber = ((CharacteristicType) itemInfoChars.getCharacteristicOrCharacteristicGroup().get(2)).getCharacteristicValue();
+                String analysisEnabled = ((CharacteristicType) itemInfoChars.getCharacteristicOrCharacteristicGroup().get(3)).getCharacteristicValue();
+                rs350Item = new RS350Item(scanMode, Double.parseDouble(scanNumber), Double.parseDouble(scanTimeoutNumber), (Integer.parseInt(analysisEnabled)) != 0);
+            } catch (IndexOutOfBoundsException | NumberFormatException | ClassCastException | NullPointerException e) {
+                rs350Item = null;
+            }
         }
 
         radAlarmRecieved = false;
@@ -73,6 +83,9 @@ public class RS350Message {
             logger.debug(jaxbType.toString());
             if (jaxbType == EnergyCalibrationType.class) {
                 EnergyCalibrationType energyCalibrationType = (EnergyCalibrationType) jaxbElement.getValue();
+                if (energyCalibrationType == null || energyCalibrationType.getId() == null) {
+                    return;
+                }
                 switch (energyCalibrationType.getId()) {
                     case "LinEnCal":{
                          rs350LinEnergyCalibration = new RS350LinEnergyCalibration(energyCalibrationType.getCoefficientValues());
@@ -88,9 +101,28 @@ public class RS350Message {
             }
             else if (jaxbType == RadMeasurementType.class) {
                 RadMeasurementType radMeasurementType = (RadMeasurementType) jaxbElement.getValue();
+                if (radMeasurementType == null || radMeasurementType.getMeasurementClassCode() == null) {
+                    return;
+                }
+                long startDateTime = radMeasurementType.getStartDateTime() != null
+                        ? radMeasurementType.getStartDateTime().toGregorianCalendar().getTimeInMillis()
+                        : System.currentTimeMillis();
+                double realTimeDuration = durationToDouble(radMeasurementType.getRealTimeDuration());
+                List<Double> linSpectrum = extractSpectrumChannels(radMeasurementType.getSpectrum(), 0);
+                List<Double> cmpSpectrum = extractSpectrumChannels(radMeasurementType.getSpectrum(), 1);
+                Double gammaGross = extractGrossCount(radMeasurementType.getGrossCounts(), 0);
+                Double neutronGross = extractGrossCount(radMeasurementType.getGrossCounts(), 1);
+
                 switch (radMeasurementType.getMeasurementClassCode().value()) {
                     case "Background": {
-                        rs350BackgroundMeasurement = new RS350BackgroundMeasurement(radMeasurementType.getMeasurementClassCode().name(), radMeasurementType.getStartDateTime().toGregorianCalendar().getTimeInMillis(), durationToDouble(radMeasurementType.getRealTimeDuration()), radMeasurementType.getSpectrum().get(0).getChannelData().getValue(), radMeasurementType.getSpectrum().get(1).getChannelData().getValue(), radMeasurementType.getGrossCounts().get(0).getCountData().get(0), radMeasurementType.getGrossCounts().get(1).getCountData().get(0));
+                        rs350BackgroundMeasurement = new RS350BackgroundMeasurement(
+                                radMeasurementType.getMeasurementClassCode().name(),
+                                startDateTime,
+                                realTimeDuration,
+                                linSpectrum,
+                                cmpSpectrum,
+                                gammaGross,
+                                neutronGross);
                     }
                     break;
                     case "Foreground": {
@@ -99,17 +131,33 @@ public class RS350Message {
                         Double lon = 0.0;
                         Double elv = 0.0;
                         try {
-                            if (radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint().getLongitudeValue() != null) {
-                                lat = radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint().getLatitudeValue().getValue().doubleValue();
-                                lon = radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint().getLongitudeValue().getValue().doubleValue();
-                                elv = radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint().getElevationValue().doubleValue();
+                            if (radMeasurementType.getRadInstrumentState() != null
+                                    && radMeasurementType.getRadInstrumentState().getStateVector() != null
+                                    && radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint() != null
+                                    && radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint().getLongitudeValue() != null) {
+                                GeographicPointType geo = radMeasurementType.getRadInstrumentState().getStateVector().getGeographicPoint();
+                                lat = geo.getLatitudeValue().getValue().doubleValue();
+                                lon = geo.getLongitudeValue().getValue().doubleValue();
+                                elv = geo.getElevationValue() != null ? geo.getElevationValue().doubleValue() : 0.0;
                             }
                         } catch (NullPointerException e) {
                             lat = 0.0;
                             lon = 0.0;
                             elv = 0.0;
                         }
-                        rs350ForegroundMeasurement = new RS350ForegroundMeasurement(radMeasurementType.getMeasurementClassCode().name(), radMeasurementType.getStartDateTime().toGregorianCalendar().getTimeInMillis(), durationToDouble(radMeasurementType.getRealTimeDuration()), radMeasurementType.getSpectrum().get(0).getChannelData().getValue(), radMeasurementType.getSpectrum().get(1).getChannelData().getValue(), radMeasurementType.getGrossCounts().get(0).getCountData().get(0), radMeasurementType.getGrossCounts().get(1).getCountData().get(0), radMeasurementType.getDoseRate().get(0).getDoseRateValue().getValue(), lat, lon, elv);
+                        Double doseRate = extractDoseRate(radMeasurementType.getDoseRate());
+                        rs350ForegroundMeasurement = new RS350ForegroundMeasurement(
+                                radMeasurementType.getMeasurementClassCode().name(),
+                                startDateTime,
+                                realTimeDuration,
+                                linSpectrum,
+                                cmpSpectrum,
+                                gammaGross,
+                                neutronGross,
+                                doseRate,
+                                lat,
+                                lon,
+                                elv);
                     }
                     break;
                     default:
@@ -120,15 +168,36 @@ public class RS350Message {
             }
             else if (jaxbType == DerivedDataType.class){
                 DerivedDataType derivedDataType = (DerivedDataType) jaxbElement.getValue();
-                rs350DerivedData = new RS350DerivedData(derivedDataType.getRemark().get(0), derivedDataType.getMeasurementClassCode().name(), derivedDataType.getStartDateTime().toGregorianCalendar().getTimeInMillis(), durationToDouble(derivedDataType.getRealTimeDuration()));
+                if (derivedDataType == null) {
+                    return;
+                }
+                String remark = !derivedDataType.getRemark().isEmpty() ? derivedDataType.getRemark().get(0) : "";
+                String classCode = derivedDataType.getMeasurementClassCode() != null
+                        ? derivedDataType.getMeasurementClassCode().name()
+                        : "";
+                long startDateTime = derivedDataType.getStartDateTime() != null
+                        ? derivedDataType.getStartDateTime().toGregorianCalendar().getTimeInMillis()
+                        : System.currentTimeMillis();
+                rs350DerivedData = new RS350DerivedData(
+                        remark,
+                        classCode,
+                        startDateTime,
+                        durationToDouble(derivedDataType.getRealTimeDuration()));
 
             }
             else if (jaxbType == AnalysisResultsType.class && !radAlarmRecieved){
                 AnalysisResultsType analysisResultsType = (AnalysisResultsType) jaxbElement.getValue();
-//                    RadAlarmType radAlarmType = (RadAlarmType) jaxbElement.getValue();
+                if (analysisResultsType == null) {
+                    return;
+                }
                 analysisResultsType.getRadAlarm().forEach(radAlarmType -> {
-                    rs350RadAlarm = new RS350RadAlarm(radAlarmType.getRadAlarmCategoryCode().value(), radAlarmType.getRadAlarmDescription());
-                    radAlarmRecieved = true;
+                    if (radAlarmType != null) {
+                        String category = radAlarmType.getRadAlarmCategoryCode() != null
+                                ? radAlarmType.getRadAlarmCategoryCode().value()
+                                : "Unknown";
+                        rs350RadAlarm = new RS350RadAlarm(category, radAlarmType.getRadAlarmDescription());
+                        radAlarmRecieved = true;
+                    }
                 });
             }
             else {
@@ -137,7 +206,44 @@ public class RS350Message {
         });
     }
 
+    private static List<Double> extractSpectrumChannels(List<SpectrumType> spectra, int index) {
+        if (spectra == null || index < 0 || index >= spectra.size()) {
+            return Collections.emptyList();
+        }
+        SpectrumType spectrum = spectra.get(index);
+        if (spectrum == null || spectrum.getChannelData() == null || spectrum.getChannelData().getValue() == null) {
+            return Collections.emptyList();
+        }
+        return spectrum.getChannelData().getValue();
+    }
+
+    private static Double extractGrossCount(List<GrossCountsType> grossCounts, int index) {
+        if (grossCounts == null || index < 0 || index >= grossCounts.size()) {
+            return 0.0;
+        }
+        GrossCountsType gc = grossCounts.get(index);
+        if (gc == null || gc.getCountData() == null || gc.getCountData().isEmpty()) {
+            return 0.0;
+        }
+        Double count = gc.getCountData().get(0);
+        return count != null ? count : 0.0;
+    }
+
+    private static Double extractDoseRate(List<DoseRateType> doseRates) {
+        if (doseRates == null || doseRates.isEmpty()) {
+            return 0.0;
+        }
+        DoseRateType dr = doseRates.get(0);
+        if (dr == null || dr.getDoseRateValue() == null) {
+            return 0.0;
+        }
+        return dr.getDoseRateValue().getValue();
+    }
+
     private static double durationToDouble(Duration duration) {
+        if (duration == null) {
+            return 0.0;
+        }
         return duration.multiply(1000).getSeconds() / 1000.0;
     }
 

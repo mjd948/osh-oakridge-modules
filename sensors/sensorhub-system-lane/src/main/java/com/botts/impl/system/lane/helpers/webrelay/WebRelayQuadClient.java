@@ -16,7 +16,11 @@
 package com.botts.impl.system.lane.helpers.webrelay;
 
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,6 +57,28 @@ public final class WebRelayQuadClient {
 
     private static final Pattern SAFE_HOST_PATTERN = Pattern.compile(
             "^[A-Za-z0-9._:-]{1,253}$"
+    );
+    private static final Pattern IPV6_LITERAL_PATTERN = Pattern.compile(
+            "^[0-9A-Fa-f:.]{2,64}$"
+    );
+    private static final Pattern OBFUSCATED_NUMERIC_HOST_PATTERN = Pattern.compile(
+            "^(?:0[xX][0-9A-Fa-f]+|[0-9]+)$"
+    );
+    private static final Pattern OCTAL_OR_HEX_IPV4_LABEL_PATTERN = Pattern.compile(
+            "^(?:0[xX][0-9A-Fa-f]+|0[0-7]+)$"
+    );
+    private static final Set<String> ALWAYS_BLOCKED_HOSTNAMES = Set.of(
+            "metadata.google.internal",
+            "metadata.goog",
+            "metadata.azure.internal",
+            "instance-data",
+            "instance-data.ec2.internal"
+    );
+    private static final Set<String> LOOPBACK_HOSTNAMES = Set.of(
+            "localhost",
+            "localhost.localdomain",
+            "ip6-localhost",
+            "ip6-loopback"
     );
     private static final Pattern RELAY_TAG_PATTERN_1 = Pattern.compile("<relay1state>\\s*([01])\\s*</relay1state>", Pattern.CASE_INSENSITIVE);
     private static final Pattern RELAY_TAG_PATTERN_2 = Pattern.compile("<relay2state>\\s*([01])\\s*</relay2state>", Pattern.CASE_INSENSITIVE);
@@ -118,14 +145,20 @@ public final class WebRelayQuadClient {
 
     private final HttpClient httpClient;
     private final Duration requestTimeout;
+    private final boolean allowLoopback;
     private final Map<String, String> preferredPathByEndpoint = new ConcurrentHashMap<>();
 
     public WebRelayQuadClient() {
-        this(DEFAULT_CONNECT_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
+        this(DEFAULT_CONNECT_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, isLoopbackAllowedByEnvironment());
     }
 
     public WebRelayQuadClient(Duration connectTimeout, Duration requestTimeout) {
+        this(connectTimeout, requestTimeout, isLoopbackAllowedByEnvironment());
+    }
+
+    public WebRelayQuadClient(Duration connectTimeout, Duration requestTimeout, boolean allowLoopback) {
         this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
+        this.allowLoopback = allowLoopback;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Objects.requireNonNull(connectTimeout, "connectTimeout"))
@@ -133,24 +166,182 @@ public final class WebRelayQuadClient {
                 .build();
     }
 
+    /**
+     * Loopback targets ({@code 127.0.0.0/8}, {@code ::1}, {@code localhost}) are blocked in
+     * production to prevent SSRF against co-located host services (e.g. SensorHub Admin,
+     * PostgreSQL, MediaMTX, or cloud metadata endpoints). The isolated Training Sandbox
+     * micro-emulator opts in explicitly via {@code OSCAR_SANDBOX_MODE=true}.
+     */
+    public static boolean isLoopbackAllowedByEnvironment() {
+        return "true".equalsIgnoreCase(System.getenv("OSCAR_SANDBOX_MODE"))
+                || "true".equalsIgnoreCase(System.getProperty("oscar.sandbox.mode"));
+    }
+
+    public boolean isLoopbackAllowed() {
+        return allowLoopback;
+    }
+
     public static String sanitizeHost(String rawHost) {
         if (rawHost == null || rawHost.isBlank()) {
             throw new IllegalArgumentException("WebRelay host address or IPv4 is required.");
         }
         String trimmed = rawHost.trim();
-        if (trimmed.startsWith("http://")) {
-            trimmed = trimmed.substring("http://".length());
-        } else if (trimmed.startsWith("https://")) {
-            throw new IllegalArgumentException("ControlByWeb WebRelay-Quad uses plain HTTP on the sensor VLAN; omit https://.");
+        int schemeIdx = trimmed.indexOf("://");
+        if (schemeIdx >= 0) {
+            String scheme = trimmed.substring(0, schemeIdx).toLowerCase(Locale.ROOT);
+            if ("http".equals(scheme)) {
+                trimmed = trimmed.substring(schemeIdx + 3);
+            } else if ("https".equals(scheme)) {
+                throw new IllegalArgumentException("ControlByWeb WebRelay-Quad uses plain HTTP on the sensor VLAN; omit https://.");
+            } else {
+                throw new IllegalArgumentException("Unsupported WebRelay URI scheme '" + scheme + "'; only plain HTTP is permitted.");
+            }
         }
         int slashIdx = trimmed.indexOf('/');
         if (slashIdx >= 0) {
             trimmed = trimmed.substring(0, slashIdx);
         }
+        // Unwrap bracketed IPv6 literals such as [::1] or [fe80::1]
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
         if (trimmed.isEmpty() || !SAFE_HOST_PATTERN.matcher(trimmed).matches()) {
             throw new IllegalArgumentException("Invalid WebRelay host or IP address: " + rawHost);
         }
+        if (trimmed.contains(":")) {
+            // Only IPv6 literals (with at least two colons and hex/colon/dot characters) may contain ':'
+            long colonCount = trimmed.chars().filter(c -> c == ':').count();
+            if (colonCount < 2 || !IPV6_LITERAL_PATTERN.matcher(trimmed).matches()) {
+                throw new IllegalArgumentException("Invalid WebRelay host or IP address (specify port separately): " + rawHost);
+            }
+        }
+        if (OBFUSCATED_NUMERIC_HOST_PATTERN.matcher(trimmed).matches() || hasObfuscatedIpv4Octets(trimmed)) {
+            throw new IllegalArgumentException("Obfuscated numeric/octal/hex WebRelay IP notation is not permitted: " + rawHost);
+        }
+        String lower = stripTrailingDots(trimmed.toLowerCase(Locale.ROOT));
+        if (ALWAYS_BLOCKED_HOSTNAMES.contains(lower) || lower.endsWith(".metadata.google.internal")) {
+            throw new IllegalArgumentException("WebRelay host is blocked by SSRF policy: " + rawHost);
+        }
         return trimmed;
+    }
+
+    /**
+     * Validates a candidate WebRelay host against the client's SSRF policy (blocking
+     * non-HTTP schemes, link-local / cloud metadata addresses, unspecified {@code 0.0.0.0/8}
+     * and {@code ::}, multicast, and — unless sandbox loopback mode is enabled — loopback
+     * targets including DNS names that resolve to blocked ranges).
+     */
+    public String validateHost(String rawHost) {
+        return validateHost(rawHost, this.allowLoopback, false);
+    }
+
+    public static String validateHost(String rawHost, boolean allowLoopback) {
+        return validateHost(rawHost, allowLoopback, false);
+    }
+
+    private static String validateHost(String rawHost, boolean allowLoopback, boolean requireDnsResolution) {
+        String host = sanitizeHost(rawHost);
+        String lower = stripTrailingDots(host.toLowerCase(Locale.ROOT));
+        if (!allowLoopback && (LOOPBACK_HOSTNAMES.contains(lower) || lower.endsWith(".localhost"))) {
+            throw new IllegalArgumentException(
+                    "WebRelay loopback host is blocked by SSRF policy outside Training Sandbox mode: " + host);
+        }
+        try {
+            InetAddress[] resolved = InetAddress.getAllByName(host);
+            if (resolved == null || resolved.length == 0) {
+                if (requireDnsResolution) {
+                    throw new IllegalArgumentException("WebRelay host could not be resolved: " + host);
+                }
+                return host;
+            }
+            for (InetAddress addr : resolved) {
+                validateResolvedAddress(host, addr, allowLoopback);
+            }
+        } catch (UnknownHostException uhe) {
+            if (requireDnsResolution) {
+                throw new IllegalArgumentException("WebRelay host could not be resolved: " + host, uhe);
+            }
+        }
+        return host;
+    }
+
+    private static void validateResolvedAddress(String rawHost, InetAddress addr, boolean allowLoopback) {
+        if (addr == null) {
+            throw new IllegalArgumentException("WebRelay host resolved to null address: " + rawHost);
+        }
+        if (addr.isAnyLocalAddress() || addr.isMulticastAddress() || addr.isLinkLocalAddress()) {
+            throw new IllegalArgumentException(
+                    "WebRelay target address is blocked by SSRF policy (link-local, metadata, multicast, or unspecified): " + rawHost);
+        }
+        if (!allowLoopback && addr.isLoopbackAddress()) {
+            throw new IllegalArgumentException(
+                    "WebRelay target address resolves to loopback and is blocked outside Training Sandbox mode: " + rawHost);
+        }
+        byte[] bytes = addr.getAddress();
+        if (addr instanceof Inet4Address && bytes.length == 4) {
+            int b0 = bytes[0] & 0xFF;
+            int b1 = bytes[1] & 0xFF;
+            if (b0 == 0) {
+                throw new IllegalArgumentException("WebRelay target in 0.0.0.0/8 is blocked by SSRF policy: " + rawHost);
+            }
+            if (b0 == 169 && b1 == 254) {
+                throw new IllegalArgumentException("WebRelay link-local / cloud metadata target 169.254.0.0/16 is blocked by SSRF policy: " + rawHost);
+            }
+            if (!allowLoopback && b0 == 127) {
+                throw new IllegalArgumentException("WebRelay loopback target 127.0.0.0/8 is blocked outside Training Sandbox mode: " + rawHost);
+            }
+        } else if (addr instanceof Inet6Address && bytes.length == 16) {
+            int b0 = bytes[0] & 0xFF;
+            int b1 = bytes[1] & 0xFF;
+            // fe80::/10 link-local
+            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) {
+                throw new IllegalArgumentException("WebRelay IPv6 link-local target is blocked by SSRF policy: " + rawHost);
+            }
+            // IPv4-mapped IPv6 (::ffff:0:0/96) defensive check
+            boolean isV4Mapped = true;
+            for (int i = 0; i < 10; i++) {
+                if (bytes[i] != 0) {
+                    isV4Mapped = false;
+                    break;
+                }
+            }
+            if (isV4Mapped && (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF) {
+                int v4b0 = bytes[12] & 0xFF;
+                int v4b1 = bytes[13] & 0xFF;
+                if (v4b0 == 0 || (v4b0 == 169 && v4b1 == 254) || (!allowLoopback && v4b0 == 127)) {
+                    throw new IllegalArgumentException("WebRelay IPv4-mapped IPv6 target is blocked by SSRF policy: " + rawHost);
+                }
+            }
+        }
+    }
+
+    private static boolean hasObfuscatedIpv4Octets(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length < 2 || parts.length > 4) {
+            return false;
+        }
+        boolean allNumericLike = true;
+        boolean anyObfuscated = false;
+        for (String p : parts) {
+            if (p.isEmpty()) {
+                return false;
+            }
+            if (OCTAL_OR_HEX_IPV4_LABEL_PATTERN.matcher(p).matches()) {
+                anyObfuscated = true;
+            } else if (!p.chars().allMatch(Character::isDigit)) {
+                allNumericLike = false;
+                break;
+            }
+        }
+        return allNumericLike && (anyObfuscated || parts.length < 4);
+    }
+
+    private static String stripTrailingDots(String s) {
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '.') {
+            end--;
+        }
+        return s.substring(0, end);
     }
 
     /**
@@ -265,6 +456,7 @@ public final class WebRelayQuadClient {
             String queryParamsOrNull,
             long startNanos
     ) throws IOException, InterruptedException {
+        validateHost(endpoint.host(), this.allowLoopback, true);
         String url = endpoint.baseUrl() + path
                 + (queryParamsOrNull != null && !queryParamsOrNull.isEmpty() ? "?" + queryParamsOrNull : "");
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()

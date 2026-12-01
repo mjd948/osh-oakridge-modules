@@ -1,4 +1,4 @@
-# Manual de administración y operación de OSCAR 4.0.0
+# Manual de administración y operación de OSCAR 4.0.2
 
 Este manual cubre el primer uso y la operación completa: certificado, acceso, plano georreferenciado, importación/creación de carriles, adjudicación y evidencias, eventos, estadísticas nacionales, informes y federación de nodos.
 
@@ -32,7 +32,7 @@ La interfaz de administración selecciona automáticamente la versión del manua
 
 Necesita:
 
-- un despliegue OSCAR 4.0.0 instalado y en ejecución;
+- un despliegue OSCAR 4.0.2 instalado y en ejecución;
 - la URL de OSCAR, normalmente `https://oscar.local/` salvo que se haya elegido otro host;
 - una cuenta administradora para `/sensorhub/admin`;
 - la imagen aprobada del sitio y la latitud/longitud de sus esquinas inferior izquierda y superior derecha;
@@ -122,6 +122,16 @@ Si el despliegue usa una autoridad privada, importe el **certificado de CA** pro
 
 En equipos gestionados, distribuya la confianza mediante el procedimiento corporativo. En macOS, importe el certificado o la CA verificada en Acceso a Llaveros. En Linux, use el almacén del navegador o del sistema indicado por la distribución. La Guía de despliegue es la referencia para crear o sustituir el certificado del servidor.
 
+### 2.4 Confiar en el certificado en Android (11–17 / Pixel y Samsung) y dispositivos móviles
+
+Los navegadores en Android e iOS requieren una cadena de CA Raíz confiable (`CA:TRUE`) o un túnel Zero-Trust público con Let's Encrypt antes de permitir Passkeys. En redes LAN privadas, inicie sesión con contraseña, abra **Usuarios y acceso** (`/users`) o **Ayuda (`?`) → Manual y videoguías** y pulse **Descargar Certificado CA Raíz HTTPS (`.crt`)**:
+
+1. Abra **Ajustes → Seguridad y privacidad → Otros ajustes** (en Android 17 / Pixel) **→ Más ajustes de seguridad y privacidad → Seguridad → Cifrado y credenciales**.
+2. Pulse **Instalar un certificado → Certificado de CA → Instalar de todos modos**, desbloquee el dispositivo y seleccione `oscar-ca-certificate.crt` en **Descargas** (en Samsung: **Ajustes → Seguridad y privacidad → Más ajustes de seguridad → Instalar desde el almacenamiento → Certificado de CA**).
+3. **Actualización obligatoria de caché de Chrome:** Abra **Ajustes → Aplicaciones → Chrome → Forzar detención**, vuelva a abrir OSCAR en una pestaña nueva y verifique que haya desaparecido el icono de advertencia (`⚠️`) antes de añadir una Passkey.
+
+![Pasos de instalación del certificado CA Raíz en Android 11–17 (Pixel) y Forzar detención de Chrome](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/59-android-17-ca-certificate-import-steps.png)
+
 ## 3. Iniciar sesión y comprender el guardado
 
 Abra `https://<host-oscar>/sensorhub/admin` e introduzca las credenciales creadas durante el despliegue.
@@ -130,7 +140,7 @@ Abra `https://<host-oscar>/sensorhub/admin` e introduzca las credenciales creada
 
 ### 3.1 Idioma
 
-Use el selector de idioma (o **Configuración**, identificada por el **icono de engranaje**) de la parte superior de la administración o de OSCAR Viewer. Se admiten inglés, español, francés y griego. La preferencia se comparte entre ambas interfaces y se aplica al cargar o recargar la otra interfaz. Esta pestaña README abre automáticamente el manual localizado, y las 33 videoguías sin conexión `1080p` a `30 fps` incluyen pistas nativas de subtítulos en inglés (`en`), español (`es`), francés (`fr`) y griego (`el`) que cambian automáticamente según el idioma seleccionado por el operador.
+Use el selector de idioma (o **Configuración**, identificada por el **icono de engranaje**) de la parte superior de la administración o de OSCAR Viewer. Se admiten inglés, español, francés y griego. La preferencia se comparte entre ambas interfaces y se aplica al cargar o recargar la otra interfaz. Esta pestaña README abre automáticamente el manual localizado, y las 34 videoguías sin conexión `1080p` a `30 fps` incluyen pistas nativas de subtítulos en inglés (`en`), español (`es`), francés (`fr`) y griego (`el`) que cambian automáticamente según el idioma seleccionado por el operador. Tras cada actualización de OSCAR, abra **Ayuda (`?`) → Novedades** para revisar cambios en controles y enlaces directos a la ayuda y videoguías actualizadas.
 
 ### 3.2 Tres acciones distintas
 
@@ -147,10 +157,10 @@ Abra **Usuarios y acceso** (`/users`, identificado por el **icono de persona y e
 ![Usuarios, llaves de acceso y control de acceso en OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/36-users-and-passkeys.png)
 
 - **Mantener la sesión iniciada hasta cerrar sesión:** De forma predeterminada (`idleTimeoutSeconds = 0`, `absoluteTimeoutSeconds = 0`), la opción **Mantener la sesión iniciada hasta cerrar sesión** en `/login` guarda un resumen SHA-256 en `/var/lib/oscar/.moduledata/oscar-identity.json` para que las estaciones dedicadas sigan conectadas tras reinicios del navegador, del servidor y `oscar upgrade` hasta pulsar **Cerrar sesión**.
-- **Passkeys sin internet, nombres de host LAN, contraseñas sin teléfono e independencia respecto a Octelium (`Mi cuenta y Passkeys`):** Cada usuario puede registrar Windows Hello, Touch ID, Face ID o una llave YubiKey USB/NFC, o actualizar su contraseña local PBKDF2 (`>= 14` caracteres). **Cambiar su contraseña de OSCAR no requiere cambiar la contraseña del túnel Zero-Trust de Octelium** (`oscar-tunnel` se autentica mediante su propio token de cuenta de servicio y las capas de autenticación son independientes). Mientras que la contraseña funciona tanto por dominio como por IP LAN, los navegadores exigen dos pasos únicos para usar Passkeys en red local: **(1)** abrir OSCAR mediante un nombre de dominio (`https://oscar.local`, o nombres distintos por nodo como `https://oscar.ubuntu` y `https://oscar.win`, resueltos en el DNS local del router o en el archivo `hosts` del cliente) y **(2)** confiar una vez en `tls/server.crt` (o en una CA local con certificados de `<= 825` días para macOS/iOS; consulte `DEPLOYMENT.md`). Las Passkeys están vinculadas al dominio (`rpId`), por lo que si también accede mediante un túnel público Zero-Trust puede añadir una Passkey adicional en esa URL bajo la misma cuenta.
+- **Passkeys sin internet, nombres de host LAN, contraseñas sin teléfono e independencia del centro Zero-Trust (`Mi cuenta y Passkeys`):** Cada usuario puede registrar Windows Hello, Touch ID, Face ID o una llave YubiKey USB/NFC, o actualizar su contraseña local PBKDF2 (`>= 14` caracteres). **Cambiar su contraseña local de OSCAR no requiere cambiar la contraseña de Authentik / centro Zero-Trust** (y nunca interrumpe el túnel Headscale WireGuard activado con `oscar.sh remote-access enable` / `oscar.bat remote-access enable`); las Passkeys locales sin conexión siguen siendo 100 % independientes en la red LAN. Mientras que la contraseña funciona tanto por dominio como por IP LAN, los navegadores exigen dos pasos únicos para usar Passkeys en red local: **(1)** abrir OSCAR mediante un nombre de dominio (`https://oscar.local`, o nombres distintos por nodo como `https://portal-north.example.org` y `https://portal-south.example.org`, resueltos en el DNS local del router o en el archivo `hosts` del cliente) y **(2)** confiar una vez en `tls/server.crt` (o en una CA local con certificados de `<= 825` días para macOS/iOS; consulte `DEPLOYMENT.md`). Las Passkeys están vinculadas al dominio (`rpId`), por lo que si también accede mediante un túnel público Zero-Trust puede añadir una Passkey adicional en esa URL bajo la misma cuenta.
 - **Alta individual o masiva (`Alta masiva CSV / Pegar`) con mensaje de inicio y código QR:** Los administradores asignan roles (`Administrador`, `Operador` o `Visor` de solo lectura), limitan opcionalmente `Operador`/`Visor` a **Vistas operativas** concretas y pueden subir o pegar una lista CSV/Excel (`username, role, display_name, views`). OSCAR crea cada cuenta y genera automáticamente un mensaje de texto listo para enviar, tarjetas imprimibles, un código QR único (`/login/enroll?token=oscar_inv_...`) para activar Passkey o contraseña en un toque, y un código temporal legible para estaciones sin teléfono.
 - **Tokens de servicio de federación y dónde usarlos (`Tokens de federación` -> `Servidores`):** En **Usuarios y acceso -> Tokens de federación**, emita un token revocable `oscar_fed_...` en el nodo supervisado y pulse **Abrir página de servidores (Modo token de federación)** (`/servers?auth=bearer`, página identificada por el **icono de nube**) en el visor central/HQ para pegar el token en **Método de autenticación: Token de servicio de federación** (`HTTPS`, puerto `443`).
-- **Centro autohospedado de federación y SSO centralizado (`Directiva de inicio y SSO` + `ORNL/oscar-federation-hub`):** Para conectar varios sitios tras cortafuegos y gestionar usuarios desde un solo lugar sin depender de proveedores en la nube, despliegue [`ORNL/oscar-federation-hub`](https://github.com/ORNL/oscar-federation-hub) (`./oscar-hub.sh init --domain hub.example.org --with-authentik` y `./oscar-hub.sh add-site <slug> --with-trusted-headers`), vincule cada nodo OSCAR mediante `oscar-remote-access.sh` / `oscar-remote-access.ps1 configure` y pegue los valores OIDC / túnel verificado (`X-Octelium-User` + `X-Octelium-Groups`, ruta PEM de CA privada opcional y **URL de consola externa SSO** para abrir la consola de usuarios en 1 clic desde `/users`), conservando las Passkeys y contraseñas locales en la red LAN.
+- **Centro autohospedado de federación y SSO centralizado (`Directiva de inicio y SSO` + `ORNL/oscar-federation-hub`):** Para conectar varios sitios tras cortafuegos y gestionar usuarios desde un solo lugar sin depender de proveedores en la nube, despliegue [`ORNL/oscar-federation-hub`](https://github.com/ORNL/oscar-federation-hub) (Headscale + Caddy + Authentik en Docker Compose: `./oscar-hub.sh init --domain hub.example.org` y `./oscar-hub.sh add-site <slug>`), vincule cada nodo de campo OSCAR mediante `oscar.sh remote-access enable` / `oscar.bat remote-access enable` y pegue los valores OIDC / túnel verificado (predeterminados `X-Authentik-Username` + `X-Authentik-Groups` protegidos por `X-Oscar-Tunnel-Secret`, ruta PEM de CA privada opcional y **URL de consola externa SSO** para abrir la consola de usuarios en 1 clic desde `/users`), conservando las Passkeys y contraseñas locales 100 % independientes en la red LAN.
 
 ![Alta masiva de usuarios e invitaciones QR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/37-bulk-enroll-qr-invites.png)
 
@@ -1016,7 +1026,7 @@ Verifique carriles/eventos del remoto, su fila Nacional, un informe y un evento 
 
 ### 11.3 Búsqueda multinodo de vehículos, informes consolidados y revocación de usuarios SSO
 
-Con nodos remotos conectados mediante tokens `oscar_fed_...`, **Eventos -> Comparar pasadas** correlaciona contenedores ISO 6346 y matrículas en todos los portales simultáneamente, y el **Generador de informes -> Informe de incidente de vehículo (`VEHICLE_INCIDENT`)** genera un informe único (`PDF`, `CSV`, `JSON`, `XLSX`) identificando el nodo y carril de cada cruce. Para revocar completamente el acceso de un usuario en `ORNL/oscar-federation-hub`, elimínelo en Authentik (**Directory -> Users -> Delete**), deje que `oscar-hub-sync` lo retire de Octelium y elimine cualquier fila en caché en **Usuarios y acceso -> Usuarios y roles**.
+Con nodos remotos conectados mediante tokens `oscar_fed_...`, **Eventos -> Comparar pasadas** correlaciona contenedores ISO 6346 y matrículas en todos los portales simultáneamente, y el **Generador de informes -> Informe de incidente de vehículo (`VEHICLE_INCIDENT`)** genera un informe único (`PDF`, `CSV`, `JSON`, `XLSX`) identificando el nodo y carril de cada cruce. Para revocar completamente el acceso de un usuario en `ORNL/oscar-federation-hub` (Headscale + Caddy + Authentik en Docker Compose), deshabilite o elimine la cuenta en Authentik (**Directory -> Users**); el acceso remoto se revoca inmediatamente en Caddy sin demora de sondeo, y puede eliminar cualquier fila en caché en **Usuarios y acceso -> Usuarios y roles** (las Passkeys locales sin conexión siguen 100 % independientes en la LAN).
 
 ![Búsqueda y comparación multinodo de vehículos](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/41-multi-node-vehicle-search.png)
 
@@ -1048,7 +1058,7 @@ Con nodos remotos conectados mediante tokens `oscar_fed_...`, **Eventos -> Compa
 
 ## 12. Retención de datos y almacenamiento
 
-El perfil estándar de OSCAR 4.0.0 utiliza la arquitectura por niveles sobre PostgreSQL 19.0 ajustado +
+El perfil estándar de OSCAR 4.0.2 utiliza la arquitectura por niveles sobre PostgreSQL 19.0 ajustado +
 PostGIS 3.7.0 y Apache Parquet V2 en modo `PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`),
 único modo de almacenamiento en OSCAR 4.0 (el entorno efímero de formación también opera en
 `PARQUET_PRIMARY` con `archive.enabled = false`). Los flujos de configuración estáticos (`sensorLocation`,
@@ -1132,7 +1142,7 @@ instantánea gestionada anterior.
 Use los comandos `archive status`, `archive verify`, retenciones, exportación portátil y eliminación
 con vista previa y token del lanzador, y `backup` y `backup-verify` solo en modo `single`. Proteja por
 separado la clave de cifrado y conserve una copia externa si la política del sitio exige otro dominio
-de fallo. Nunca borre directamente archivos catalogados. OSCAR 4.0.0 establece la línea base global
+de fallo. Nunca borre directamente archivos catalogados. OSCAR 4.0.2 establece la línea base global
 de inicio limpio: las instalaciones piloto anteriores a 4.0 (`3.5`–`3.12`) realizan una instalación nueva
 con `oscar init`, y todas las versiones futuras `4.0.0 -> 4.x -> 5.x` — incluidas futuras versiones
 mayores de PostgreSQL — se actualizan en el sitio con reversión automática instantánea en caso de fallo.
@@ -1334,7 +1344,7 @@ Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer ->
   </video>
 </details>
 
-Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-4.0.0-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-4.0.0-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
+Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-4.0.2-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-4.0.2-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
 
 ![Creador USB de autoinstalación Ubuntu 24.04 sin conexión](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1418,4 +1428,4 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
 
 ---
 
-Base del documento: comportamiento del código OSCAR 4.0.0, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.
+Base del documento: comportamiento del código OSCAR 4.0.2, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.

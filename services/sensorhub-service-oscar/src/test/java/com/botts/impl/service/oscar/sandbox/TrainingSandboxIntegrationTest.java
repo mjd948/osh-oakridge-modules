@@ -625,6 +625,64 @@ public class TrainingSandboxIntegrationTest {
         }
     }
 
+    @Test
+    public void hostControlBridgeSupportsBoundedExtendForAllUsersAndBlocksLifecycleActionsInsideSandbox() throws Exception {
+        tempRoot = Files.createTempDirectory("oscar-sandbox-extend-test-");
+        Path controlDir = tempRoot.resolve("sandbox-control");
+        Files.createDirectories(controlDir);
+
+        long nowSec = java.time.Instant.now().getEpochSecond();
+        long initialExpiry = nowSec + 3600L;
+        String runningStatus = "{\"agentActive\":true,\"sandboxRunning\":true,\"httpsPort\":8444,\"ttlMinutes\":120,\"expiresEpochSeconds\":" + initialExpiry + "}";
+        Files.writeString(controlDir.resolve("status.json"), runningStatus, StandardCharsets.UTF_8);
+
+        var logger = LoggerFactory.getLogger(TrainingSandboxIntegrationTest.class);
+        SandboxHostControlBridge bridge = new SandboxHostControlBridge(controlDir, logger);
+
+        // Non-admin user on operational console can submit extend (clamped to 120 minutes)
+        JsonObject extendBody = new JsonObject();
+        extendBody.addProperty("action", "extend");
+        extendBody.addProperty("extendMinutes", 300);
+        JsonObject queued = bridge.submitAction(extendBody, "operator1", false);
+        assertEquals("QUEUED", queued.getAsJsonObject("activeJob").get("state").getAsString());
+        String reqRaw = Files.readString(controlDir.resolve("request.json"), StandardCharsets.UTF_8);
+        JsonObject reqJson = JsonParser.parseString(reqRaw).getAsJsonObject();
+        assertEquals("extend", reqJson.get("action").getAsString());
+        assertEquals(120, reqJson.get("extendMinutes").getAsInt());
+
+        // Inside sandbox mode, stop/reset/start must be rejected, while extend remains allowed
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        System.setProperty(SandboxHostControlBridge.PROP_CONTROL_DIR, controlDir.toString());
+        try {
+            JsonObject stopBody = new JsonObject();
+            stopBody.addProperty("action", "stop");
+            boolean blocked = false;
+            try {
+                bridge.submitAction(stopBody, "admin", true);
+            } catch (SecurityException expected) {
+                blocked = true;
+            }
+            assertTrue("stop must be rejected inside sandbox mode", blocked);
+
+            // Simulate host updating status.json with extended expiry (+2h)
+            long extendedExpiry = nowSec + 10_800L;
+            Files.writeString(
+                    controlDir.resolve("status.json"),
+                    "{\"agentActive\":true,\"sandboxRunning\":true,\"httpsPort\":8444,\"ttlMinutes\":240,\"expiresEpochSeconds\":" + extendedExpiry + "}",
+                    StandardCharsets.UTF_8);
+
+            ISensorHub hub = buildMockHub(Map.of("operator1", List.of("operator")));
+            TrainingSandboxManager manager = new TrainingSandboxManager(hub, null, null, logger);
+            Map<String, Object> activeStatus = manager.getSandboxActiveStatus();
+            assertEquals(Boolean.TRUE, activeStatus.get("canExtend"));
+            assertTrue(((Number) activeStatus.get("expiresEpochSeconds")).longValue() >= extendedExpiry);
+            assertTrue(((Number) activeStatus.get("remainingSeconds")).longValue() > 9_000L);
+        } finally {
+            System.clearProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
+            System.clearProperty(SandboxHostControlBridge.PROP_CONTROL_DIR);
+        }
+    }
+
     private static String readSingleStxEtxFrame(InputStream in) throws IOException {
         int ch;
         do {

@@ -111,6 +111,7 @@ public final class OfflineMapManager {
                 }
                 this.activeHeader = PmTilesHeader.readAndValidate(file);
                 this.activeSizeBytes = Files.size(file);
+                loaded.displayName = sanitizeDisplayName(loaded.displayName, stripExtension(safe));
                 this.activeState = loaded;
                 logger.info("Restored active offline PMTiles basemap '{}' (tileType={}, zoom={}..{}, default={})",
                         safe, activeHeader.tileType(), activeHeader.minZoom(), activeHeader.maxZoom(), loaded.defaultBasemap);
@@ -128,7 +129,9 @@ public final class OfflineMapManager {
             out.put("customActive", custom);
             out.put("builtinDefaultLabel", "OpenStreetMap Streets + Esri World Imagery");
             out.put("activeFileName", custom ? activeState.activeFileName : "");
-            out.put("displayName", custom ? activeState.displayName : "OpenStreetMap Streets + Esri World Imagery");
+            out.put("displayName", custom
+                    ? sanitizeDisplayName(activeState.displayName, stripExtension(activeState.activeFileName))
+                    : "OpenStreetMap Streets + Esri World Imagery");
             out.put("defaultBasemap", custom && activeState.defaultBasemap);
             out.put("sizeBytes", custom ? activeSizeBytes : 0L);
             out.put("sha256", custom && activeState.sha256 != null ? activeState.sha256 : "");
@@ -173,9 +176,7 @@ public final class OfflineMapManager {
                 return out;
             }
             out.put("fileName", activeState.activeFileName);
-            out.put("displayName", activeState.displayName != null && !activeState.displayName.isBlank()
-                    ? activeState.displayName
-                    : stripExtension(activeState.activeFileName));
+            out.put("displayName", sanitizeDisplayName(activeState.displayName, stripExtension(activeState.activeFileName)));
             out.put("defaultBasemap", activeState.defaultBasemap);
             out.put("sizeBytes", activeSizeBytes);
             out.put("tileUrl", buildTileUrl(servletRootPrefix, activeState.activeFileName));
@@ -238,9 +239,7 @@ public final class OfflineMapManager {
                 moveAtomically(staging, dest);
                 PersistedMapState st = new PersistedMapState();
                 st.activeFileName = safeName;
-                st.displayName = (displayName != null && !displayName.isBlank())
-                        ? displayName.trim()
-                        : stripExtension(safeName);
+                st.displayName = sanitizeDisplayName(displayName, stripExtension(safeName));
                 st.defaultBasemap = defaultBasemap;
                 st.sha256 = sha256;
                 st.activatedAt = Instant.now().toString();
@@ -276,11 +275,12 @@ public final class OfflineMapManager {
 
             PersistedMapState st = new PersistedMapState();
             st.activeFileName = safeName;
-            st.displayName = (displayName != null && !displayName.isBlank())
-                    ? displayName.trim()
+            String preferredDisplay = (displayName != null && !displayName.isBlank())
+                    ? displayName
                     : (activeState != null && safeName.equals(activeState.activeFileName) && activeState.displayName != null
                     ? activeState.displayName
                     : stripExtension(safeName));
+            st.displayName = sanitizeDisplayName(preferredDisplay, stripExtension(safeName));
             st.defaultBasemap = defaultBasemap != null
                     ? defaultBasemap
                     : (activeState == null || activeState.defaultBasemap);
@@ -464,7 +464,7 @@ public final class OfflineMapManager {
                     PmTilesHeader hdr = PmTilesHeader.readAndValidate(p);
                     String fn = p.getFileName().toString();
                     String disp = (activeState != null && fn.equals(activeState.activeFileName) && activeState.displayName != null)
-                            ? activeState.displayName
+                            ? sanitizeDisplayName(activeState.displayName, stripExtension(fn))
                             : stripExtension(fn);
                     String sha = (activeState != null && fn.equals(activeState.activeFileName) && activeState.sha256 != null)
                             ? activeState.sha256
@@ -511,6 +511,59 @@ public final class OfflineMapManager {
     private static String stripExtension(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return dot > 0 ? fileName.substring(0, dot) : fileName;
+    }
+
+    public static final int MAX_DISPLAY_NAME_LENGTH = 128;
+
+    /**
+     * Sanitizes user-supplied offline basemap display names by stripping HTML tag delimiters
+     * ({@code <}, {@code >}) and ASCII/Unicode control or formatting characters, collapsing
+     * whitespace, and capping length at {@value #MAX_DISPLAY_NAME_LENGTH} characters.
+     */
+    public static String sanitizeDisplayName(String raw, String fallback) {
+        String clean = cleanDisplayNameChars(raw);
+        if (!clean.isEmpty()) {
+            return clean;
+        }
+        String cleanFallback = cleanDisplayNameChars(fallback);
+        return cleanFallback.isEmpty() ? "Custom Offline Basemap" : cleanFallback;
+    }
+
+    private static String cleanDisplayNameChars(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), MAX_DISPLAY_NAME_LENGTH));
+        boolean prevSpace = false;
+        int i = 0;
+        while (i < raw.length()) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '<' || cp == '>') {
+                continue;
+            }
+            if (Character.isWhitespace(cp) || cp == 0x2028 || cp == 0x2029) {
+                if (sb.length() > 0 && !prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp) || type == Character.FORMAT) {
+                continue;
+            }
+            sb.appendCodePoint(cp);
+            prevSpace = false;
+            if (sb.length() >= MAX_DISPLAY_NAME_LENGTH) {
+                break;
+            }
+        }
+        String result = sb.toString().trim();
+        if (result.length() > MAX_DISPLAY_NAME_LENGTH) {
+            result = result.substring(0, MAX_DISPLAY_NAME_LENGTH).trim();
+        }
+        return result;
     }
 
     public static String sanitizePmTilesName(String raw) {

@@ -9,13 +9,23 @@ import net.opengis.swe.v20.*;
 import net.opengis.swe.v20.Boolean;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
 import org.sensorhub.impl.utils.rad.model.VehicleOcrResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.vast.swe.SWEBuilders;
 import org.vast.swe.SWEHelper;
 import org.vast.swe.helper.GeoPosHelper;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+import javax.xml.transform.sax.SAXSource;
 import java.io.StringReader;
 
 
 public class RADHelper extends GeoPosHelper {
+    private static final Logger log = LoggerFactory.getLogger(RADHelper.class);
 
     public static final String DEF_GAMMA = getRadUri("GammaGrossCount");
     public static final String DEF_NEUTRON = getRadUri("NeutronGrossCount");
@@ -66,6 +76,22 @@ public class RADHelper extends GeoPosHelper {
         return ctx;
     }
 
+    private static XMLReader createHardenedXmlReader() throws ParserConfigurationException, SAXException {
+        SAXParserFactory spf = SAXParserFactory.newInstance();
+        spf.setNamespaceAware(true);
+        spf.setXIncludeAware(false);
+        spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        spf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        XMLReader reader = spf.newSAXParser().getXMLReader();
+        reader.setEntityResolver((publicId, systemId) -> {
+            throw new SAXException("External XML entity resolution is disabled for N42 documents");
+        });
+        return reader;
+    }
+
     public RadInstrumentDataType getRadInstrumentData (String xmlString) {
         RadInstrumentDataType radInstrumentData = new RadInstrumentDataType();
         if (xmlString == null || xmlString.isBlank()) {
@@ -80,14 +106,16 @@ public class RADHelper extends GeoPosHelper {
             cleaned = cleaned.substring(1).trim();
         }
         try {
+            XMLReader hardenedReader = createHardenedXmlReader();
+            SAXSource saxSource = new SAXSource(hardenedReader, new InputSource(new StringReader(cleaned)));
             Unmarshaller jaxbUnmarshaller = getN42JaxbContext().createUnmarshaller();
             @SuppressWarnings("unchecked")
-            JAXBElement<RadInstrumentDataType> root = (JAXBElement<RadInstrumentDataType>) jaxbUnmarshaller.unmarshal(new StringReader(cleaned));
+            JAXBElement<RadInstrumentDataType> root = (JAXBElement<RadInstrumentDataType>) jaxbUnmarshaller.unmarshal(saxSource);
             if (root != null && root.getValue() != null) {
                 radInstrumentData = root.getValue();
             }
-        } catch (JAXBException e) {
-            e.printStackTrace();
+        } catch (JAXBException | ParserConfigurationException | SAXException e) {
+            log.warn("Rejected or failed parsing N42 XML payload: {}", e.getMessage());
         }
         return radInstrumentData;
     }

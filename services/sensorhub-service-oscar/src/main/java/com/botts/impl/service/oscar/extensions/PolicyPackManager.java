@@ -187,7 +187,7 @@ public final class PolicyPackManager {
         if (lower.endsWith(".json")) {
             jsonBytes = Files.readAllBytes(uploadedFile);
         } else {
-            Path tempExtract = Paths.get(System.getProperty("java.io.tmpdir"), "oscar-policy-extract-" + System.nanoTime());
+            Path tempExtract = Files.createTempDirectory(resolveSafeTempDir(storageDir), "oscar-policy-extract-");
             try {
                 EmlArchiveExtractor.extractGeneric(uploadedFile, fileName, tempExtract);
                 Path found;
@@ -348,6 +348,22 @@ public final class PolicyPackManager {
                 List.copyOf(checklist),
                 Instant.now().toString()
         );
+    }
+
+    /**
+     * Resolves a private ({@code 0700}) non-executable staging/temp directory for
+     * runtime extension uploads and archive extraction. Prefers {@code oscar.data.tmpdir}
+     * and falls back to a private {@code .tmp} directory under {@code fallbackDir},
+     * deliberately avoiding {@code java.io.tmpdir} (which OSCAR reserves for executable
+     * JNI native libraries under {@code /run/oscar-native}).
+     */
+    public static Path resolveSafeTempDir(Path fallbackDir) throws IOException {
+        String configured = System.getProperty("oscar.data.tmpdir");
+        Path dir = (configured != null && !configured.isBlank())
+                ? Paths.get(configured.trim()).toAbsolutePath().normalize().resolve("oscar-ext-staging")
+                : fallbackDir.toAbsolutePath().normalize().resolve(".tmp");
+        EmlArchiveExtractor.ensurePrivateDirectory(dir);
+        return dir;
     }
 
     private static void moveAtomically(Path src, Path dst) throws IOException {

@@ -4,16 +4,14 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.sandbox;
 
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
-import org.sensorhub.api.security.ISecurityManager;
-import org.sensorhub.api.security.IUserInfo;
 import org.slf4j.Logger;
 
 import javax.servlet.http.HttpServlet;
@@ -77,7 +75,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
             if (!requireAuthenticatedUser(req, resp)) {
                 return;
             }
-            boolean isAdmin = isEffectiveAdmin(req.getRemoteUser(), req);
+            boolean isAdmin = isEffectiveAdmin(OscarServletSecurity.resolveUsername(req), req);
             JsonObject status = manager.getHostControlBridge().readStatus();
             status.addProperty("canStopOrReset", isAdmin);
             sendJson(resp, HttpServletResponse.SC_OK, status);
@@ -104,6 +102,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
             resp.setContentType(payload.contentType());
             resp.setContentLength(payload.bytes().length);
             resp.setHeader("Cache-Control", "no-store");
+            resp.setHeader("X-Content-Type-Options", "nosniff");
             resp.setHeader("Content-Disposition", "attachment; filename=\"" + payload.fileName() + "\"");
             resp.getOutputStream().write(payload.bytes());
             return;
@@ -123,7 +122,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
             if (!requireAuthenticatedUser(req, resp)) {
                 return;
             }
-            String username = req.getRemoteUser();
+            String username = OscarServletSecurity.resolveUsername(req);
             boolean isAdmin = isEffectiveAdmin(username, req);
             try {
                 JsonObject body = parseJsonBody(req);
@@ -136,6 +135,8 @@ public final class TrainingSandboxServlet extends HttpServlet {
                 JsonObject result = manager.getHostControlBridge().submitAction(body, username, isAdmin);
                 result.addProperty("canStopOrReset", isAdmin);
                 sendJson(resp, HttpServletResponse.SC_OK, result);
+            } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+                sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
             } catch (SecurityException se) {
                 sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
             } catch (IllegalArgumentException iae) {
@@ -201,12 +202,15 @@ public final class TrainingSandboxServlet extends HttpServlet {
                     resp.setContentType("application/pdf");
                     resp.setContentLength(pdfBytes.length);
                     resp.setHeader("Cache-Control", "no-store");
+                    resp.setHeader("X-Content-Type-Options", "nosniff");
                     resp.setHeader("Content-Disposition",
                             "attachment; filename=\"oscar-training-completion-record.pdf\"");
                     resp.getOutputStream().write(pdfBytes);
                 }
                 default -> sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown sandbox endpoint: " + sub);
             }
+        } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
         } catch (IllegalArgumentException iae) {
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, iae.getMessage());
         } catch (IllegalStateException ise) {
@@ -257,16 +261,20 @@ public final class TrainingSandboxServlet extends HttpServlet {
     }
 
     private boolean requireAuthenticatedUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = req.getRemoteUser();
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
+            return false;
+        }
+        if (!OscarServletSecurity.hasValidInteractiveUserRole(hub, req, user)) {
+            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user role required");
             return false;
         }
         return true;
     }
 
     private boolean requireAdminUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String username = req.getRemoteUser();
+        String username = OscarServletSecurity.resolveUsername(req);
         if (username == null || username.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return false;
@@ -279,25 +287,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
     }
 
     private boolean isEffectiveAdmin(String username, HttpServletRequest req) {
-        if ("admin".equalsIgnoreCase(username) || req.isUserInRole("admin")) {
-            return true;
-        }
-        if (hub == null || hub.getSecurityManager() == null) {
-            return false;
-        }
-        ISecurityManager sec = hub.getSecurityManager();
-        IUserInfo user = sec.getUserInfo(username);
-        if (user == null) {
-            return false;
-        }
-        if (user.getRoles() != null) {
-            for (String role : user.getRoles()) {
-                if (role != null && ("admin".equalsIgnoreCase(role.trim()) || "*".equals(role.trim()))) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return OscarServletSecurity.isAdmin(hub, req, username);
     }
 
     private static boolean verifyCsrfHeaderOrSameOrigin(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -326,12 +316,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
     }
 
     private static JsonObject parseJsonBody(HttpServletRequest req) throws IOException {
-        String raw = new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (raw.isBlank()) {
-            return new JsonObject();
-        }
-        JsonElement parsed = JsonParser.parseString(raw);
-        return (parsed != null && parsed.isJsonObject()) ? parsed.getAsJsonObject() : new JsonObject();
+        return OscarServletSecurity.readBoundedJsonObject(req);
     }
 
     private static String optStr(JsonObject obj, String key) {
@@ -358,6 +343,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
         resp.setStatus(status);
         resp.setContentType("application/json; charset=utf-8");
         resp.setHeader("Cache-Control", "no-store");
+        resp.setHeader("X-Content-Type-Options", "nosniff");
         resp.setContentLength(bytes.length);
         resp.getOutputStream().write(bytes);
     }

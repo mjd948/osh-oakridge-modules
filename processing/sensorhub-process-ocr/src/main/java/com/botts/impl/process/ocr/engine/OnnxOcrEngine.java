@@ -410,9 +410,17 @@ public class OnnxOcrEngine implements OcrEngine {
                                             if (pmw.isPresent() && pmw.get().checksumValid() && !pmw.get().checkDigitRepaired()
                                                     && com.botts.impl.process.ocr.domain.Iso6346.isKnownBicPrefix(pmw.get().compact())) {
                                                 reads.add(new OcrRead(pWide.text(), pWide.confidence(), bounds));
+                                                cleanIso = true;
                                             }
                                         }
                                     }
+                                }
+                                // Inverted (180-deg) overhead roof stencil recovery: real RPM portals
+                                // receive containers facing either direction, so half of roof stencils
+                                // appear upside-down after [-90,+90) oriented deskew. Run only on misses
+                                // and commit strictly on optically verified Modulo-11 reads.
+                                if (!cleanIso) {
+                                    cleanIso = tryRotatedContainerCrop(tight, wide, bounds, ob.score(), reads);
                                 }
                             } finally {
                                 if (wide != image)
@@ -474,9 +482,43 @@ public class OnnxOcrEngine implements OcrEngine {
                 if (box.width <= 1 || box.height <= 1)
                     continue;
                 BufferedImage crop = image.getSubimage(box.x, box.y, box.width, box.height);
+                // Vertical end-door stencil boxes (height > 1.8 * width) cannot be decoded upright
+                // by horizontal CTC; test 270-deg CCW (top-to-bottom) and 90-deg CW rotations.
+                if (box.height > box.width * 1.8 && box.height >= 28) {
+                    CtcGreedyDecoder.Decoded bestVert = recognizeVerticalCrop(crop);
+                    if (bestVert != null && bestVert.text() != null && !bestVert.text().isBlank()) {
+                        reads.add(new OcrRead(bestVert.text(), bestVert.confidence(), box));
+                        continue;
+                    }
+                }
                 CtcGreedyDecoder.Decoded decoded = recognizeCrop(crop);
+                boolean opticalContainer = false;
                 if (decoded.text() != null && !decoded.text().isBlank()) {
                     reads.add(new OcrRead(decoded.text(), decoded.confidence(), box));
+                    var cm = com.botts.impl.process.ocr.domain.Iso6346.extractBest(decoded.text());
+                    opticalContainer = cm.isPresent() && cm.get().checksumValid() && !cm.get().checkDigitRepaired();
+                }
+                // Inverted (180-deg) overhead roof stencil fallback in DBNet: only triggered on
+                // container-proportioned horizontal boxes that did not already decode cleanly upright,
+                // committing strictly on optically verified Modulo-11 container matches.
+                if (!opticalContainer
+                        && box.width >= box.height * 2.4
+                        && box.height >= 10
+                        && box.width >= 48
+                        && (decoded.text() == null || decoded.confidence() < 0.85f
+                        || com.botts.impl.process.ocr.domain.PlateHeuristics.normalizePlate(decoded.text()).isEmpty())) {
+                    BufferedImage rot180 = rotate180(crop);
+                    try {
+                        CtcGreedyDecoder.Decoded d180 = recognizeCrop(rot180);
+                        if (d180.text() != null && !d180.text().isBlank()) {
+                            var m180 = com.botts.impl.process.ocr.domain.Iso6346.extractBest(d180.text());
+                            if (m180.isPresent() && m180.get().checksumValid() && !m180.get().checkDigitRepaired()) {
+                                reads.add(new OcrRead(d180.text(), d180.confidence(), box));
+                            }
+                        }
+                    } finally {
+                        rot180.flush();
+                    }
                 }
             }
             recoverSplitAndBoxedCheckDigits(image, reads);
@@ -756,6 +798,113 @@ public class OnnxOcrEngine implements OcrEngine {
 
     private static int roundToMultipleOf32(double v) {
         return Math.max(32, (int) Math.round(v / 32.0) * 32);
+    }
+
+    private boolean tryRotatedContainerCrop(BufferedImage tight,
+                                            BufferedImage wide,
+                                            Rectangle bounds,
+                                            double peakScore,
+                                            List<OcrRead> reads) {
+        BufferedImage tight180 = rotate180(tight);
+        try {
+            if (recSession != null) {
+                CtcGreedyDecoder.Decoded d180 = recognizeCrop(tight180);
+                if (d180.text() != null && !d180.text().isBlank()) {
+                    var m180 = com.botts.impl.process.ocr.domain.Iso6346.extractBest(d180.text());
+                    if (m180.isPresent() && m180.get().checksumValid() && !m180.get().checkDigitRepaired()) {
+                        reads.add(new OcrRead(d180.text(), d180.confidence(), bounds));
+                        return true;
+                    }
+                }
+            }
+            if (peakScore >= 0.28 && parseqSession != null && parseqDecoder != null) {
+                CtcGreedyDecoder.Decoded p180 = recognizeParseqCrop(tight180);
+                if (p180.text() != null && p180.confidence() >= 0.90f) {
+                    var pm = com.botts.impl.process.ocr.domain.Iso6346.extractBest(p180.text());
+                    if (pm.isPresent() && pm.get().checksumValid() && !pm.get().checkDigitRepaired()
+                            && com.botts.impl.process.ocr.domain.Iso6346.isKnownBicPrefix(pm.get().compact())) {
+                        reads.add(new OcrRead(p180.text(), p180.confidence(), bounds));
+                        return true;
+                    }
+                }
+            }
+        } finally {
+            tight180.flush();
+        }
+        if (wide != null && recSession != null) {
+            BufferedImage wide180 = rotate180(wide);
+            try {
+                CtcGreedyDecoder.Decoded dw180 = recognizeCrop(wide180);
+                if (dw180.text() != null && !dw180.text().isBlank()) {
+                    var mw180 = com.botts.impl.process.ocr.domain.Iso6346.extractBest(dw180.text());
+                    if (mw180.isPresent() && mw180.get().checksumValid() && !mw180.get().checkDigitRepaired()) {
+                        reads.add(new OcrRead(dw180.text(), dw180.confidence(), bounds));
+                        return true;
+                    }
+                }
+            } finally {
+                wide180.flush();
+            }
+        }
+        return false;
+    }
+
+    private CtcGreedyDecoder.Decoded recognizeVerticalCrop(BufferedImage crop) {
+        CtcGreedyDecoder.Decoded best = null;
+        boolean bestOptical = false;
+        for (boolean cw : new boolean[]{false, true}) {
+            BufferedImage rot = rotate90(crop, cw);
+            try {
+                CtcGreedyDecoder.Decoded dec = recognizeCrop(rot);
+                if (dec.text() == null || dec.text().isBlank())
+                    continue;
+                var m = com.botts.impl.process.ocr.domain.Iso6346.extractBest(dec.text());
+                boolean optical = m.isPresent() && m.get().checksumValid() && !m.get().checkDigitRepaired();
+                if (optical && (!bestOptical || dec.confidence() > best.confidence())) {
+                    best = dec;
+                    bestOptical = true;
+                } else if (!bestOptical && (best == null || dec.confidence() > best.confidence())) {
+                    best = dec;
+                }
+            } finally {
+                rot.flush();
+            }
+        }
+        return best;
+    }
+
+    static BufferedImage rotate180(BufferedImage src) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        BufferedImage dst = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = dst.createGraphics();
+        try {
+            g.rotate(Math.PI, w * 0.5, h * 0.5);
+            g.drawImage(src, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
+        return dst;
+    }
+
+    static BufferedImage rotate90(BufferedImage src, boolean clockwise) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        BufferedImage dst = new BufferedImage(h, w, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = dst.createGraphics();
+        try {
+            if (clockwise) {
+                g.translate(h, 0);
+                g.rotate(Math.PI * 0.5);
+            } else {
+                g.translate(0, w);
+                g.rotate(-Math.PI * 0.5);
+            }
+            g.drawImage(src, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
+        return dst;
     }
 
     static BufferedImage resize(BufferedImage src, int width, int height) {

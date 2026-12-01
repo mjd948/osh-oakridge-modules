@@ -993,7 +993,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 systemUpdateServlet = new SystemUpdateServlet(getParentHub(), getLogger());
                 server.deployServlet(systemUpdateServlet, SystemUpdateServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemUpdateServlet.ENDPOINT_WILDCARD, true);
-                systemDiagnosticsServlet = new SystemDiagnosticsServlet(getLogger());
+                systemDiagnosticsServlet = new SystemDiagnosticsServlet(getParentHub(), getLogger());
                 server.deployServlet(systemDiagnosticsServlet, SystemDiagnosticsServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemDiagnosticsServlet.ENDPOINT_WILDCARD, true);
                 extensionsHttpServer = server;

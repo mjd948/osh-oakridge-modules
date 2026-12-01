@@ -149,6 +149,37 @@ public class RuntimeExtensionsServletTest {
         assertEquals(1, republishCalls.get());
         assertEquals(2, manager.getEffectiveCustomAdjudicationCodes().size());
 
+        // 4b. Private key upload on /trusted-certs/upload returns HTTP 400 (invalid client payload)
+        byte[] fakePrivateKey = ("-----BEGIN PRIVATE KEY-----\ndGVzdA==\n-----END PRIVATE KEY-----\n")
+                .getBytes(StandardCharsets.UTF_8);
+        MockResp badKeyResp = invoke(
+                servlet,
+                "POST",
+                "/trusted-certs/upload",
+                "admin",
+                Map.of("filename", "rejected-key.pem"),
+                fakePrivateKey,
+                Map.of("X-Requested-With", "OSCAR-Viewer")
+        );
+        assertEquals(400, badKeyResp.status);
+
+        // 4c. PolicyPackManager.resolveSafeTempDir creates a private child dir under oscar.data.tmpdir (never chmods /tmp)
+        String prevDataTmp = System.getProperty("oscar.data.tmpdir");
+        try {
+            Path sharedParent = extDir.getParent().resolve("shared-tmp");
+            Files.createDirectories(sharedParent);
+            System.setProperty("oscar.data.tmpdir", sharedParent.toString());
+            Path resolved = PolicyPackManager.resolveSafeTempDir(extDir);
+            assertEquals(sharedParent.toAbsolutePath().normalize().resolve("oscar-ext-staging"), resolved);
+            assertTrue(Files.isDirectory(resolved));
+        } finally {
+            if (prevDataTmp == null) {
+                System.clearProperty("oscar.data.tmpdir");
+            } else {
+                System.setProperty("oscar.data.tmpdir", prevDataTmp);
+            }
+        }
+
         // 5. Simulate an OSCAR version upgrade: instantiate a brand-new RuntimeExtensionsManager on the same state dirs
         RuntimeExtensionsManager upgradedManager = new RuntimeExtensionsManager(
                 hub, cfg, emlHandler, logger, extDir, mapsArchiveDir, republishCalls::incrementAndGet);

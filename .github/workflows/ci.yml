@@ -27,12 +27,20 @@ jobs:
     steps:
       - name: Resolve matching ORNL/oscar branch
         id: oscar_ref
+        env:
+          CANDIDATE_REF: ${{ github.head_ref || github.ref_name }}
         run: |
-          candidate="${{ github.head_ref || github.ref_name }}"
-          if [ -n "$candidate" ] && git ls-remote --exit-code --heads https://github.com/ORNL/oscar.git "refs/heads/$candidate" >/dev/null 2>&1; then
-            echo "ref=$candidate" >> "$GITHUB_OUTPUT"
+          candidate="$CANDIDATE_REF"
+          case "$candidate" in
+            ""|-*|*..*|*[^A-Za-z0-9._/-]*)
+              printf 'ref=main\n' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          if git ls-remote --exit-code --heads https://github.com/ORNL/oscar.git -- "refs/heads/$candidate" >/dev/null 2>&1; then
+            printf 'ref=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
           else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
+            printf 'ref=main\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout ORNL/oscar build root
@@ -73,7 +81,9 @@ jobs:
             --tests org.sensorhub.impl.utils.rad.dailyfile.DailyFileAppenderTest \
             --tests org.sensorhub.impl.utils.rad.eml.EmlArchiveAndRuntimeTest \
             --tests org.sensorhub.impl.utils.rad.output.OccupancyOutputConcurrencyTest \
-            --tests org.sensorhub.impl.utils.rad.model.OccupancyExtendedSchemaCompatibilityTest
+            --tests org.sensorhub.impl.utils.rad.model.OccupancyExtendedSchemaCompatibilityTest \
+            --tests org.sensorhub.impl.utils.rad.RadHelperXxeAndExtensionPolicyTest \
+            --tests org.sensorhub.impl.utils.rad.webid.WebIdAnalyzerXmlEscapingTest
 
           ./gradlew --no-parallel \
             :sensorhub-driver-aspect:test \

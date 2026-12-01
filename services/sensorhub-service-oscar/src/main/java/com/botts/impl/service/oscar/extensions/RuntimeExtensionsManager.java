@@ -15,6 +15,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.impl.utils.rad.eml.EmlArchiveExtractor;
+import org.sensorhub.impl.utils.rad.eml.EmlLoadedRuntime;
 import org.sensorhub.impl.utils.rad.eml.EmlRuntimeRegistry;
 import org.sensorhub.impl.utils.rad.security.DynamicTrustManagerRegistry;
 import org.sensorhub.impl.utils.rad.webid.SpectroscopyRuntimeRegistry;
@@ -359,6 +360,7 @@ public final class RuntimeExtensionsManager {
         Path dest = ocrDir.resolve(safeName);
         try {
             streamBoundedToFile(in, staging, 256L * 1024L * 1024L);
+            EmlLoadedRuntime.enforceUploadedArtifactJarPolicy(safeName, staging);
             OcrRuntimeStatus status = OcrRuntimeRegistry.forHub(hub).installFromFile(safeName, staging);
             moveAtomically(staging, dest);
             // Re-record clean canonical path after atomic move
@@ -389,6 +391,7 @@ public final class RuntimeExtensionsManager {
         Path dest = spectroscopyDir.resolve(safeName);
         try {
             streamBoundedToFile(in, staging, 128L * 1024L * 1024L);
+            EmlLoadedRuntime.enforceUploadedArtifactJarPolicy(safeName, staging);
             SpectroscopyRuntimeStatus status = SpectroscopyRuntimeRegistry.forHub(hub).installFromFile(safeName, staging, mode);
             moveAtomically(staging, dest);
             writeMarker(spectroscopyDir.resolve(ACTIVE_MARKER), safeName);
@@ -465,7 +468,8 @@ public final class RuntimeExtensionsManager {
         if (safeName == null) {
             throw new IllegalArgumentException("Invalid policy pack filename: " + rawName);
         }
-        Path tmp = Files.createTempFile("oscar-policy-upload-", "-" + safeName);
+        Path tmpDir = PolicyPackManager.resolveSafeTempDir(extensionsRoot.resolve("policy-packs"));
+        Path tmp = Files.createTempFile(tmpDir, "oscar-policy-upload-", "-" + safeName);
         try {
             streamBoundedToFile(in, tmp, 8L * 1024L * 1024L);
             return policyPackManager.installFromFile(
@@ -492,21 +496,27 @@ public final class RuntimeExtensionsManager {
         if (safeName == null || !emlPluginHandler.isValidFileType(safeName, "application/octet-stream")) {
             throw new IllegalArgumentException("Invalid EML plugin archive name: " + rawName);
         }
-        try (OutputStream out = emlPluginHandler.handleUpload(safeName)) {
-            byte[] buf = new byte[65_536];
-            long total = 0L;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                total += n;
-                if (total > 256L * 1024L * 1024L) {
-                    throw new IllegalArgumentException("EML plugin upload exceeds 256 MiB limit");
-                }
-                out.write(buf, 0, n);
+        Path stagingDir = PolicyPackManager.resolveSafeTempDir(emlPluginHandler.getStorageDir());
+        Path staged = Files.createTempFile(stagingDir, "oscar-eml-upload-", "-" + safeName);
+        try {
+            streamBoundedToFile(in, staged, 256L * 1024L * 1024L);
+            EmlLoadedRuntime.enforceUploadedArtifactJarPolicy(safeName, staged);
+            try (InputStream stagedIn = Files.newInputStream(staged);
+                 OutputStream out = emlPluginHandler.handleUpload(safeName)) {
+                stagedIn.transferTo(out);
             }
+        } finally {
+            Files.deleteIfExists(staged);
         }
         if (!emlPluginHandler.handleFile(safeName)) {
             String err = emlPluginHandler.getStatus().lastError();
-            throw new IllegalArgumentException(err != null && !err.isBlank() ? err : "Failed validating EML plugin archive");
+            String msg = err != null && !err.isBlank() ? err : "Failed validating EML plugin archive";
+            if (msg.contains(EmlLoadedRuntime.ENV_DISABLE_UNSIGNED_JARS)
+                    || msg.contains(EmlLoadedRuntime.ENV_ALLOWED_EXTENSION_SHA256)
+                    || msg.contains("Unsafe archive entry")) {
+                throw new SecurityException(msg);
+            }
+            throw new IllegalArgumentException(msg);
         }
         return emlPluginHandler.getStatus();
     }

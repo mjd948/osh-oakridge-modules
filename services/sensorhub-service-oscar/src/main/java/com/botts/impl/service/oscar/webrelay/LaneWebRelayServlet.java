@@ -15,6 +15,7 @@
 
 package com.botts.impl.service.oscar.webrelay;
 
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
@@ -26,13 +27,9 @@ import com.botts.impl.system.lane.helpers.webrelay.WebRelayQuadClient.EndpointSp
 import com.botts.impl.system.lane.helpers.webrelay.WebRelayQuadClient.RelayStateSnapshot;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.module.ModuleConfig;
-import org.sensorhub.api.security.ISecurityManager;
-import org.sensorhub.api.security.IUserInfo;
 import org.sensorhub.impl.module.ModuleRegistry;
 import org.slf4j.Logger;
 
@@ -94,14 +91,18 @@ public final class LaneWebRelayServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return;
         }
+        if (!OscarServletSecurity.hasValidInteractiveUserRole(hub, req, user)) {
+            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user role required");
+            return;
+        }
         String sub = normalizeSubpath(req);
         if (sub.isEmpty() || "/".equals(sub) || "/status".equals(sub)) {
-            boolean isAdmin = hasAdminRole(user);
+            boolean isAdmin = OscarServletSecurity.isAdmin(hub, req, user);
             boolean forceRefresh = isAdmin && "true".equalsIgnoreCase(req.getParameter("refresh"));
             String targetLane = req.getParameter("laneUid");
             sendJson(resp, HttpServletResponse.SC_OK, buildStatusPayload(isAdmin, forceRefresh, targetLane));
@@ -151,6 +152,8 @@ public final class LaneWebRelayServlet extends HttpServlet {
                 }
                 default -> sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported WebRelay action: " + action);
             }
+        } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
         } catch (IllegalArgumentException iae) {
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, iae.getMessage());
         } catch (Exception ex) {
@@ -162,8 +165,8 @@ public final class LaneWebRelayServlet extends HttpServlet {
 
     private Map<String, Object> handleTestConnection(JsonObject body) {
         String laneUid = getString(body, "laneUid");
-        String host = getString(body, "host");
-        int port = getIntOrDefault(body, "port", WebRelayConfig.DEFAULT_PORT);
+        String host = adHocTestClient.validateHost(getString(body, "host"));
+        int port = WebRelayConfig.normalizePort(getIntOrDefault(body, "port", WebRelayConfig.DEFAULT_PORT));
         String username = getString(body, "username");
         String candidatePass = body.has("password") && body.get("password").isJsonPrimitive()
                 ? body.get("password").getAsString()
@@ -173,8 +176,11 @@ public final class LaneWebRelayServlet extends HttpServlet {
             LaneSystem existing = findLane(laneUid);
             if (existing != null && existing.getConfiguration() != null && existing.getConfiguration().webRelayConfig != null) {
                 WebRelayConfig saved = existing.getConfiguration().webRelayConfig;
-                if (saved.password != null && !saved.password.isEmpty()
-                        && (host.equalsIgnoreCase(saved.primaryHost) || host.equalsIgnoreCase(saved.ancillaryHost))) {
+                boolean matchesPrimary = host.equalsIgnoreCase(saved.primaryHost)
+                        && port == WebRelayConfig.normalizePort(saved.primaryPort);
+                boolean matchesAncillary = host.equalsIgnoreCase(saved.ancillaryHost)
+                        && port == WebRelayConfig.normalizePort(saved.ancillaryPort);
+                if (saved.password != null && !saved.password.isEmpty() && (matchesPrimary || matchesAncillary)) {
                     candidatePass = saved.password;
                     if (username.isEmpty() && saved.username != null) {
                         username = saved.username;
@@ -183,7 +189,7 @@ public final class LaneWebRelayServlet extends HttpServlet {
             }
         }
 
-        EndpointSpec spec = new EndpointSpec(host, WebRelayConfig.normalizePort(port), username, candidatePass);
+        EndpointSpec spec = new EndpointSpec(host, port, username, candidatePass);
         RelayStateSnapshot snap = adHocTestClient.readState(spec);
         if (!snap.online()) {
             throw new IllegalArgumentException("Unable to reach WebRelay at " + spec.host() + ":" + spec.port()
@@ -289,9 +295,9 @@ public final class LaneWebRelayServlet extends HttpServlet {
         );
 
         if (next.enabled) {
-            WebRelayQuadClient.sanitizeHost(next.primaryHost);
+            next.primaryHost = adHocTestClient.validateHost(next.primaryHost);
             if (next.ancillaryEnabled) {
-                WebRelayQuadClient.sanitizeHost(next.ancillaryHost);
+                next.ancillaryHost = adHocTestClient.validateHost(next.ancillaryHost);
             }
         }
 
@@ -465,22 +471,13 @@ public final class LaneWebRelayServlet extends HttpServlet {
         return "";
     }
 
-    private boolean hasAdminRole(String username) {
-        ISecurityManager sm = hub.getSecurityManager();
-        if (sm == null) {
-            return false;
-        }
-        IUserInfo info = sm.getUserInfo(username);
-        return info != null && info.getRoles() != null && info.getRoles().contains("admin");
-    }
-
     private boolean requireAdminUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return false;
         }
-        if (!hasAdminRole(user)) {
+        if (!OscarServletSecurity.isAdmin(hub, req, user)) {
             sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN,
                     "Administrator role is required to control or configure lane WebRelays.");
             return false;
@@ -505,23 +502,8 @@ public final class LaneWebRelayServlet extends HttpServlet {
         return false;
     }
 
-    private static String resolveUsername(HttpServletRequest req) {
-        if (req.getUserPrincipal() != null && req.getUserPrincipal().getName() != null) {
-            return req.getUserPrincipal().getName();
-        }
-        return req.getRemoteUser();
-    }
-
     private static JsonObject readJsonBody(HttpServletRequest req) throws IOException {
-        String raw = new String(req.getInputStream().readNBytes(262_144), StandardCharsets.UTF_8).trim();
-        if (raw.isEmpty()) {
-            return new JsonObject();
-        }
-        JsonElement parsed = JsonParser.parseString(raw);
-        if (!parsed.isJsonObject()) {
-            throw new IllegalArgumentException("Request body must be a JSON object");
-        }
-        return parsed.getAsJsonObject();
+        return OscarServletSecurity.readBoundedJsonObject(req);
     }
 
     private static String getString(JsonObject obj, String key) {

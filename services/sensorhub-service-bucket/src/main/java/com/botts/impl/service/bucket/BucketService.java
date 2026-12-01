@@ -26,12 +26,15 @@ import com.botts.impl.service.bucket.util.UploadPolicy;
 import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.impl.service.AbstractHttpServiceModule;
+import org.sensorhub.impl.service.HttpServer;
 import org.sensorhub.utils.NamedThreadFactory;
 import org.vast.util.Asserts;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -132,6 +135,14 @@ public class BucketService extends AbstractHttpServiceModule<BucketServiceConfig
     @Override
     public String getPublicEndpointUrl() {
         return config.endPoint;
+    }
+
+    public Collection<String> getCorsAllowedOrigins() {
+        if (httpServer instanceof HttpServer hs && hs.getConfiguration() != null
+                && hs.getConfiguration().corsAllowedOrigins != null) {
+            return hs.getConfiguration().corsAllowedOrigins;
+        }
+        return Collections.emptyList();
     }
 
     @Override

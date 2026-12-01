@@ -14,5 +14,20 @@ public class RS350InstrumentInformation {
     String modelName;
     String classCode;
 
+    public String getManufacturerName() {
+        return manufacturerName;
+    }
+
+    public String getIdentifier() {
+        return identifier;
+    }
+
+    public String getModelName() {
+        return modelName;
+    }
+
+    public String getClassCode() {
+        return classCode;
+    }
 
 }

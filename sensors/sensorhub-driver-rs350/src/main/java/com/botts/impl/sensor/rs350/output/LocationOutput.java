@@ -24,9 +24,11 @@ public class LocationOutput extends AbstractSensorOutput<RS350Sensor> implements
     protected DataRecord dataStruct;
     protected DataRecord liveDataStruct;
     protected DataEncoding dataEncoding;
+    private final Rs350ClockSanitizer clockSanitizer;
 
     public LocationOutput(RS350Sensor parentSensor) {
         super(SENSOR_OUTPUT_NAME, parentSensor);
+        this.clockSanitizer = parentSensor != null ? parentSensor.getClockSanitizer() : new Rs350ClockSanitizer();
     }
 
     public void init() {
@@ -72,9 +74,9 @@ public class LocationOutput extends AbstractSensorOutput<RS350Sensor> implements
                 ? workingStruct.createDataBlock()
                 : latestRecord.renew();
 
-        long fixTimeMillis = foreground.getStartDateTime() != null
-                ? foreground.getStartDateTime()
-                : System.currentTimeMillis();
+        long nowMillis = System.currentTimeMillis();
+        long fixTimeMillis = clockSanitizer.sanitizeTimestampMillis(
+                foreground.getStartDateTime(), nowMillis, SENSOR_OUTPUT_NAME);
 
         int index = 0;
         dataBlock.setDoubleValue(index++, fixTimeMillis / 1000.0);

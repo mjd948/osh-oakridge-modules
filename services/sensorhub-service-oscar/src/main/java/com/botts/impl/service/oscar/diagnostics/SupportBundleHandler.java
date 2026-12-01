@@ -20,6 +20,7 @@ import com.botts.impl.service.bucket.util.RequestContext;
 import com.botts.impl.service.bucket.util.ServiceErrors;
 import com.botts.impl.service.oscar.Constants;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -176,6 +177,17 @@ public final class SupportBundleHandler implements IObjectHandler {
         if (perms == null)
             throw ServiceErrors.forbidden(ctx.getBucketName());
         sec.checkPermission(perms.get);
+
+        String username = OscarServletSecurity.resolveUsername(ctx.getRequest());
+        if (username == null || username.isBlank()) {
+            throw ServiceErrors.forbidden("Authentication is required to download diagnostic support bundles");
+        }
+        if (OscarServletSecurity.isFederationServiceAccount(username)) {
+            throw ServiceErrors.forbidden("Federation service tokens are not permitted to download diagnostic support bundles");
+        }
+        if (!OscarServletSecurity.isOperatorOrAdmin(hub, ctx.getRequest(), username)) {
+            throw ServiceErrors.forbidden("Administrator or Operator role is required to download diagnostic support bundles");
+        }
 
         requireTargetResource(ctx);
         int tailLines = parseTailLines(ctx.getRequest().getParameter("tailLines"));

@@ -43,6 +43,7 @@ public class MP4Handler extends DefaultObjectHandler {
 
         var response = ctx.getResponse();
         response.setContentType(mimeType);
+        response.setHeader("X-Content-Type-Options", "nosniff");
         var request = ctx.getRequest();
 
         try {

@@ -230,7 +230,7 @@ public final class WebAuthnCodec {
             throw new IllegalArgumentException("WebAuthn signature verification failed", e);
         }
 
-        if (storedSignCount > 0 && parsed.signCount > 0 && parsed.signCount <= storedSignCount)
+        if ((storedSignCount > 0 || parsed.signCount > 0) && parsed.signCount <= storedSignCount)
             throw new IllegalArgumentException("Authenticator signature counter did not advance");
 
         long updatedCount = Math.max(storedSignCount, parsed.signCount);

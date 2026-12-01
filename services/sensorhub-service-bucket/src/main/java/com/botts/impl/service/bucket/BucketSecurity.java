@@ -1,6 +1,7 @@
 package com.botts.impl.service.bucket;
 
 import org.sensorhub.api.security.IPermission;
+import org.sensorhub.api.security.IUserInfo;
 import org.sensorhub.impl.module.ModuleSecurity;
 import org.sensorhub.impl.security.ItemPermission;
 
@@ -62,6 +63,35 @@ public class BucketSecurity extends ModuleSecurity {
 
     public BucketPermissions getBucketPermission(String bucket) {
         return bucketPermissions.get(bucket);
+    }
+
+    public boolean isCurrentUserAdmin() {
+        if (!enable || !isAccessControlEnabled()) {
+            return true;
+        }
+        IUserInfo user = getCurrentUser();
+        if (user == null || user.getRoles() == null) {
+            return false;
+        }
+        for (String role : user.getRoles()) {
+            if (role != null && ("admin".equalsIgnoreCase(role.trim()) || "*".equals(role.trim()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void requireAdmin(String action) {
+        if (!enable || !isAccessControlEnabled()) {
+            return;
+        }
+        IUserInfo user = getCurrentUser();
+        if (user == null) {
+            throw new SecurityException("Administrator privileges required for " + action + ": No user specified");
+        }
+        if (!isCurrentUserAdmin()) {
+            throw new SecurityException("User " + user.getId() + " lacks Administrator role required for " + action);
+        }
     }
 
     public void checkParentPermission(IPermission permission, String bucket) {

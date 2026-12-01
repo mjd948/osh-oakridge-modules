@@ -11,6 +11,8 @@ import org.sensorhub.api.datastore.DataStoreException;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -24,6 +26,14 @@ import java.util.function.Function;
  * whether it exists.</p>
  */
 public class BucketHandler implements IResourceHandler {
+
+    public static final Set<String> PROTECTED_SYSTEM_BUCKETS = Set.of(
+            "sitemap",
+            "spreadsheets",
+            "adjudication",
+            "reports",
+            "dailyfiles"
+    );
 
     IBucketStore bucketStore;
     IBucketService service;
@@ -113,8 +123,9 @@ public class BucketHandler implements IResourceHandler {
         var bucketName = ctx.getBucketName();
 
         if (!ctx.hasObjectKey()) {
-            // creating a bucket stays a service-wide operation
+            // creating a bucket stays a service-wide operation, and since ORNL 4.0.2 admin-only
             sec.checkPermission(sec.api_put);
+            sec.requireAdmin("creating bucket '" + bucketName + "'");
             boolean bucketExists = bucketStore.bucketExists(bucketName);
             if (bucketExists)
                 throw ServiceErrors.unsupportedOperation("Updating existing buckets is not currently supported");
@@ -168,10 +179,16 @@ public class BucketHandler implements IResourceHandler {
         if (!bucketStore.bucketExists(bucketName))
             throw ServiceErrors.notFound(bucketName);
 
-        if (!sec.getBucketPermissions().containsKey(bucketName))
+        var bucketPerms = sec.getBucketPermission(bucketName);
+        if (bucketPerms == null)
             throw ServiceErrors.forbidden(bucketName);
+        sec.checkPermission(bucketPerms.delete);
 
         if (!ctx.hasObjectKey()) {
+            if (PROTECTED_SYSTEM_BUCKETS.contains(bucketName.toLowerCase(Locale.ROOT)) && !sec.isCurrentUserAdmin()) {
+                throw ServiceErrors.forbidden("Protected system bucket cannot be deleted: " + bucketName);
+            }
+            sec.requireAdmin("deleting bucket '" + bucketName + "'");
             try {
                 bucketStore.deleteBucket(bucketName);
             } catch (DataStoreException e) {

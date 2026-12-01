@@ -391,12 +391,13 @@ public class BasicSessionAuthenticatorTest
         Cookie opCookie = new Cookie("OSCAR_SESSION",
             extractCookieValue(opLogin.setCookies.get(0), "OSCAR_SESSION"));
 
-        // Complete forced password change
+        // Complete forced password change (same-origin browser POST)
         ResponseCapture pwChange = new ResponseCapture();
         auth.validateRequest(createRequest(
             "POST", "/login/password-change",
             Map.of("newPassword", "OperatorPermanent!99", "confirmPassword", "OperatorPermanent!99", "continue", "/"),
-            new Cookie[] {opCookie}, Map.of("Host", "portal.example.test")), pwChange.proxy(), true);
+            new Cookie[] {opCookie},
+            Map.of("Host", "portal.example.test", "Origin", "https://portal.example.test")), pwChange.proxy(), true);
         assertEquals("/", pwChange.redirectLocation);
 
         // Operator cannot access /admin/overview (403 Forbidden)
@@ -456,14 +457,14 @@ public class BasicSessionAuthenticatorTest
         ResponseCapture edgeProxyWithCookieResp = new ResponseCapture();
         Authentication edgeProxyWithCookie = auth.validateRequest(createRequest(
             "GET", "/sensorhub/api/systems", Map.of(), new Cookie[] {adminCookie},
-            Map.of("Authorization", "Bearer eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.octelium.edge")),
+            Map.of("Authorization", "Bearer eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.ztna.edge")),
             edgeProxyWithCookieResp.proxy(), true);
         assertTrue(edgeProxyWithCookie instanceof Authentication.User);
 
         ResponseCapture edgeProxyWithoutCookieResp = new ResponseCapture();
         Authentication edgeProxyWithoutCookie = auth.validateRequest(createRequest(
             "GET", "/sensorhub/api/systems", Map.of(), null,
-            Map.of("Authorization", "Bearer eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.octelium.edge")),
+            Map.of("Authorization", "Bearer eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.ztna.edge")),
             edgeProxyWithoutCookieResp.proxy(), true);
         assertEquals(Authentication.SEND_CONTINUE, edgeProxyWithoutCookie);
         assertEquals(401, edgeProxyWithoutCookieResp.status);
@@ -570,6 +571,18 @@ public class BasicSessionAuthenticatorTest
         registry.addAdmin("admin", "AdminBootPass!2026");
 
         BasicSessionConfig cfg = new BasicSessionConfig();
+        assertEquals("X-Authentik-Username", cfg.trustedTunnelUserHeader);
+        assertEquals("X-Authentik-Groups", cfg.trustedTunnelGroupsHeader);
+        assertEquals(
+            List.of("oscar-admins", "oscar-operators"),
+            OidcClientHelper.parseTunnelGroupsHeader("oscar-admins|oscar-operators"));
+        assertEquals(
+            List.of("oscar-admins", "remote-staff"),
+            OidcClientHelper.parseTunnelGroupsHeader("oscar-admins, remote-staff"));
+        assertEquals(
+            List.of("oscar-operators", "shift-a"),
+            OidcClientHelper.parseTunnelGroupsHeader("oscar-operators; shift-a"));
+
         cfg.trustedTunnelSsoEnabled = true;
         cfg.trustedTunnelSharedSecret = "TunnelSharedSecretKey_123456";
         cfg.trustedTunnelAutoProvisionViewer = false;
@@ -577,15 +590,15 @@ public class BasicSessionAuthenticatorTest
         cfg.oidcOperatorGroup = "oscar-operators";
         BasicSessionAuthenticator auth = createAuthenticator(cfg, storePath, registry);
 
-        // 1. Tunnel user with X-Octelium-Groups JSON array -> provisioned as operator even when autoProvisionViewer=false
+        // 1. Tunnel user with X-Authentik-Groups JSON array -> provisioned as operator even when autoProvisionViewer=false
         ResponseCapture opTunnel = new ResponseCapture();
         auth.validateRequest(createRequest(
             "GET", "/sensorhub/session", Map.of(), null,
             Map.of(
                 "Host", "portal.example.test",
                 "X-Oscar-Tunnel-Secret", "TunnelSharedSecretKey_123456",
-                "X-Octelium-User", "hub.operator",
-                "X-Octelium-Groups", "[\"oscar-operators\",\"remote-staff\"]")),
+                "X-Authentik-Username", "hub.operator",
+                "X-Authentik-Groups", "[\"oscar-operators\",\"remote-staff\"]")),
             opTunnel.proxy(), true);
         assertEquals(200, opTunnel.status);
         JsonObject opJson = JsonParser.parseString(opTunnel.bodyUtf8()).getAsJsonObject();
@@ -593,34 +606,34 @@ public class BasicSessionAuthenticatorTest
         assertEquals("operator", opJson.get("primaryRole").getAsString());
         assertTrue(opJson.get("canAdjudicate").getAsBoolean());
 
-        // 2. Promoting that tunnel user's group in Authentik/Octelium updates role to admin on next tunnel request
+        // 2. Promoting that tunnel user's group in Authentik via pipe-delimited X-Authentik-Groups updates role to admin
         ResponseCapture promotedTunnel = new ResponseCapture();
         auth.validateRequest(createRequest(
             "GET", "/sensorhub/session", Map.of(), null,
             Map.of(
                 "Host", "portal.example.test",
                 "X-Oscar-Tunnel-Secret", "TunnelSharedSecretKey_123456",
-                "X-Octelium-User", "hub.operator",
-                "X-Octelium-Groups", "oscar-admins, remote-staff")),
+                "X-Authentik-Username", "hub.operator",
+                "X-Authentik-Groups", "oscar-admins|oscar-operators")),
             promotedTunnel.proxy(), true);
         assertEquals(200, promotedTunnel.status);
         JsonObject promotedJson = JsonParser.parseString(promotedTunnel.bodyUtf8()).getAsJsonObject();
         assertEquals("admin", promotedJson.get("primaryRole").getAsString());
         assertTrue(promotedJson.get("isAdmin").getAsBoolean());
 
-        // 3. Local admin account role is never downgraded by X-Octelium-Groups
+        // 3. External SSO username colliding with an existing local admin account MUST be rejected (403)
         ResponseCapture localAdminTunnel = new ResponseCapture();
-        auth.validateRequest(createRequest(
+        Authentication localCollisionResult = auth.validateRequest(createRequest(
             "GET", "/sensorhub/session", Map.of(), null,
             Map.of(
                 "Host", "portal.example.test",
                 "X-Oscar-Tunnel-Secret", "TunnelSharedSecretKey_123456",
-                "X-Octelium-User", "admin",
-                "X-Octelium-Groups", "unmapped-group")),
+                "X-Authentik-Username", "admin",
+                "X-Authentik-Groups", "unmapped-group")),
             localAdminTunnel.proxy(), true);
-        assertEquals(200, localAdminTunnel.status);
-        JsonObject localAdminJson = JsonParser.parseString(localAdminTunnel.bodyUtf8()).getAsJsonObject();
-        assertEquals("admin", localAdminJson.get("primaryRole").getAsString());
+        assertEquals(Authentication.SEND_FAILURE, localCollisionResult);
+        assertEquals(403, localAdminTunnel.status);
+        assertTrue(localAdminTunnel.setCookies.isEmpty());
 
         // 4. External SSO console URL validation accepts https:// and rejects non-https schemes
         assertEquals("https://auth.hub.example.org/if/admin/",

@@ -4,14 +4,11 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.extensions;
 
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
-import org.sensorhub.api.security.ISecurityManager;
-import org.sensorhub.api.security.IUserInfo;
 import org.slf4j.Logger;
 
 import javax.servlet.http.HttpServlet;
@@ -201,6 +198,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 JsonObject body = readJsonBody(req);
                 String uffUuid = getString(body, "uffUuid");
                 sendJson(resp, HttpServletResponse.SC_OK, manager.getCargoUffManager().stageForAdjudication(uffUuid));
+            } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+                sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
             } catch (IllegalArgumentException | SecurityException e) {
                 sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
             } catch (Exception e) {
@@ -395,9 +394,14 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 }
                 default -> sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown runtime extensions action path: " + sub);
             }
+        } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
         } catch (SecurityException se) {
             logger.warn("Security policy rejected runtime extension upload on {}: {}", sub, se.getMessage());
-            sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, se.getMessage());
+            int status = "/trusted-certs/upload".equals(sub)
+                    ? HttpServletResponse.SC_BAD_REQUEST
+                    : HttpServletResponse.SC_FORBIDDEN;
+            sendJsonError(resp, status, se.getMessage());
         } catch (IllegalArgumentException iae) {
             logger.warn("Invalid runtime extension request on {}: {}", sub, iae.getMessage());
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, iae.getMessage());
@@ -409,24 +413,25 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
     }
 
     private boolean requireAuthenticatedUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
+            return false;
+        }
+        if (!OscarServletSecurity.hasValidInteractiveUserRole(hub, req, user)) {
+            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user role required");
             return false;
         }
         return true;
     }
 
     private boolean requireOperatorOrAdminUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return false;
         }
-        ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
-        IUserInfo info = sm != null ? sm.getUserInfo(user) : null;
-        if (info == null || info.getRoles() == null
-                || (!info.getRoles().contains("admin") && !info.getRoles().contains("operator"))) {
+        if (!OscarServletSecurity.isOperatorOrAdmin(hub, req, user)) {
             sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN,
                     "Operator or Administrator role is required to stage Cargo UFF adjudication files.");
             return false;
@@ -455,14 +460,12 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
     }
 
     private boolean requireAdminUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return false;
         }
-        ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
-        IUserInfo info = sm != null ? sm.getUserInfo(user) : null;
-        if (info == null || info.getRoles() == null || !info.getRoles().contains("admin")) {
+        if (!OscarServletSecurity.isAdmin(hub, req, user)) {
             sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN,
                     "Administrator role is required to manage OSCAR runtime extensions.");
             return false;
@@ -488,13 +491,6 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
         return false;
     }
 
-    private static String resolveUsername(HttpServletRequest req) {
-        if (req.getUserPrincipal() != null && req.getUserPrincipal().getName() != null) {
-            return req.getUserPrincipal().getName();
-        }
-        return req.getRemoteUser();
-    }
-
     private static String requireFileName(HttpServletRequest req) {
         String fn = req.getParameter("filename");
         if (fn == null || fn.isBlank()) {
@@ -510,15 +506,7 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
     }
 
     private static JsonObject readJsonBody(HttpServletRequest req) throws IOException {
-        String raw = new String(req.getInputStream().readNBytes(262_144), StandardCharsets.UTF_8).trim();
-        if (raw.isEmpty()) {
-            return new JsonObject();
-        }
-        JsonElement parsed = JsonParser.parseString(raw);
-        if (!parsed.isJsonObject()) {
-            throw new IllegalArgumentException("Request body must be a JSON object");
-        }
-        return parsed.getAsJsonObject();
+        return OscarServletSecurity.readBoundedJsonObject(req);
     }
 
     private static String getString(JsonObject obj, String key) {

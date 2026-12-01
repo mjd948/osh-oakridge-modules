@@ -19,9 +19,11 @@ public class AlarmOutput extends AbstractSensorOutput<RS350Sensor> implements Me
 
     protected DataRecord dataStruct;
     protected DataEncoding dataEncoding;
+    private final Rs350ClockSanitizer clockSanitizer;
 
     public AlarmOutput(RS350Sensor parentSensor) {
         super(SENSOR_OUTPUT_NAME, parentSensor);
+        this.clockSanitizer = parentSensor != null ? parentSensor.getClockSanitizer() : new Rs350ClockSanitizer();
     }
 
     public void init() {
@@ -58,9 +60,12 @@ public class AlarmOutput extends AbstractSensorOutput<RS350Sensor> implements Me
             dataBlock = latestRecord.renew();
         }
 
-        latestRecordTime = System.currentTimeMillis() / 1000;
+        long nowMillis = System.currentTimeMillis();
+        long sanitizedTimeMillis = clockSanitizer.sanitizeTimestampMillis(
+                message.getRs350DerivedData().getStartDateTime(), nowMillis, SENSOR_OUTPUT_NAME);
+        latestRecordTime = nowMillis / 1000;
 
-        dataBlock.setLongValue(0, message.getRs350DerivedData().getStartDateTime() / 1000);
+        dataBlock.setLongValue(0, sanitizedTimeMillis / 1000);
         dataBlock.setDoubleValue(1, message.getRs350DerivedData().getDuration());
         dataBlock.setStringValue(2, message.getRs350DerivedData().getRemark());
         dataBlock.setStringValue(3, message.getRs350DerivedData().getClassCode());

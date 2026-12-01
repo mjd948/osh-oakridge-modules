@@ -193,6 +193,7 @@
         }
 
         var publicKey = toPublicKeyCreationOptions(serverOpts);
+        var createStartMs = Date.now();
         var created = await navigator.credentials.create({ publicKey: publicKey });
         if (!created) return;
 
@@ -215,7 +216,17 @@
         }
         window.location.assign(result.redirectUrl);
       } catch (err) {
-        if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        if (err && err.name === 'AbortError') {
+          return;
+        }
+        if (err && err.name === 'NotAllowedError') {
+          if (typeof createStartMs === 'number' && (Date.now() - createStartMs) < 1200) {
+            if (enrollStatusBox) {
+              enrollStatusBox.textContent = enrollPasskeyBtn.getAttribute('data-blocked-msg')
+                || 'Your browser blocked Passkey creation immediately. Check for a certificate warning icon in the address bar; on Android after installing OSCAR\'s Root CA, open Settings -> Apps -> Chrome -> Force stop, reopen in a new tab, and try again.';
+              enrollStatusBox.hidden = false;
+            }
+          }
           return;
         }
         if (enrollStatusBox) {
@@ -357,14 +368,23 @@
         var hint = usernameInput ? usernameInput.value.trim() : '';
         var serverOpts = await fetchOptions(hint);
         var publicKey = toPublicKeyRequestOptions(serverOpts);
+        var getStartMs = Date.now();
         var cred = await navigator.credentials.get({ publicKey: publicKey });
         if (cred) {
           await verifyAssertion(cred, serverOpts);
         }
       } catch (err) {
-        if (!err || (err.name !== 'NotAllowedError' && err.name !== 'AbortError')) {
-          showStatus(passkeyBtn.getAttribute('data-error-msg') || 'Passkey sign-in could not be completed.');
+        if (err && err.name === 'AbortError') {
+          return;
         }
+        if (err && err.name === 'NotAllowedError') {
+          if (typeof getStartMs === 'number' && (Date.now() - getStartMs) < 1200) {
+            showStatus(passkeyBtn.getAttribute('data-blocked-msg')
+              || 'Your browser blocked Passkey sign-in immediately. Check for a certificate warning icon in the address bar; on Android after installing OSCAR\'s Root CA, open Settings -> Apps -> Chrome -> Force stop, reopen in a new tab, and try again.');
+          }
+          return;
+        }
+        showStatus(passkeyBtn.getAttribute('data-error-msg') || 'Passkey sign-in could not be completed.');
       } finally {
         passkeyBtn.disabled = false;
       }

@@ -247,6 +247,21 @@ public class OccupancyStatusOutputTest {
                 OccupancyStatusOutput.CLEAR_ALARM_STATE);
     }
 
+    @Test
+    public void rs350ClearContinuousBackpackDailyFileNeverTriggersExtendedOccupancyFaultOnFixedLane() {
+        var output = newTestOutput();
+        var wrapper = new OccupancyWrapper(null, new Rs350OccupancyProcessModule(), output);
+        assertTrue("Fixed LaneSystem has Extended Occupancy monitoring enabled by default",
+                wrapper.isExtendedOccupancyMonitoringEnabled());
+
+        for (int sec = 0; sec <= 75; sec++) {
+            Instant sampleTime = CLEAR_TIME.plusSeconds(sec);
+            assertTrue(wrapper.processDailyFile(rs350DailyFile(false, false, null), sampleTime));
+        }
+
+        assertStatus(output, false, 0.0, CLEAR_TIME, false, OccupancyStatusOutput.CLEAR_ALARM_STATE);
+    }
+
     private static void assertCanonicalLifecycle(
             IDataProducerModule<?> rpm,
             Supplier<DataComponent> clearSample,

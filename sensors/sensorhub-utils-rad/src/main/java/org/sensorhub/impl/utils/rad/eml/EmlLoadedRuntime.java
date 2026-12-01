@@ -13,17 +13,25 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSigner;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
@@ -34,6 +42,13 @@ import java.util.stream.Stream;
  * runtime contract.
  */
 public final class EmlLoadedRuntime implements AutoCloseable {
+    public static final String ENV_DISABLE_UNSIGNED_JARS = "OSCAR_DISABLE_UNSIGNED_JAR_EXTENSIONS";
+    public static final String PROP_DISABLE_UNSIGNED_JARS = "oscar.extensions.disableUnsignedJars";
+    public static final String ENV_ALLOW_UNSIGNED_EXTENSIONS = "OSCAR_ALLOW_UNSIGNED_EXTENSIONS";
+    public static final String PROP_ALLOW_UNSIGNED_EXTENSIONS = "oscar.extensions.allowUnsigned";
+    public static final String ENV_ALLOWED_EXTENSION_SHA256 = "OSCAR_ALLOWED_EXTENSION_SHA256";
+    public static final String PROP_ALLOWED_EXTENSION_SHA256 = "oscar.extensions.allowedSha256";
+
     private static final Logger logger = LoggerFactory.getLogger(EmlLoadedRuntime.class);
     private static final Object GLOBAL_INIT_LOCK = new Object();
     private static final int MAX_POOL_SIZE_PER_MODE = 4;
@@ -120,6 +135,8 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             EmlArchiveExtractor.ExtractedBundle bundle) throws Exception {
         this.extractedRoot = bundle.rootDir();
         this.configDir = bundle.configDir();
+
+        verifyJarExtensionPolicy(bundle.jarFiles(), archiveFileName, sha256);
 
         URL[] urls = new URL[bundle.jarFiles().size()];
         for (int i = 0; i < bundle.jarFiles().size(); i++) {
@@ -1001,6 +1018,197 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             EmlArchiveExtractor.deleteRecursivelyQuietly(extractedRoot);
         } finally {
             lifecycleLock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Returns {@code true} when unsigned runtime JAR extensions are explicitly disabled by
+     * {@code OSCAR_DISABLE_UNSIGNED_JAR_EXTENSIONS=true} (or {@code OSCAR_ALLOW_UNSIGNED_EXTENSIONS=false}).
+     */
+    public static boolean isUnsignedJarExtensionsDisabled() {
+        String disableProp = System.getProperty(PROP_DISABLE_UNSIGNED_JARS);
+        if (disableProp != null && !disableProp.isBlank()) {
+            return Boolean.parseBoolean(disableProp.trim());
+        }
+        String disableEnv = System.getenv(ENV_DISABLE_UNSIGNED_JARS);
+        if (disableEnv != null && !disableEnv.isBlank()) {
+            return Boolean.parseBoolean(disableEnv.trim());
+        }
+        String allowProp = System.getProperty(PROP_ALLOW_UNSIGNED_EXTENSIONS);
+        if (allowProp != null && !allowProp.isBlank()) {
+            return "false".equalsIgnoreCase(allowProp.trim()) || "0".equals(allowProp.trim());
+        }
+        String allowEnv = System.getenv(ENV_ALLOW_UNSIGNED_EXTENSIONS);
+        if (allowEnv != null && !allowEnv.isBlank()) {
+            return "false".equalsIgnoreCase(allowEnv.trim()) || "0".equals(allowEnv.trim());
+        }
+        return false;
+    }
+
+    /**
+     * Returns the optional SHA-256 allowlist configured via {@code OSCAR_ALLOWED_EXTENSION_SHA256}
+     * (or {@code -Doscar.extensions.allowedSha256}). When non-empty, only JAR extensions whose
+     * archive or JAR SHA-256 matches an entry in this set may be uploaded or loaded.
+     */
+    public static Set<String> configuredAllowedExtensionSha256() {
+        String raw = System.getProperty(PROP_ALLOWED_EXTENSION_SHA256);
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv(ENV_ALLOWED_EXTENSION_SHA256);
+        }
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        for (String tok : raw.split("[,\\s;]+")) {
+            String clean = tok.trim().toLowerCase(Locale.ROOT);
+            if (clean.matches("^[0-9a-f]{64}$")) {
+                allowed.add(clean);
+            }
+        }
+        return allowed;
+    }
+
+    /**
+     * Enforces JAR integrity, entry path safety, optional SHA-256 allowlisting, and the
+     * {@code OSCAR_DISABLE_UNSIGNED_JAR_EXTENSIONS} kill-switch before loading extension JARs
+     * into a {@link URLClassLoader}.
+     */
+    public static void verifyJarExtensionPolicy(List<Path> jarFiles, String archiveName, String archiveSha256)
+            throws IOException {
+        if (jarFiles == null || jarFiles.isEmpty()) {
+            return;
+        }
+        boolean disableUnsigned = isUnsignedJarExtensionsDisabled();
+        Set<String> allowedDigests = configuredAllowedExtensionSha256();
+        String normArchiveSha = archiveSha256 != null ? archiveSha256.trim().toLowerCase(Locale.ROOT) : "";
+        boolean archiveAllowlisted = !normArchiveSha.isEmpty() && allowedDigests.contains(normArchiveSha);
+
+        for (Path jarPath : jarFiles) {
+            String jarSha = sha256Hex(jarPath);
+            boolean jarAllowlisted = archiveAllowlisted || allowedDigests.contains(jarSha);
+            if (!allowedDigests.isEmpty() && !jarAllowlisted) {
+                throw new SecurityException("Runtime extension JAR '" + jarPath.getFileName()
+                        + "' (sha256=" + jarSha + ") is not in OSCAR_ALLOWED_EXTENSION_SHA256 allowlist.");
+            }
+            boolean signed = inspectAndVerifyJarEntries(jarPath);
+            if (!signed && disableUnsigned && !jarAllowlisted) {
+                throw new SecurityException("Unsigned runtime extension JAR '" + jarPath.getFileName()
+                        + "' is rejected because unsigned JAR extensions are disabled ("
+                        + ENV_DISABLE_UNSIGNED_JARS + "=true). Sign the JAR or pin its SHA-256 in "
+                        + ENV_ALLOWED_EXTENSION_SHA256 + ".");
+            }
+            if (!signed) {
+                logger.warn("[SECURITY AUDIT] Loading unsigned runtime extension JAR '{}' from '{}' (sha256={}). "
+                                + "Set {}=true or pin digests via {} to restrict unsigned JAR loading.",
+                        jarPath.getFileName(), archiveName, jarSha,
+                        ENV_DISABLE_UNSIGNED_JARS, ENV_ALLOWED_EXTENSION_SHA256);
+            }
+        }
+    }
+
+    /**
+     * Enforces extension JAR policy on an uploaded staging file (`.jar` directly, or a `.zip`
+     * archive containing `.jar` / `.class` bytecode entries) before activation.
+     */
+    public static void enforceUploadedArtifactJarPolicy(String fileName, Path stagedFile) throws IOException {
+        if (fileName == null || stagedFile == null || !Files.isRegularFile(stagedFile)) {
+            return;
+        }
+        String lower = fileName.trim().toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jar")) {
+            verifyJarExtensionPolicy(List.of(stagedFile), fileName, sha256Hex(stagedFile));
+            return;
+        }
+        if (lower.endsWith(".zip")) {
+            String zipSha = sha256Hex(stagedFile);
+            boolean containsExecutableBytecode = false;
+            try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(stagedFile.toFile(), StandardCharsets.UTF_8)) {
+                var entries = zf.entries();
+                while (entries.hasMoreElements()) {
+                    var entry = entries.nextElement();
+                    validateSafeArchiveEntryName(entry.getName(), fileName);
+                    String entryLower = entry.getName().toLowerCase(Locale.ROOT);
+                    if (!entry.isDirectory() && (entryLower.endsWith(".jar") || entryLower.endsWith(".class"))) {
+                        containsExecutableBytecode = true;
+                    }
+                }
+            }
+            if (!containsExecutableBytecode) {
+                return;
+            }
+            Set<String> allowedDigests = configuredAllowedExtensionSha256();
+            boolean allowlisted = allowedDigests.contains(zipSha);
+            if (!allowedDigests.isEmpty() && !allowlisted) {
+                throw new SecurityException("Runtime extension archive '" + fileName
+                        + "' containing JVM bytecode (sha256=" + zipSha
+                        + ") is not in " + ENV_ALLOWED_EXTENSION_SHA256 + " allowlist.");
+            }
+            if (isUnsignedJarExtensionsDisabled() && !allowlisted) {
+                throw new SecurityException("Unsigned runtime extension archive '" + fileName
+                        + "' containing JVM bytecode is rejected because "
+                        + ENV_DISABLE_UNSIGNED_JARS + "=true.");
+            }
+            logger.warn("[SECURITY AUDIT] Accepting runtime extension archive '{}' containing JVM bytecode (sha256={}).",
+                    fileName, zipSha);
+        }
+    }
+
+    private static boolean inspectAndVerifyJarEntries(Path jarPath) throws IOException {
+        boolean sawClassOrCode = false;
+        boolean allCodeSigned = true;
+        byte[] drainBuf = new byte[8192];
+        try (JarFile jarFile = new JarFile(jarPath.toFile(), true)) {
+            Enumeration<JarEntry> entries = jarFile.entries();
+            while (entries.hasMoreElements()) {
+                JarEntry entry = entries.nextElement();
+                String name = entry.getName();
+                validateSafeArchiveEntryName(name, jarPath.getFileName().toString());
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                // Stream entry completely so JarFile verifies manifest/signature digests
+                try (InputStream is = jarFile.getInputStream(entry)) {
+                    while (is.read(drainBuf) >= 0) {
+                        // consume to trigger JCA JAR signature verification
+                    }
+                }
+                String upper = name.toUpperCase(Locale.ROOT);
+                if (upper.startsWith("META-INF/")) {
+                    continue;
+                }
+                sawClassOrCode = true;
+                CodeSigner[] signers = entry.getCodeSigners();
+                if (signers == null || signers.length == 0) {
+                    allCodeSigned = false;
+                }
+            }
+        }
+        return sawClassOrCode && allCodeSigned;
+    }
+
+    private static void validateSafeArchiveEntryName(String entryName, String archiveLabel) {
+        if (entryName == null || entryName.isEmpty()
+                || entryName.indexOf('\0') >= 0
+                || entryName.startsWith("/")
+                || entryName.startsWith("\\")
+                || entryName.contains("..")) {
+            throw new SecurityException("Unsafe archive entry name in '" + archiveLabel + "': " + entryName);
+        }
+    }
+
+    private static String sha256Hex(Path path) throws IOException {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65_536];
+            try (InputStream in = Files.newInputStream(path)) {
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    md.update(buf, 0, n);
+                }
+            }
+            return HexFormat.of().formatHex(md.digest());
+        } catch (Exception e) {
+            throw new IOException("Unable to compute SHA-256 for " + path, e);
         }
     }
 }

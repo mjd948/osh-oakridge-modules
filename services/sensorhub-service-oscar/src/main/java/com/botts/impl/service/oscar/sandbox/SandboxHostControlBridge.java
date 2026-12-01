@@ -35,7 +35,11 @@ public final class SandboxHostControlBridge {
 
     public static final String PROP_CONTROL_DIR = "oscar.sandbox.controlDir";
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-    private static final Set<String> ALLOWED_ACTIONS = Set.of("start", "stop", "reset", "refresh-status");
+    private static final Set<String> ALLOWED_ACTIONS = Set.of("start", "stop", "reset", "extend", "refresh-status");
+    private static final int DEFAULT_EXTEND_MINUTES = 120;
+    private static final int MIN_EXTEND_MINUTES = 15;
+    private static final int MAX_NON_ADMIN_EXTEND_MINUTES = 120;
+    private static final int MAX_ADMIN_EXTEND_MINUTES = 240;
 
     private final Path controlDir;
     private final Logger log;
@@ -114,22 +118,32 @@ public final class SandboxHostControlBridge {
         if (!ALLOWED_ACTIONS.contains(action)) {
             throw new IllegalArgumentException("Unsupported sandbox host action: " + action);
         }
+        boolean insideSandbox = TrainingSandboxEnvironment.isSandboxMode();
+        if (insideSandbox && !"extend".equals(action) && !"refresh-status".equals(action)) {
+            throw new SecurityException("Only 'extend' and 'refresh-status' actions are permitted from inside the Training Sandbox.");
+        }
         if (!isAdmin && ("stop".equals(action) || "reset".equals(action))) {
             throw new SecurityException("Administrator role is required to stop or reset an active Training Sandbox session.");
         }
 
         JsonObject currentStatus = readStatus();
         int configuredPort = optInt(currentStatus, "httpsPort", TrainingSandboxEnvironment.DEFAULT_SANDBOX_HTTPS_PORT);
-        int port = isAdmin
+        int port = isAdmin && !insideSandbox
                 ? optInt(body, "httpsPort", configuredPort)
                 : configuredPort;
         int requestedTtl = optInt(body, "ttlMinutes", TrainingSandboxEnvironment.DEFAULT_TTL_MINUTES);
         int ttlMinutes = isAdmin ? requestedTtl : Math.min(requestedTtl, TrainingSandboxEnvironment.DEFAULT_TTL_MINUTES);
+        int requestedExtend = optInt(body, "extendMinutes", DEFAULT_EXTEND_MINUTES);
+        int maxExtend = isAdmin ? MAX_ADMIN_EXTEND_MINUTES : MAX_NON_ADMIN_EXTEND_MINUTES;
+        int extendMinutes = Math.max(MIN_EXTEND_MINUTES, Math.min(requestedExtend, maxExtend));
         if (port < 1024 || port > 65535 || port == 8443 || port == 443) {
             throw new IllegalArgumentException("Sandbox HTTPS port must be between 1024 and 65535 and must not collide with 443 or 8443.");
         }
-        if (ttlMinutes < 15 || ttlMinutes > 480) {
+        if (!"extend".equals(action) && (ttlMinutes < 15 || ttlMinutes > 480)) {
             throw new IllegalArgumentException("Sandbox TTL must be between 15 and 480 minutes.");
+        }
+        if ("extend".equals(action) && !insideSandbox && !optBoolean(currentStatus, "sandboxRunning", false)) {
+            throw new IllegalStateException("Training Sandbox is not currently running.");
         }
 
         if ("start".equals(action) && optBoolean(currentStatus, "sandboxRunning", false)) {
@@ -161,6 +175,9 @@ public final class SandboxHostControlBridge {
         req.put("action", action);
         req.put("httpsPort", port);
         req.put("ttlMinutes", ttlMinutes);
+        if ("extend".equals(action)) {
+            req.put("extendMinutes", extendMinutes);
+        }
 
         Files.createDirectories(controlDir);
         Path tmp = controlDir.resolve("request.json.tmp." + requestId);

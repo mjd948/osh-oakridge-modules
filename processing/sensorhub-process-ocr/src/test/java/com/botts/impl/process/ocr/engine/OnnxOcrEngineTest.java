@@ -131,4 +131,26 @@ public class OnnxOcrEngineTest {
             assertFalse(candidates.get(0).checkDigitRepaired());
         }
     }
+
+    @Test
+    void recognizesInverted180DegreeOverheadContainerStencil() {
+        Path modelDir = locateBundledModelDir();
+        BufferedImage upright = renderContainerFrame(1280, 720, "CSQU 305438 3");
+        BufferedImage inverted = OnnxOcrEngine.rotate180(upright);
+        try (OcrEngine engine = OnnxOcrEngine.acquireShared(modelDir)) {
+            List<OcrRead> reads = engine.recognize(inverted);
+            CandidateAggregator aggregator = new CandidateAggregator(0.50);
+            var candidates = aggregator.aggregate(List.of(
+                    new CandidateAggregator.FrameInput(0, inverted.getWidth(), inverted.getHeight(), reads)
+            ));
+            assertFalse(candidates.isEmpty(), "Expected 180-degree inverted roof stencil to decode: " + reads);
+            assertEquals(VehicleOcrResult.ID_TYPE_CONTAINER, candidates.get(0).idType());
+            assertEquals("CSQU3054383", candidates.get(0).normalizedValue());
+            assertTrue(candidates.get(0).checksumValid());
+            assertFalse(candidates.get(0).checkDigitRepaired());
+        } finally {
+            upright.flush();
+            inverted.flush();
+        }
+    }
 }

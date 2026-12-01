@@ -10,6 +10,30 @@ public final class UploadPolicy {
 
     public static final long DEFAULT_MAX_FILE_SIZE_MB = 200;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = maxFileSizeBytes(DEFAULT_MAX_FILE_SIZE_MB);
+    public static final String SANDBOX_CSP = "default-src 'none'; sandbox";
+
+    private static final Set<String> ACTIVE_WEB_EXTENSIONS = Set.of(
+            ".svg", ".svgz", ".xml", ".n42", ".xsl", ".xslt", ".xsd",
+            ".html", ".htm", ".shtml", ".xhtml",
+            ".js", ".mjs", ".cjs", ".jsx",
+            ".swf", ".mht", ".mhtml"
+    );
+
+    private static final Set<String> ACTIVE_WEB_MIME_TYPES = Set.of(
+            "image/svg+xml",
+            "text/xml",
+            "application/xml",
+            "text/xsl",
+            "application/xslt+xml",
+            "text/html",
+            "application/xhtml+xml",
+            "text/javascript",
+            "application/javascript",
+            "application/x-javascript",
+            "application/ecmascript",
+            "text/ecmascript",
+            "multipart/related"
+    );
 
     private static final Set<String> BLOCKED_EXTENSIONS = Set.of(
             ".html", ".htm", ".shtml", ".xhtml",
@@ -90,6 +114,24 @@ public final class UploadPolicy {
         } catch (InvalidPathException e) {
             throw ServiceErrors.badRequest("Object key contains invalid characters");
         }
+    }
+
+    public static boolean isActiveScriptableContent(String objectKey, String mimeType) {
+        if (objectKey != null && !objectKey.isBlank()) {
+            String lowerKey = objectKey.trim().toLowerCase(Locale.ROOT);
+            for (String ext : ACTIVE_WEB_EXTENSIONS) {
+                if (lowerKey.endsWith(ext)) {
+                    return true;
+                }
+            }
+        }
+        if (mimeType != null && !mimeType.isBlank()) {
+            String baseMime = mimeType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+            if (ACTIVE_WEB_MIME_TYPES.contains(baseMime) || baseMime.endsWith("+xml")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void validateFileName(String objectKey) throws InvalidRequestException {

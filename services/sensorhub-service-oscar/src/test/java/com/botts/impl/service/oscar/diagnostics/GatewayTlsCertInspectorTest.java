@@ -20,6 +20,9 @@ import com.google.gson.JsonParser;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.sensorhub.api.ISensorHub;
+import org.sensorhub.api.security.ISecurityManager;
+import org.sensorhub.api.security.IUserInfo;
 import org.slf4j.LoggerFactory;
 
 import javax.security.auth.x500.X500Principal;
@@ -108,11 +111,26 @@ public class GatewayTlsCertInspectorTest {
         Path missing = tempFolder.getRoot().toPath().resolve("missing-tls.pem");
         var inspector = new GatewayTlsCertInspector(
                 missing, Clock.fixed(Instant.parse("2026-11-27T12:00:00Z"), ZoneOffset.UTC));
-        var servlet = new SystemDiagnosticsServlet(inspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
+        ISensorHub hub = stubHub(Map.of(
+                "admin", java.util.List.of("admin"),
+                "operator", java.util.List.of("operator"),
+                "viewer", java.util.List.of("viewer"),
+                "svc-fed-node1", java.util.List.of("operator")
+        ));
+        var servlet = new SystemDiagnosticsServlet(hub, inspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
 
         ResponseCapture unauth = new ResponseCapture();
         servlet.doGet(stubRequest("/tls-status", null), unauth.proxy());
         assertEquals(HttpServletResponse.SC_UNAUTHORIZED, unauth.status);
+
+        // Spoofed/unknown CN principal or federation token must be rejected with 403
+        ResponseCapture spoofed = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-status", "CN=admin"), spoofed.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, spoofed.status);
+
+        ResponseCapture fedToken = new ResponseCapture();
+        servlet.doGet(stubRequest("/tls-status", "svc-fed-node1"), fedToken.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, fedToken.status);
 
         ResponseCapture okResp = new ResponseCapture();
         servlet.doGet(stubRequest("/tls-status", "operator"), okResp.proxy());
@@ -177,7 +195,11 @@ public class GatewayTlsCertInspectorTest {
         assertTrue(status.trustCertificateSubject().contains("OSCAR Test Root CA"));
         assertTrue(status.trustCertificateSha256() != null && status.trustCertificateSha256().length() == 95);
 
-        var servlet = new SystemDiagnosticsServlet(inspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
+        ISensorHub hub = stubHub(Map.of(
+                "operator", java.util.List.of("operator"),
+                "viewer", java.util.List.of("viewer")
+        ));
+        var servlet = new SystemDiagnosticsServlet(hub, inspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
 
         // Default download extracts ONLY the Root CA certificate with CA filename & MIME type
         ResponseCapture caResp = new ResponseCapture();
@@ -204,7 +226,7 @@ public class GatewayTlsCertInspectorTest {
         var leafStatus = leafInspector.inspect();
         assertTrue(leafStatus.available());
         assertFalse(leafStatus.trustCertificateIsCa());
-        var leafServlet = new SystemDiagnosticsServlet(leafInspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
+        var leafServlet = new SystemDiagnosticsServlet(hub, leafInspector, LoggerFactory.getLogger(GatewayTlsCertInspectorTest.class));
         ResponseCapture leafResp = new ResponseCapture();
         leafServlet.doGet(stubRequest("/tls-certificate", "operator"), leafResp.proxy());
         assertEquals(HttpServletResponse.SC_OK, leafResp.status);
@@ -253,6 +275,34 @@ public class GatewayTlsCertInspectorTest {
             @Override public Set<String> getNonCriticalExtensionOIDs() { return Set.of(); }
             @Override public byte[] getExtensionValue(String oid) { return null; }
         };
+    }
+
+    private static ISensorHub stubHub(Map<String, java.util.Collection<String>> userRoles) {
+        ISecurityManager sm = (ISecurityManager) Proxy.newProxyInstance(
+                ISecurityManager.class.getClassLoader(),
+                new Class<?>[]{ISecurityManager.class},
+                (proxy, method, args) -> {
+                    if ("getUserInfo".equals(method.getName()) && args != null && args.length == 1) {
+                        String u = (String) args[0];
+                        var roles = userRoles.get(u);
+                        if (roles == null) {
+                            return null;
+                        }
+                        return (IUserInfo) Proxy.newProxyInstance(
+                                IUserInfo.class.getClassLoader(),
+                                new Class<?>[]{IUserInfo.class},
+                                (up, um, ua) -> switch (um.getName()) {
+                                    case "getId" -> u;
+                                    case "getRoles" -> roles;
+                                    default -> null;
+                                });
+                    }
+                    return null;
+                });
+        return (ISensorHub) Proxy.newProxyInstance(
+                ISensorHub.class.getClassLoader(),
+                new Class<?>[]{ISensorHub.class},
+                (proxy, method, args) -> "getSecurityManager".equals(method.getName()) ? sm : null);
     }
 
     private static HttpServletRequest stubRequest(String pathInfo, String username) {

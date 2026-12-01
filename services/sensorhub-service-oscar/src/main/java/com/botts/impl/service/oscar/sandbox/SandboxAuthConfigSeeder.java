@@ -32,6 +32,13 @@ public final class SandboxAuthConfigSeeder {
     private static final String SESSION_CLASS = "org.sensorhub.impl.security.session.BasicSessionConfig";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
+    /**
+     * Non-secret session and UI fields safe to mirror from production into the
+     * isolated Training Sandbox. Secret credentials ({@code oidcClientSecret},
+     * {@code trustedTunnelSharedSecret}) and active SSO toggles ({@code oidcEnabled},
+     * {@code trustedTunnelSsoEnabled}) are deliberately excluded so production SSO
+     * credentials can never leak into ephemeral sandbox files.
+     */
     private static final String[] COPIED_SESSION_FIELDS = {
             "allowKeepSignedIn",
             "persistentCookieMaxAgeSeconds",
@@ -40,11 +47,9 @@ public final class SandboxAuthConfigSeeder {
             "sameSite",
             "webAuthnRpId",
             "webAuthnRpName",
-            "oidcEnabled",
             "oidcProviderName",
             "oidcIssuerUrl",
             "oidcClientId",
-            "oidcClientSecret",
             "oidcRedirectUri",
             "oidcScopes",
             "oidcAdminGroup",
@@ -52,10 +57,8 @@ public final class SandboxAuthConfigSeeder {
             "oidcDefaultRole",
             "oidcTrustedCaCertificatePath",
             "externalIdentityConsoleUrl",
-            "trustedTunnelSsoEnabled",
             "trustedTunnelUserHeader",
             "trustedTunnelGroupsHeader",
-            "trustedTunnelSharedSecret",
             "trustedTunnelAutoProvisionViewer"
     };
 
@@ -79,8 +82,12 @@ public final class SandboxAuthConfigSeeder {
             JsonObject obj = el.getAsJsonObject();
             String cls = optString(obj, "objClass");
             if (REALM_CLASS.equals(cls)) {
-                if (!containsUnconsumedBootstrapPlaceholder(obj)) {
-                    seed.add("realm", obj.deepCopy());
+                // Only copy non-secret role definitions; NEVER copy production user password hashes
+                if (obj.has("roles") && obj.get("roles").isJsonArray()
+                        && obj.getAsJsonArray("roles").size() > 0) {
+                    JsonObject realmRolesOnly = new JsonObject();
+                    realmRolesOnly.add("roles", obj.get("roles").deepCopy());
+                    seed.add("realm", realmRolesOnly);
                 }
             } else if (SESSION_CLASS.equals(cls)) {
                 JsonObject sessionSubset = new JsonObject();
@@ -89,6 +96,8 @@ public final class SandboxAuthConfigSeeder {
                         sessionSubset.add(key, obj.get(key).deepCopy());
                     }
                 }
+                sessionSubset.addProperty("oidcEnabled", false);
+                sessionSubset.addProperty("trustedTunnelSsoEnabled", false);
                 seed.add("session", sessionSubset);
             }
         }
@@ -124,24 +133,59 @@ public final class SandboxAuthConfigSeeder {
             String cls = optString(mod, "objClass");
             if (REALM_CLASS.equals(cls) && seed.has("realm") && seed.get("realm").isJsonObject()) {
                 JsonObject seededRealm = seed.getAsJsonObject("realm");
-                if (seededRealm.has("users") && seededRealm.get("users").isJsonArray()
-                        && seededRealm.getAsJsonArray("users").size() > 0) {
-                    mod.add("users", seededRealm.get("users").deepCopy());
-                }
+                // Deliberately ignore any "users" array to prevent production password hashes
+                // from entering the disposable sandbox; preserve sandbox's isolated training accounts.
                 if (seededRealm.has("roles") && seededRealm.get("roles").isJsonArray()
                         && seededRealm.getAsJsonArray("roles").size() > 0) {
                     mod.add("roles", seededRealm.get("roles").deepCopy());
                 }
-            } else if (SESSION_CLASS.equals(cls) && seed.has("session") && seed.get("session").isJsonObject()) {
-                JsonObject seededSession = seed.getAsJsonObject("session");
-                for (String key : COPIED_SESSION_FIELDS) {
-                    if (seededSession.has(key)) {
-                        mod.add(key, seededSession.get(key).deepCopy());
+            } else if (SESSION_CLASS.equals(cls)) {
+                if (seed.has("session") && seed.get("session").isJsonObject()) {
+                    JsonObject seededSession = seed.getAsJsonObject("session");
+                    for (String key : COPIED_SESSION_FIELDS) {
+                        if (seededSession.has(key)) {
+                            mod.add(key, seededSession.get(key).deepCopy());
+                        }
                     }
                 }
+                // Always disable external SSO and strip shared secrets inside the sandbox
+                mod.addProperty("oidcEnabled", false);
+                mod.addProperty("trustedTunnelSsoEnabled", false);
+                mod.remove("oidcClientSecret");
+                mod.remove("trustedTunnelSharedSecret");
             }
         }
         Files.writeString(sandboxConfigPath, GSON.toJson(modules), StandardCharsets.UTF_8);
+
+        Path parent = sandboxConfigPath.toAbsolutePath().normalize().getParent();
+        if (parent != null) {
+            Path siblingIdentityStore = parent.resolve(".moduledata").resolve("oscar-identity.json");
+            if (Files.isRegularFile(siblingIdentityStore)) {
+                sanitizeIdentityStore(siblingIdentityStore);
+            }
+        }
+    }
+
+    /**
+     * Strips live production sessions, federation token hashes, enrollment invites,
+     * and user passkeys/profiles from a copied {@code oscar-identity.json} store so
+     * production session material can never be reused inside the Training Sandbox.
+     */
+    public static boolean sanitizeIdentityStore(Path identityStorePath) throws IOException {
+        if (identityStorePath == null || !Files.isRegularFile(identityStorePath)) {
+            return false;
+        }
+        JsonElement parsed = JsonParser.parseString(Files.readString(identityStorePath, StandardCharsets.UTF_8));
+        if (parsed == null || !parsed.isJsonObject()) {
+            return false;
+        }
+        JsonObject store = parsed.getAsJsonObject();
+        store.add("sessions", new JsonArray());
+        store.add("federationTokens", new JsonArray());
+        store.add("enrollmentInvites", new JsonArray());
+        store.add("users", new JsonObject());
+        Files.writeString(identityStorePath, GSON.toJson(store), StandardCharsets.UTF_8);
+        return true;
     }
 
     private static boolean containsUnconsumedBootstrapPlaceholder(JsonObject realm) {

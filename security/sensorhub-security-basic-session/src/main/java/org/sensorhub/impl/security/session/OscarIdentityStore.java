@@ -215,6 +215,25 @@ public final class OscarIdentityStore {
             List<BulkRowError> errors
     ) {}
 
+    public static final class LocalAccountCollisionException extends SecurityException {
+        private static final long serialVersionUID = 1L;
+
+        public LocalAccountCollisionException(String message) {
+            super(message);
+        }
+    }
+
+    public static boolean isFederationServiceUser(String username) {
+        return username != null && username.trim().toLowerCase(Locale.ROOT).startsWith(FED_SERVICE_USER_PREFIX);
+    }
+
+    public static boolean isExternalSsoAuthSource(String authSource) {
+        if (authSource == null)
+            return false;
+        String normalized = authSource.trim().toLowerCase(Locale.ROOT);
+        return "oidc".equals(normalized) || "tunnel".equals(normalized);
+    }
+
     private final ISensorHub hub;
     private final ISecurityManager securityManager;
     private final Path storeFile;
@@ -404,9 +423,29 @@ public final class OscarIdentityStore {
             return;
         long now = System.currentTimeMillis();
         boolean dirty = false;
-        for (IUserInfo user : registry.values()) {
-            if (user == null || user.getId() == null || user.getId().startsWith(FED_SERVICE_USER_PREFIX))
+        boolean realmDirty = false;
+        Set<String> activeFedServiceUsers = new LinkedHashSet<>();
+        for (FederationTokenRecord tok : federationTokensById.values()) {
+            if (tok == null || tok.serviceUserId == null)
                 continue;
+            boolean expired = tok.expiresAt > 0 && now >= tok.expiresAt;
+            if (tok.enabled && !expired) {
+                activeFedServiceUsers.add(tok.serviceUserId);
+            } else if (securityManager.getUserInfo(tok.serviceUserId) != null) {
+                removeRealmUser(tok.serviceUserId);
+                realmDirty = true;
+            }
+        }
+        List<String> staleFedUsers = new ArrayList<>();
+        for (IUserInfo user : registry.values()) {
+            if (user == null || user.getId() == null)
+                continue;
+            if (isFederationServiceUser(user.getId())) {
+                if (!activeFedServiceUsers.contains(user.getId())) {
+                    staleFedUsers.add(user.getId());
+                }
+                continue;
+            }
             UserProfileRecord profile = profiles.get(user.getId());
             if (profile == null) {
                 profile = new UserProfileRecord();
@@ -422,8 +461,14 @@ public final class OscarIdentityStore {
                 dirty = true;
             }
         }
+        for (String staleFed : staleFedUsers) {
+            removeRealmUser(staleFed);
+            realmDirty = true;
+        }
         if (dirty)
             saveToDisk();
+        if (realmDirty)
+            saveHubConfigurationQuietly();
     }
 
     private IUserRegistry safeUserRegistry() {
@@ -606,7 +651,8 @@ public final class OscarIdentityStore {
             return null;
 
         long now = System.currentTimeMillis();
-        if (session.isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
+        if (isFederationServiceUser(session.username)
+                || session.isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
                 || !isUserActive(session.username)) {
             sessionsByHash.remove(tokenHash);
             if (persistSessions)
@@ -659,12 +705,31 @@ public final class OscarIdentityStore {
     public void pruneExpiredSessions(long idleTimeoutMillis, long absoluteTimeoutMillis) {
         long now = System.currentTimeMillis();
         boolean removed = sessionsByHash.entrySet().removeIf(entry ->
-                entry.getValue().isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
+                isFederationServiceUser(entry.getValue().username)
+                        || entry.getValue().isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
                         || !isUserActive(entry.getValue().username));
         boolean removedInvites = enrollmentInvitesByHash.entrySet().removeIf(entry ->
                 entry.getValue().expiresAt <= now || !isUserActive(entry.getValue().username));
+        boolean purgedFedRealm = purgeInactiveFederationRealmUsers(now);
         if ((removed || removedInvites) && persistSessions)
             saveToDisk();
+        if (purgedFedRealm)
+            saveHubConfigurationQuietly();
+    }
+
+    private synchronized boolean purgeInactiveFederationRealmUsers(long now) {
+        boolean changed = false;
+        for (FederationTokenRecord rec : federationTokensById.values()) {
+            if (rec == null || rec.serviceUserId == null)
+                continue;
+            boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+            if ((!rec.enabled || expired) && securityManager != null
+                    && securityManager.getUserInfo(rec.serviceUserId) != null) {
+                removeRealmUser(rec.serviceUserId);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     public int revokeEnrollmentInvitesForUser(String username) {
@@ -896,28 +961,53 @@ public final class OscarIdentityStore {
         return new CreatedOrResetUserResult(profile, normalizedRole, generatedPassword);
     }
 
+    /**
+     * Resolves an incoming external SSO username against existing accounts and fails closed
+     * with {@link LocalAccountCollisionException} if it collides (case-insensitively) with
+     * an existing local OSCAR account (preventing local admin takeover via IdP collision).
+     */
+    public synchronized String resolveExternalSsoUsernameOrRejectCollision(String username) {
+        if (username == null || username.isBlank())
+            throw new IllegalArgumentException("External SSO username is required");
+        String clean = username.trim();
+        if (isFederationServiceUser(clean))
+            throw new SecurityException("Federation service usernames cannot authenticate via SSO");
+
+        String resolved = resolveUsername(clean);
+        IUserInfo existing = securityManager != null ? securityManager.getUserInfo(resolved) : null;
+        if (existing != null) {
+            UserProfileRecord currentProfile = profiles.get(resolved);
+            if (currentProfile == null || !isExternalSsoAuthSource(currentProfile.authSource)) {
+                throw new LocalAccountCollisionException(
+                        "External SSO sign-in rejected: username '" + clean
+                                + "' collides with an existing local OSCAR account. Sign in locally or use a distinct SSO username.");
+            }
+            return resolved;
+        }
+        return clean;
+    }
+
     public synchronized UserProfileRecord provisionOrSyncExternalUser(String username,
                                                                       String displayName,
                                                                       String role,
                                                                       String authSource) {
+        if (!isExternalSsoAuthSource(authSource))
+            throw new IllegalArgumentException("Unsupported external authSource: " + authSource);
+        String canonicalUsername = resolveExternalSsoUsernameOrRejectCollision(username);
         String normalizedRole = normalizeRole(role);
-        IUserInfo existing = securityManager.getUserInfo(username);
-        String cleanDisplay = (displayName == null || displayName.isBlank()) ? username : displayName.trim();
+        IUserInfo existing = securityManager.getUserInfo(canonicalUsername);
+        String cleanDisplay = (displayName == null || displayName.isBlank()) ? canonicalUsername : displayName.trim();
         if (existing == null) {
             String unguessable = PasswordHasher.hashPassword(PasswordHasher.randomBase64Url(32));
-            upsertRealmUser(username, cleanDisplay, unguessable, normalizedRole);
+            upsertRealmUser(canonicalUsername, cleanDisplay, unguessable, normalizedRole);
         } else {
-            UserProfileRecord currentProfile = profiles.get(username);
-            if (currentProfile != null
-                    && ("oidc".equals(currentProfile.authSource) || "tunnel".equals(currentProfile.authSource))) {
-                upsertRealmUser(username, cleanDisplay, existing.getPassword(), normalizedRole);
-            }
+            upsertRealmUser(canonicalUsername, cleanDisplay, existing.getPassword(), normalizedRole);
         }
-        UserProfileRecord profile = ensureProfile(username);
+        UserProfileRecord profile = ensureProfile(canonicalUsername);
         if (displayName != null && !displayName.isBlank())
             profile.displayName = cleanDisplay;
         if (existing == null)
-            profile.authSource = authSource;
+            profile.authSource = authSource.trim().toLowerCase(Locale.ROOT);
         saveToDisk();
         saveHubConfigurationQuietly();
         return profile;
@@ -972,8 +1062,11 @@ public final class OscarIdentityStore {
                                                                     String explicitPassword,
                                                                     boolean mustChangePassword) {
         IUserInfo existing = securityManager.getUserInfo(targetUsername);
-        if (existing == null || targetUsername.startsWith(FED_SERVICE_USER_PREFIX))
+        if (existing == null || isFederationServiceUser(targetUsername))
             throw new IllegalArgumentException("User not found: " + targetUsername);
+        UserProfileRecord profile = ensureProfile(targetUsername);
+        if (isExternalSsoAuthSource(profile.authSource))
+            throw new SecurityException("Cannot set a local password for an external SSO account (" + profile.authSource + ")");
 
         String generatedPassword = null;
         String rawPassword;
@@ -988,7 +1081,6 @@ public final class OscarIdentityStore {
 
         String hashed = PasswordHasher.hashPassword(rawPassword);
         String currentRole = getPrimaryRole(targetUsername);
-        UserProfileRecord profile = ensureProfile(targetUsername);
         upsertRealmUser(targetUsername, profile.displayName, hashed, currentRole);
         profile.mustChangePassword = mustChangePassword;
         revokeSessionsForUser(targetUsername, null);
@@ -1024,7 +1116,7 @@ public final class OscarIdentityStore {
                     hostActor = "host-admin";
 
                 BreakGlassAdminResetTool.validateTargetUsername(username);
-                if (!passwordHash.startsWith(PasswordHasher.PREFIX))
+                if (!PasswordHasher.isSupportedPbkdf2Hash(passwordHash))
                     throw new IllegalArgumentException("Break-glass passwordHash must be a valid PBKDF2 hash");
 
                 IUserInfo existing = securityManager != null ? securityManager.getUserInfo(username) : null;
@@ -1089,15 +1181,22 @@ public final class OscarIdentityStore {
                                                String currentPassword,
                                                String newPassword,
                                                String keepSessionRawToken) {
+        if (isFederationServiceUser(username))
+            throw new SecurityException("Federation service accounts cannot change passwords");
         IUserInfo existing = securityManager.getUserInfo(username);
         if (existing == null)
             throw new IllegalArgumentException("User not found");
-        if (!PasswordHasher.verifyPassword(existing.getPassword(), currentPassword))
-            throw new SecurityException("Current password is incorrect");
+        UserProfileRecord profile = ensureProfile(username);
+        if (isExternalSsoAuthSource(profile.authSource))
+            throw new SecurityException("Local password changes are disabled for external SSO accounts");
+        boolean hasCurrent = currentPassword != null && !currentPassword.isEmpty();
+        if (!profile.mustChangePassword || hasCurrent) {
+            if (!hasCurrent || !PasswordHasher.verifyPassword(existing.getPassword(), currentPassword))
+                throw new SecurityException("Current password is incorrect");
+        }
         validateNewPassword(newPassword);
 
         String hashed = PasswordHasher.hashPassword(newPassword);
-        UserProfileRecord profile = ensureProfile(username);
         upsertRealmUser(username, profile.displayName, hashed, getPrimaryRole(username));
         profile.mustChangePassword = false;
         revokeEnrollmentInvitesForUser(username);
@@ -1109,19 +1208,63 @@ public final class OscarIdentityStore {
     public synchronized void completeForcedPasswordChange(String username,
                                                           String newPassword,
                                                           String keepSessionRawToken) {
+        completeForcedPasswordChange(username, null, newPassword, keepSessionRawToken);
+    }
+
+    public synchronized void completeForcedPasswordChange(String username,
+                                                          String currentPassword,
+                                                          String newPassword,
+                                                          String keepSessionRawToken) {
+        if (isFederationServiceUser(username))
+            throw new SecurityException("Federation service accounts cannot change passwords");
         IUserInfo existing = securityManager.getUserInfo(username);
         if (existing == null)
             throw new IllegalArgumentException("User not found");
+        UserProfileRecord profile = ensureProfile(username);
+        if (isExternalSsoAuthSource(profile.authSource))
+            throw new SecurityException("Local password changes are disabled for external SSO accounts");
+        if (!profile.mustChangePassword) {
+            if (currentPassword == null || currentPassword.isEmpty()
+                    || !PasswordHasher.verifyPassword(existing.getPassword(), currentPassword)) {
+                throw new SecurityException("Current password is required and must be valid");
+            }
+        } else if (currentPassword != null && !currentPassword.isEmpty()
+                && !PasswordHasher.verifyPassword(existing.getPassword(), currentPassword)) {
+            throw new SecurityException("Current password is incorrect");
+        }
         validateNewPassword(newPassword);
 
         String hashed = PasswordHasher.hashPassword(newPassword);
-        UserProfileRecord profile = ensureProfile(username);
         upsertRealmUser(username, profile.displayName, hashed, getPrimaryRole(username));
         profile.mustChangePassword = false;
         revokeEnrollmentInvitesForUser(username);
         revokeSessionsForUser(username, keepSessionRawToken);
         saveToDisk();
         saveHubConfigurationQuietly();
+    }
+
+    /**
+     * Transparently upgrades a verified local user's legacy password hash (for example
+     * PBKDF2-HMAC-SHA1) to PBKDF2-HMAC-SHA256 (310,000 iterations) without disrupting
+     * active sessions or requiring user intervention.
+     */
+    public synchronized boolean upgradePasswordHashIfNeeded(String username, String verifiedPlainPassword) {
+        if (username == null || verifiedPlainPassword == null || verifiedPlainPassword.isEmpty()
+                || isFederationServiceUser(username)) {
+            return false;
+        }
+        IUserInfo existing = securityManager != null ? securityManager.getUserInfo(username) : null;
+        if (existing == null || existing.getPassword() == null || !PasswordHasher.needsRehash(existing.getPassword())) {
+            return false;
+        }
+        UserProfileRecord profile = ensureProfile(username);
+        if (isExternalSsoAuthSource(profile.authSource)) {
+            return false;
+        }
+        String upgraded = PasswordHasher.hashPassword(verifiedPlainPassword);
+        upsertRealmUser(username, profile.displayName, upgraded, getPrimaryRole(username));
+        saveHubConfigurationQuietly();
+        return true;
     }
 
     public synchronized void deleteUser(String actorUsername, String targetUsername) {
@@ -1410,7 +1553,13 @@ public final class OscarIdentityStore {
         String serviceUserId = FED_SERVICE_USER_PREFIX + shortId;
         long now = System.currentTimeMillis();
 
-        upsertRealmUser(serviceUserId, "Federation: " + label.trim(), PasswordHasher.hashPassword(rawToken), normalizedRole);
+        // Never store the raw oscar_fed_* token hash as the realm password; Bearer auth validates
+        // tokenSha256 directly and svc-fed-* accounts must never authenticate via Basic/Form/MQTT.
+        upsertRealmUser(
+                serviceUserId,
+                "Federation: " + label.trim(),
+                PasswordHasher.hashPassword(PasswordHasher.randomBase64Url(32)),
+                normalizedRole);
 
         FederationTokenRecord rec = new FederationTokenRecord();
         rec.id = shortId;
@@ -1436,15 +1585,48 @@ public final class OscarIdentityStore {
             return null;
         String hash = PasswordHasher.sha256Hex(rawBearerToken);
         FederationTokenRecord rec = federationTokensByHash.get(hash);
-        if (rec == null || !rec.enabled)
+        if (rec == null)
             return null;
         long now = System.currentTimeMillis();
-        if (rec.expiresAt > 0 && now >= rec.expiresAt)
+        boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+        if (!rec.enabled || expired) {
+            purgeSingleFederationRealmUser(rec);
             return null;
+        }
         if (securityManager.getUserInfo(rec.serviceUserId) == null)
             return null;
         rec.lastUsedAt = now;
         return rec;
+    }
+
+    private synchronized void purgeSingleFederationRealmUser(FederationTokenRecord rec) {
+        if (rec == null || rec.serviceUserId == null || securityManager == null)
+            return;
+        if (securityManager.getUserInfo(rec.serviceUserId) != null) {
+            removeRealmUser(rec.serviceUserId);
+            saveHubConfigurationQuietly();
+        }
+    }
+
+    public synchronized boolean setFederationTokenEnabled(String id, boolean enabled) {
+        FederationTokenRecord rec = federationTokensById.get(id);
+        if (rec == null)
+            return false;
+        rec.enabled = enabled;
+        long now = System.currentTimeMillis();
+        boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+        if (!enabled || expired) {
+            removeRealmUser(rec.serviceUserId);
+        } else {
+            upsertRealmUser(
+                    rec.serviceUserId,
+                    "Federation: " + (rec.label != null ? rec.label : rec.id),
+                    PasswordHasher.hashPassword(PasswordHasher.randomBase64Url(32)),
+                    normalizeRole(rec.role));
+        }
+        saveToDisk();
+        saveHubConfigurationQuietly();
+        return true;
     }
 
     public synchronized boolean revokeFederationToken(String id) {

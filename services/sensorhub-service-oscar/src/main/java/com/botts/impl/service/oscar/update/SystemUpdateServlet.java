@@ -4,14 +4,11 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.update;
 
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
-import org.sensorhub.api.security.ISecurityManager;
-import org.sensorhub.api.security.IUserInfo;
 import org.slf4j.Logger;
 
 import javax.servlet.http.HttpServlet;
@@ -97,7 +94,7 @@ public final class SystemUpdateServlet extends HttpServlet {
             return;
         }
         String sub = normalizeSubpath(req);
-        String username = req.getRemoteUser();
+        String username = OscarServletSecurity.resolveUsername(req);
 
         try {
             switch (sub) {
@@ -186,6 +183,8 @@ public final class SystemUpdateServlet extends HttpServlet {
                 default -> sendJsonError(
                         resp, HttpServletResponse.SC_NOT_FOUND, "Unknown system-update endpoint: " + sub);
             }
+        } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
         } catch (SecurityException se) {
             sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
         } catch (IllegalArgumentException iae) {
@@ -202,35 +201,15 @@ public final class SystemUpdateServlet extends HttpServlet {
     }
 
     private boolean requireAdminUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String username = req.getRemoteUser();
+        String username = OscarServletSecurity.resolveUsername(req);
         if (username == null || username.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
             return false;
         }
-        if (isEffectiveAdmin(username, req)) {
+        if (OscarServletSecurity.isAdmin(hub, req, username)) {
             return true;
         }
         sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Administrator role required");
-        return false;
-    }
-
-    private boolean isEffectiveAdmin(String username, HttpServletRequest req) {
-        if ("admin".equalsIgnoreCase(username) || req.isUserInRole("admin")) {
-            return true;
-        }
-        if (hub == null || hub.getSecurityManager() == null) {
-            return false;
-        }
-        ISecurityManager sec = hub.getSecurityManager();
-        IUserInfo user = sec.getUserInfo(username);
-        if (user == null || user.getRoles() == null) {
-            return false;
-        }
-        for (String role : user.getRoles()) {
-            if (role != null && ("admin".equalsIgnoreCase(role.trim()) || "*".equals(role.trim()))) {
-                return true;
-            }
-        }
         return false;
     }
 
@@ -261,12 +240,7 @@ public final class SystemUpdateServlet extends HttpServlet {
     }
 
     private static JsonObject parseJsonBody(HttpServletRequest req) throws IOException {
-        String raw = new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (raw.isBlank()) {
-            return new JsonObject();
-        }
-        JsonElement parsed = JsonParser.parseString(raw);
-        return (parsed != null && parsed.isJsonObject()) ? parsed.getAsJsonObject() : new JsonObject();
+        return OscarServletSecurity.readBoundedJsonObject(req);
     }
 
     private static String normalizeSubpath(HttpServletRequest req) {
@@ -322,6 +296,7 @@ public final class SystemUpdateServlet extends HttpServlet {
         resp.setContentType("application/json;charset=utf-8");
         resp.setContentLength(bytes.length);
         resp.setHeader("Cache-Control", "no-store");
+        resp.setHeader("X-Content-Type-Options", "nosniff");
         resp.getOutputStream().write(bytes);
     }
 

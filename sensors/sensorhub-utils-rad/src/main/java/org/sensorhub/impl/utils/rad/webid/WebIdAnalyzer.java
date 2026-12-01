@@ -1059,7 +1059,7 @@ public class WebIdAnalyzer {
         sb.append("    <RealTimeDuration>").append(durationIso).append("</RealTimeDuration>\n");
         sb.append("    <Spectrum id=\"Spec-1\" radDetectorInformationReference=\"GammaDet-1\" energyCalibrationReference=\"EnergyCal-1\">\n");
         sb.append("      <LiveTimeDuration>").append(durationIso).append("</LiveTimeDuration>\n");
-        sb.append("      <ChannelData>").append(channelData.trim()).append("</ChannelData>\n");
+        sb.append("      <ChannelData>").append(escapeXml(channelData.trim())).append("</ChannelData>\n");
         sb.append("    </Spectrum>\n");
         sb.append("    <GrossCounts id=\"GrossGamma-1\" radDetectorInformationReference=\"GammaDet-1\">\n");
         sb.append("      <LiveTimeDuration>").append(durationIso).append("</LiveTimeDuration>\n");

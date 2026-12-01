@@ -56,6 +56,37 @@ final class Rs350LiveOccupancyTracker {
         return false;
     }
 
+    /**
+     * Marks a continuous-streaming RS-350 backpack (e.g. {@code Auto} or
+     * {@code Search} scan mode, where every 1 Hz heartbeat is classified as
+     * {@code Foreground}) as known-clear whenever no alarm episode is active.
+     */
+    boolean onContinuousIdle() {
+        boolean changed = !known || occupied;
+        occupied = false;
+        occupancyStartTime = 0.0;
+        known = true;
+        backgroundDeadlineNanos = NO_DEADLINE;
+        foregroundDeadlineNanos = NO_DEADLINE;
+        return changed;
+    }
+
+    /**
+     * Opens or refreshes an active occupancy episode driven by an RS-350 alarm
+     * in continuous-streaming backpack mode.
+     */
+    boolean onAlarmEpisodeStart(double episodeStartTime) {
+        boolean changed = !known || !occupied;
+        if (!occupied) {
+            occupancyStartTime = episodeStartTime;
+        }
+        occupied = true;
+        known = true;
+        backgroundDeadlineNanos = NO_DEADLINE;
+        foregroundDeadlineNanos = NO_DEADLINE;
+        return changed;
+    }
+
     boolean expire(long nowNanos) {
         boolean backgroundExpired = backgroundDeadlineNanos != NO_DEADLINE
                 && nowNanos >= backgroundDeadlineNanos;

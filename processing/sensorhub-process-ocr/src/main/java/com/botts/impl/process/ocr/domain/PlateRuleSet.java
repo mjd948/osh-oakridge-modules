@@ -37,7 +37,10 @@ public final class PlateRuleSet {
             "^(?:CAM|CAMERA|CH|CHANNEL|LANE|GATE|PORTAL|RPM|FPS|KBPS|MBPS|NVR|DVR|IPC|RTSP|UTC|GMT|REC)\\d*$");
 
     private static final Pattern CONTAINER_SERIAL_FRAGMENT = Pattern.compile(
-            "^\\d{5,7}[A-Z0-9]$|^[A-Z]\\d{6}$");
+            "^\\d{5,7}[A-Z0-9]$|^[A-Z]\\d{6,7}$");
+
+    private static final Pattern WEIGHT_CAPACITY_STENCIL = Pattern.compile(
+            "^\\d{2,6}(?:KGS?|LBS?|CUM|CUFT)$");
 
     private static final Pattern ISO_SIZE_TYPE_STENCIL = Pattern.compile(
             "^(?:20|22|25|40|42|45|L2|L5)[CGHPRUTVBSK][0-9][A-Z0-9]{0,2}$");
@@ -240,10 +243,17 @@ public final class PlateRuleSet {
         if (rejectIsoContainerArtifacts) {
             if (requireLetter && CONTAINER_SERIAL_FRAGMENT.matcher(compact).matches())
                 return Optional.empty();
+            if (WEIGHT_CAPACITY_STENCIL.matcher(compact).matches())
+                return Optional.empty();
             if (ISO_SIZE_TYPE_STENCIL.matcher(compact).matches())
                 return Optional.empty();
             if (SIGNAGE_TOKEN.matcher(compact).find())
                 return Optional.empty();
+            if (compact.length() >= 7 && compact.length() <= 8
+                    && digits >= 3
+                    && Iso6346.isKnownBicPrefix(compact)) {
+                return Optional.empty();
+            }
             if (compact.length() == 5 && letters == 4
                     && (compact.charAt(3) == 'U' || compact.charAt(3) == 'J'
                     || compact.charAt(3) == 'Z' || compact.charAt(3) == 'R')

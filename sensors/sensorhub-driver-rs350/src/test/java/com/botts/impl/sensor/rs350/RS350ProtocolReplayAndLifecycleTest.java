@@ -1,7 +1,12 @@
 package com.botts.impl.sensor.rs350;
 
 import com.botts.impl.sensor.rs350.messages.RS350Message;
+import com.botts.impl.sensor.rs350.output.AlarmOutput;
+import com.botts.impl.sensor.rs350.output.BackgroundOutput;
 import com.botts.impl.sensor.rs350.output.ConnectionStatusOutput;
+import com.botts.impl.sensor.rs350.output.ForegroundOutput;
+import com.botts.impl.sensor.rs350.output.LocationOutput;
+import com.botts.impl.sensor.rs350.output.Rs350ClockSanitizer;
 import net.opengis.swe.v20.DataBlock;
 import org.junit.After;
 import org.junit.Test;
@@ -13,6 +18,7 @@ import org.sensorhub.impl.SensorHub;
 import org.sensorhub.impl.comm.TCPCommProviderConfig;
 import org.sensorhub.impl.comm.TCPConfig;
 import org.sensorhub.impl.module.AbstractModule;
+import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileJournalConnection;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileObservationMode;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileRecord;
@@ -339,6 +345,162 @@ public class RS350ProtocolReplayAndLifecycleTest {
         assertTrue("Daily-file journal writer must close on stop", journalService.writerClosed.get());
     }
 
+    @Test
+    public void utf16LeAndUtf16BeFramesWithHardwareXmlModelCountedZeroesAndFaultDecodeCleanly() throws Exception {
+        String hardwareXml = buildPhysicalRs350BenchFrameXml("2022-05-17T01:44:41Z");
+
+        // 1. UTF-16LE stream with leading BOM and 16-bit STX (02 00) .. ETX (03 00) framing
+        ByteArrayOutputStream wireLe = new ByteArrayOutputStream();
+        wireLe.write(0xFF);
+        wireLe.write(0xFE);
+        writeUtf16StxEtxFrame(wireLe, hardwareXml, StandardCharsets.UTF_16LE);
+        // Second frame without BOM to verify mid-stream frames continue decoding as UTF-16LE
+        writeUtf16StxEtxFrame(wireLe, hardwareXml, StandardCharsets.UTF_16LE);
+
+        List<String> journaledPayloads = new CopyOnWriteArrayList<>();
+        DailyFileJournalConnection journal = mock(DailyFileJournalConnection.class);
+        when(journal.isRequired()).thenReturn(true);
+        org.mockito.Mockito.doAnswer(inv -> {
+            journaledPayloads.add(inv.getArgument(0));
+            return null;
+        }).when(journal).append(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(Instant.class));
+
+        List<RS350Message> statusMsgs = new CopyOnWriteArrayList<>();
+        List<RS350Message> fgMsgs = new CopyOnWriteArrayList<>();
+        CountDownLatch twoFrames = new CountDownLatch(2);
+
+        MessageHandler handler = new MessageHandler(
+                null,
+                new ByteArrayInputStream(wireLe.toByteArray()),
+                "</RadInstrumentData>",
+                new RS350Sensor(),
+                journal);
+        handler.addStatusListener(statusMsgs::add);
+        handler.addForegroundListener(msg -> {
+            fgMsgs.add(msg);
+            twoFrames.countDown();
+        });
+
+        assertTrue("Expected both UTF-16LE hardware frames to parse", twoFrames.await(5, TimeUnit.SECONDS));
+        handler.stopProcessing();
+
+        assertEquals(2, journaledPayloads.size());
+        assertFalse("Journaled XML must not contain NUL bytes", journaledPayloads.get(0).contains("\u0000"));
+        assertTrue(journaledPayloads.get(0).startsWith("<?xml version=\"1.0\"?>"));
+
+        assertEquals(2, statusMsgs.size());
+        assertEquals(2, fgMsgs.size());
+        RS350Message parsed = fgMsgs.get(0);
+        assertEquals("BACKPACK", parsed.getRs350InstrumentInformation().getClassCode());
+        assertEquals("Auto", parsed.getRs350Item().getRsiScanMode());
+        assertEquals(100.0, parsed.getRs350InstrumentCharacteristics().getBatteryCharge(), 0.001);
+        assertEquals(479.0, parsed.getRs350ForegroundMeasurement().getGammaGrossCount(), 0.001);
+        assertEquals(0.0, parsed.getRs350ForegroundMeasurement().getNeutronGrossCount(), 0.001);
+        assertEquals(0.0352888, parsed.getRs350ForegroundMeasurement().getDoseRate(), 0.0001);
+
+        // 2. Direct decodeFramePayload checks for UTF-16BE (00 02 .. 00 03) and BOM-less UTF-16LE
+        ByteArrayOutputStream beInner = new ByteArrayOutputStream();
+        beInner.write(hardwareXml.getBytes(StandardCharsets.UTF_16BE));
+        beInner.write(0x00); // high byte of 00 03 ETX left before 0x03
+        assertEquals(hardwareXml, MessageHandler.decodeFramePayload(beInner.toByteArray(), StandardCharsets.UTF_16BE));
+
+        ByteArrayOutputStream leNoBomInner = new ByteArrayOutputStream();
+        leNoBomInner.write(0x00); // high byte of 02 00 STX left after 0x02
+        leNoBomInner.write(hardwareXml.getBytes(StandardCharsets.UTF_16LE));
+        assertEquals(hardwareXml, MessageHandler.decodeFramePayload(leNoBomInner.toByteArray(), null));
+    }
+
+    @Test
+    public void clockSanitizerReplacesDrifted2022RtcAcrossOutputsAndPreservesInToleranceTimestamps() {
+        long serverNowMillis = Instant.parse("2026-11-29T18:00:00Z").toEpochMilli();
+        long drifted2022Millis = Instant.parse("2022-05-17T01:44:41Z").toEpochMilli();
+        long inToleranceMillis = serverNowMillis - 45_000L;
+        long farFutureMillis = serverNowMillis + TimeUnit.HOURS.toMillis(2);
+
+        Rs350ClockSanitizer sanitizer = new Rs350ClockSanitizer();
+        assertEquals(inToleranceMillis, sanitizer.sanitizeTimestampMillis(inToleranceMillis, serverNowMillis, "fg"));
+        assertEquals(serverNowMillis, sanitizer.sanitizeTimestampMillis(drifted2022Millis, serverNowMillis, "fg"));
+        assertEquals(serverNowMillis, sanitizer.sanitizeTimestampMillis(farFutureMillis, serverNowMillis, "fg"));
+        assertEquals(serverNowMillis, sanitizer.sanitizeTimestampMillis(null, serverNowMillis, "fg"));
+
+        // Verify RS-350 driver outputs sanitize 2022 timestamps to current server UTC and preserve recent ones
+        RS350Sensor sensor = new RS350Sensor() {
+            @Override
+            public String getUniqueIdentifier() {
+                return "urn:osh:sensor:rsi:rs350:clock-test";
+            }
+        };
+        ForegroundOutput fgOut = new ForegroundOutput(sensor);
+        fgOut.init();
+        BackgroundOutput bgOut = new BackgroundOutput(sensor);
+        bgOut.init();
+        AlarmOutput alarmOut = new AlarmOutput(sensor);
+        alarmOut.init();
+        LocationOutput locOut = new LocationOutput(sensor);
+        locOut.init();
+
+        List<Long> fgTimes = new CopyOnWriteArrayList<>();
+        List<Long> bgTimes = new CopyOnWriteArrayList<>();
+        List<Long> alarmTimes = new CopyOnWriteArrayList<>();
+        List<Double> locTimes = new CopyOnWriteArrayList<>();
+        fgOut.registerListener(e -> { if (e instanceof DataEvent de) fgTimes.add(de.getRecords()[0].getLongValue(0)); });
+        bgOut.registerListener(e -> { if (e instanceof DataEvent de) bgTimes.add(de.getRecords()[0].getLongValue(0)); });
+        alarmOut.registerListener(e -> { if (e instanceof DataEvent de) alarmTimes.add(de.getRecords()[0].getLongValue(0)); });
+        locOut.registerListener(e -> { if (e instanceof DataEvent de) locTimes.add(de.getRecords()[0].getDoubleValue(0)); });
+
+        RADHelper radHelper = new RADHelper();
+        String driftedXml = buildRs350N42XmlWithTimestamp(true, true, true, "PT2.0S", "2022-05-17T01:44:41Z");
+        RS350Message driftedMsg = new RS350Message(radHelper.getRadInstrumentData(driftedXml));
+        long beforeSec = System.currentTimeMillis() / 1000L;
+        fgOut.onNewMessage(driftedMsg);
+        bgOut.onNewMessage(driftedMsg);
+        alarmOut.onNewMessage(driftedMsg);
+        locOut.onNewMessage(driftedMsg);
+        long afterSec = System.currentTimeMillis() / 1000L;
+
+        assertTrue("ForegroundOutput must substitute server UTC for drifted 2022 RTC",
+                fgTimes.get(0) >= beforeSec - 1 && fgTimes.get(0) <= afterSec + 1);
+        assertTrue("BackgroundOutput must substitute server UTC for drifted 2022 RTC",
+                bgTimes.get(0) >= beforeSec - 1 && bgTimes.get(0) <= afterSec + 1);
+        assertTrue("AlarmOutput must substitute server UTC for drifted 2022 RTC",
+                alarmTimes.get(0) >= beforeSec - 1 && alarmTimes.get(0) <= afterSec + 1);
+        assertTrue("LocationOutput must substitute server UTC for drifted 2022 RTC",
+                locTimes.get(0) >= beforeSec - 1.0 && locTimes.get(0) <= afterSec + 1.0);
+
+        Instant recentInstant = Instant.now().minusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        String syncedXml = buildRs350N42XmlWithTimestamp(false, true, false, "PT1.0S", recentInstant.toString());
+        RS350Message syncedMsg = new RS350Message(radHelper.getRadInstrumentData(syncedXml));
+        fgOut.onNewMessage(syncedMsg);
+        assertEquals("In-tolerance device RTC timestamp must be preserved verbatim",
+                recentInstant.getEpochSecond(), fgTimes.get(1).longValue());
+    }
+
+    @Test
+    public void rs350MessageDefensivelyHandlesPartialHardwareFramesWithoutThrowing() {
+        String minimalXml = "<RadInstrumentData xmlns=\"http://physics.nist.gov/N42/2011/N42\">"
+                + "<RadInstrumentInformation id=\"Info-1\">"
+                + "<RadInstrumentManufacturerName>Radiation Solutions Inc.</RadInstrumentManufacturerName>"
+                + "<RadInstrumentIdentifier>TEST-01</RadInstrumentIdentifier>"
+                + "<RadInstrumentModelName>RS-350</RadInstrumentModelName>"
+                + "<RadInstrumentClassCode>Backpack</RadInstrumentClassCode>"
+                + "</RadInstrumentInformation>"
+                + "<RadMeasurement id=\"M-1\">"
+                + "<MeasurementClassCode>Foreground</MeasurementClassCode>"
+                + "<StartDateTime>2022-05-17T01:44:41Z</StartDateTime>"
+                + "<RealTimeDuration>PT1.0S</RealTimeDuration>"
+                + "<GrossCounts id=\"GC-1\"><CountData>512</CountData></GrossCounts>"
+                + "</RadMeasurement>"
+                + "</RadInstrumentData>";
+
+        RS350Message parsed = new RS350Message(new RADHelper().getRadInstrumentData(minimalXml));
+        assertEquals("TEST-01", parsed.getRs350InstrumentInformation().getIdentifier());
+        assertEquals(512.0, parsed.getRs350ForegroundMeasurement().getGammaGrossCount(), 0.001);
+        assertEquals(0.0, parsed.getRs350ForegroundMeasurement().getNeutronGrossCount(), 0.001);
+        assertEquals(0.0, parsed.getRs350ForegroundMeasurement().getDoseRate(), 0.001);
+        assertTrue(parsed.getRs350ForegroundMeasurement().getLinEnCalSpectrum().isEmpty());
+    }
+
     private <T extends Closeable> T track(T closeable) {
         resources.add(closeable);
         return closeable;
@@ -350,8 +512,84 @@ public class RS350ProtocolReplayAndLifecycleTest {
         out.write(ETX);
     }
 
+    private static void writeUtf16StxEtxFrame(OutputStream out, String payload, java.nio.charset.Charset charset)
+            throws IOException {
+        out.write("\u0002".getBytes(charset));
+        out.write(payload.getBytes(charset));
+        out.write("\u0003".getBytes(charset));
+    }
+
+    private static String buildPhysicalRs350BenchFrameXml(String startDateTimeIso) {
+        return "<?xml version=\"1.0\"?>\r\n"
+                + "<?xml-model href=\"http://physics.nist.gov/N42/2011/schematron/n42.sch\" "
+                + "type=\"application/xml\" schematypens=\"http://purl.oclc.org/dsdl/schematron\"?>\r\n"
+                + "<RadInstrumentData xmlns=\"http://physics.nist.gov/N42/2011/N42\" "
+                + "n42DocUUID=\"855A5F9F-DA60-8480-91A1-CE549148F6D3\">\r\n"
+                + "  <RadInstrumentInformation id=\"ID_1\">\r\n"
+                + "    <RadInstrumentManufacturerName>Radiation Solutions Inc.</RadInstrumentManufacturerName>\r\n"
+                + "    <RadInstrumentIdentifier>TEST-BENCH</RadInstrumentIdentifier>\r\n"
+                + "    <RadInstrumentModelName>RS-350</RadInstrumentModelName>\r\n"
+                + "    <RadInstrumentClassCode>Backpack</RadInstrumentClassCode>\r\n"
+                + "    <RadInstrumentCharacteristics>\r\n"
+                + "      <Characteristic><CharacteristicName>RsiDeviceName</CharacteristicName>"
+                + "<CharacteristicValue>RS-350</CharacteristicValue><CharacteristicValueUnits>unit-less</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>string</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "      <Characteristic><CharacteristicName>Battery Charge</CharacteristicName>"
+                + "<CharacteristicValue>100</CharacteristicValue><CharacteristicValueUnits>%</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>decimal</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "    </RadInstrumentCharacteristics>\r\n"
+                + "  </RadInstrumentInformation>\r\n"
+                + "  <RadItemInformation id=\"ITINF_1\">\r\n"
+                + "    <RadItemCharacteristics>\r\n"
+                + "      <Characteristic><CharacteristicName>RsiScanMode</CharacteristicName>"
+                + "<CharacteristicValue>Auto</CharacteristicValue><CharacteristicValueUnits>unit-less</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>string</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "      <Characteristic><CharacteristicName>RsiScanNumber</CharacteristicName>"
+                + "<CharacteristicValue>0</CharacteristicValue><CharacteristicValueUnits>unit-less</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>nonNegativeInteger</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "      <Characteristic><CharacteristicName>RsiScanTimeoutNumber</CharacteristicName>"
+                + "<CharacteristicValue>0</CharacteristicValue><CharacteristicValueUnits>unit-less</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>nonNegativeInteger</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "      <Characteristic><CharacteristicName>RsiAnalysisEnabled</CharacteristicName>"
+                + "<CharacteristicValue>1</CharacteristicValue><CharacteristicValueUnits>unit-less</CharacteristicValueUnits>"
+                + "<CharacteristicValueDataClassCode>nonNegativeInteger</CharacteristicValueDataClassCode></Characteristic>\r\n"
+                + "    </RadItemCharacteristics>\r\n"
+                + "  </RadItemInformation>\r\n"
+                + "  <EnergyCalibration id=\"LinEnCal\"><CoefficientValues>0.000 3.000 0.000</CoefficientValues></EnergyCalibration>\r\n"
+                + "  <EnergyCalibration id=\"CmpEnCal\"><CoefficientValues>0.000 0.000 0.046</CoefficientValues></EnergyCalibration>\r\n"
+                + "  <RadMeasurement id=\"M-1\">\r\n"
+                + "    <MeasurementClassCode>Foreground</MeasurementClassCode>\r\n"
+                + "    <StartDateTime>" + startDateTimeIso + "</StartDateTime>\r\n"
+                + "    <RealTimeDuration>PT0.99989S</RealTimeDuration>\r\n"
+                + "    <Spectrum id=\"Spectrum-M-1-VD1\" energyCalibrationReference=\"LinEnCal\">\r\n"
+                + "      <LiveTimeDuration>PT0.99989S</LiveTimeDuration>\r\n"
+                + "      <ChannelData compressionCode=\"CountedZeroes\">0 5 1 3 3 2 1</ChannelData>\r\n"
+                + "    </Spectrum>\r\n"
+                + "    <Spectrum id=\"SpectrumCompr-M-1-VD1\" energyCalibrationReference=\"CmpEnCal\">\r\n"
+                + "      <LiveTimeDuration>PT0.99989S</LiveTimeDuration>\r\n"
+                + "      <ChannelData compressionCode=\"CountedZeroes\">0 19 1 0 1</ChannelData>\r\n"
+                + "    </Spectrum>\r\n"
+                + "    <GrossCounts id=\"GC-M-1-VD1\"><LiveTimeDuration>PT0.99989S</LiveTimeDuration><CountData>479</CountData></GrossCounts>\r\n"
+                + "    <GrossCounts id=\"GC-M-1-VD1N\"><LiveTimeDuration>PT1.00000S</LiveTimeDuration><CountData>0</CountData></GrossCounts>\r\n"
+                + "    <DoseRate id=\"DR-M-1-VD1\"><DoseRateValue units=\"uSv/h\">0.0352888</DoseRateValue></DoseRate>\r\n"
+                + "    <RadInstrumentState radInstrumentInformationReference=\"ID_1\">\r\n"
+                + "      <Fault><FaultCodeValue>0100010000000091</FaultCodeValue>"
+                + "<FaultDescription>Stabilization Timeout</FaultDescription>"
+                + "<FaultSeverityCode>Warning</FaultSeverityCode></Fault>\r\n"
+                + "    </RadInstrumentState>\r\n"
+                + "  </RadMeasurement>\r\n"
+                + "</RadInstrumentData>\r\n";
+    }
+
     private static String buildRs350N42Xml(boolean includeBackground, boolean includeForeground,
                                            boolean includeAlarm, String derivedDuration) {
+        return buildRs350N42XmlWithTimestamp(includeBackground, includeForeground, includeAlarm,
+                derivedDuration, "2026-10-18T12:00:05Z");
+    }
+
+    private static String buildRs350N42XmlWithTimestamp(boolean includeBackground, boolean includeForeground,
+                                                        boolean includeAlarm, String derivedDuration,
+                                                        String timestampIso) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<RadInstrumentData xmlns=\"http://physics.nist.gov/N42/2011/N42\" n42DocUUID=\"11111111-2222-4333-8444-555555555555\">\n");
@@ -421,7 +659,7 @@ public class RS350ProtocolReplayAndLifecycleTest {
         if (includeBackground) {
             sb.append("  <RadMeasurement id=\"BG-1\">\n");
             sb.append("    <MeasurementClassCode>Background</MeasurementClassCode>\n");
-            sb.append("    <StartDateTime>2026-10-18T12:00:00Z</StartDateTime>\n");
+            sb.append("    <StartDateTime>").append(timestampIso).append("</StartDateTime>\n");
             sb.append("    <RealTimeDuration>PT30.0S</RealTimeDuration>\n");
             sb.append("    <Spectrum id=\"BG-S1\" radDetectorInformationReference=\"DetGamma\" energyCalibrationReference=\"LinEnCal\">\n");
             sb.append("      <LiveTimeDuration>PT29.8S</LiveTimeDuration>\n");
@@ -445,7 +683,7 @@ public class RS350ProtocolReplayAndLifecycleTest {
         if (includeForeground) {
             sb.append("  <RadMeasurement id=\"FG-1\">\n");
             sb.append("    <MeasurementClassCode>Foreground</MeasurementClassCode>\n");
-            sb.append("    <StartDateTime>2026-10-18T12:00:05Z</StartDateTime>\n");
+            sb.append("    <StartDateTime>").append(timestampIso).append("</StartDateTime>\n");
             sb.append("    <RealTimeDuration>PT1.0S</RealTimeDuration>\n");
             sb.append("    <Spectrum id=\"FG-S1\" radDetectorInformationReference=\"DetGamma\" energyCalibrationReference=\"LinEnCal\">\n");
             sb.append("      <LiveTimeDuration>PT0.98S</LiveTimeDuration>\n");
@@ -482,7 +720,7 @@ public class RS350ProtocolReplayAndLifecycleTest {
             sb.append("  <DerivedData id=\"DD-1\">\n");
             sb.append("    <Remark>RS350 Gamma Alert</Remark>\n");
             sb.append("    <MeasurementClassCode>Foreground</MeasurementClassCode>\n");
-            sb.append("    <StartDateTime>2026-10-18T12:00:05Z</StartDateTime>\n");
+            sb.append("    <StartDateTime>").append(timestampIso).append("</StartDateTime>\n");
             sb.append("    <RealTimeDuration>").append(derivedDuration).append("</RealTimeDuration>\n");
             sb.append("  </DerivedData>\n");
             sb.append("  <AnalysisResults id=\"AR-1\">\n");

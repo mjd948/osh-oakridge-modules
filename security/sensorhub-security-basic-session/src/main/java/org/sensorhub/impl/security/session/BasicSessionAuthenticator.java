@@ -78,7 +78,7 @@ import org.slf4j.Logger;
  *   <li>Local PBKDF2 username + password sign-in (offline &amp; phone-free facility ready) with rate limiting</li>
  *   <li>Built-in FIDO2 / WebAuthn Passkeys &amp; Hardware Security Keys (Conditional UI + modal + self-service CRUD)</li>
  *   <li>Optional OpenID Connect (OIDC + PKCE) corporate SSO with automatic local offline fallback</li>
- *   <li>Optional verified Zero Trust tunnel header SSO ({@code X-Octelium-User} + shared secret)</li>
+ *   <li>Optional verified Zero Trust tunnel / Authentik forward-auth header SSO ({@code X-Authentik-Username} + shared secret)</li>
  *   <li>Scoped {@code Bearer oscar_fed_...} federation service tokens for remote nodes</li>
  *   <li>Self-service account/passkey APIs and Administrator Users &amp; Access REST management</li>
  * </ul>
@@ -347,31 +347,41 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 }
 
                 String sessionSubpath = extractSessionApiSubpath(path);
-                if (sessionSubpath != null) {
-                    handleSessionApi(request, response, activeSession, sessionSubpath);
-                    return Authentication.SEND_CONTINUE;
-                }
-
                 UserProfileRecord profile = identityStore.getProfile(username);
                 if (profile != null && profile.mustChangePassword) {
-                    if (acceptsHtml(request) && "GET".equalsIgnoreCase(request.getMethod())) {
-                        String target = buildContinueFromRequest(request);
-                        String changeUrl = LOGIN_PASSWORD_CHANGE_PATH + "?continue="
-                                + URLEncoder.encode(redirectTarget(target), StandardCharsets.UTF_8);
-                        response.sendRedirect(response.encodeRedirectURL(changeUrl));
+                    boolean allowedWhileMustChange = sessionSubpath != null
+                            && (("".equals(sessionSubpath) && "GET".equalsIgnoreCase(request.getMethod()))
+                                    || ("/account/password".equals(sessionSubpath)
+                                            && "POST".equalsIgnoreCase(request.getMethod())));
+                    if (!allowedWhileMustChange) {
+                        if (sessionSubpath == null && acceptsHtml(request)
+                                && "GET".equalsIgnoreCase(request.getMethod())) {
+                            String target = buildContinueFromRequest(request);
+                            String changeUrl = LOGIN_PASSWORD_CHANGE_PATH + "?continue="
+                                    + URLEncoder.encode(redirectTarget(target), StandardCharsets.UTF_8);
+                            response.sendRedirect(response.encodeRedirectURL(changeUrl));
+                            return Authentication.SEND_CONTINUE;
+                        }
+                        sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
+                                "Password change required before accessing OSCAR resources.");
                         return Authentication.SEND_CONTINUE;
                     }
-                    sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
-                            "Password change required before accessing OSCAR resources.");
+                }
+
+                if (sessionSubpath != null) {
+                    handleSessionApi(request, response, activeSession, sessionSubpath);
                     return Authentication.SEND_CONTINUE;
                 }
 
                 return new UserAuthentication(AUTH_METHOD, withoutCredentials(username));
             }
 
-            // 3. Trusted Zero Trust Tunnel Identity Header SSO (Octelium)
+            // 3. Trusted Zero Trust Tunnel / Forward-Auth Identity Header SSO (e.g., Authentik via Caddy)
             TunnelAuthResult tunnelAuth = authenticateTrustedTunnel(request, response);
             if (tunnelAuth != null) {
+                if (tunnelAuth.authentication() == Authentication.SEND_FAILURE) {
+                    return Authentication.SEND_FAILURE;
+                }
                 String sessionSubpath = extractSessionApiSubpath(path);
                 if (sessionSubpath != null) {
                     PersistedSession created = tunnelAuth.session() != null
@@ -449,9 +459,9 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return Authentication.SEND_FAILURE;
         }
         String rawToken = authHeader.substring(7).trim();
-        // Upstream Zero-Trust ingress proxies (e.g., Octelium WORKLOAD access tokens, Istio, or
+        // Upstream Zero-Trust ingress proxies (e.g., Caddy + Authentik forward-auth, Istio, or
         // Cloudflare Access) validate their own edge JWT in Authorization: Bearer and forward the
-        // header upstream alongside OSCAR_SESSION cookies or X-Oscar-Tunnel-Secret / X-Octelium-User.
+        // header upstream alongside OSCAR_SESSION cookies or X-Oscar-Tunnel-Secret / X-Authentik-Username.
         // Only oscar_fed_* tokens are OSCAR Federation Service Tokens; non-oscar_fed_ Bearer headers
         // fall through to session-cookie / trusted-tunnel verification (and still fail 401 if neither
         // is valid), whereas any oscar_fed_* token fails closed immediately on revocation or expiry.
@@ -469,7 +479,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
 
     private record TunnelAuthResult(Authentication authentication, PersistedSession session) {}
 
-    private TunnelAuthResult authenticateTrustedTunnel(HttpServletRequest request, HttpServletResponse response) {
+    private TunnelAuthResult authenticateTrustedTunnel(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
         if (!config.trustedTunnelSsoEnabled)
             return null;
         String sharedSecret = config.trustedTunnelSharedSecret;
@@ -484,15 +495,29 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         }
 
         String headerName = (config.trustedTunnelUserHeader == null || config.trustedTunnelUserHeader.isBlank())
-                ? "X-Octelium-User"
+                ? "X-Authentik-Username"
                 : config.trustedTunnelUserHeader.trim();
         String rawTunnelUser = request.getHeader(headerName);
         if (rawTunnelUser == null || rawTunnelUser.isBlank())
             return null;
 
-        String username = OidcClientHelper.sanitizeOidcUsername(rawTunnelUser);
+        String sanitizedUser = OidcClientHelper.sanitizeOidcUsername(rawTunnelUser);
+        String username;
+        try {
+            username = identityStore.resolveExternalSsoUsernameOrRejectCollision(sanitizedUser);
+        } catch (OscarIdentityStore.LocalAccountCollisionException collision) {
+            log.warn("Rejected Trusted Tunnel SSO collision onto local account '{}': {}",
+                    sanitizedUser, collision.getMessage());
+            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, collision.getMessage());
+            return new TunnelAuthResult(Authentication.SEND_FAILURE, null);
+        } catch (SecurityException se) {
+            log.warn("Rejected Trusted Tunnel SSO identity '{}': {}", sanitizedUser, se.getMessage());
+            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
+            return new TunnelAuthResult(Authentication.SEND_FAILURE, null);
+        }
+
         String groupsHeaderName = (config.trustedTunnelGroupsHeader == null || config.trustedTunnelGroupsHeader.isBlank())
-                ? "X-Octelium-Groups"
+                ? "X-Authentik-Groups"
                 : config.trustedTunnelGroupsHeader.trim();
         List<String> tunnelGroups = OidcClientHelper.parseTunnelGroupsHeader(request.getHeader(groupsHeaderName));
 
@@ -503,12 +528,15 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                     && OscarIdentityStore.ROLE_VIEWER.equals(mappedRole)) {
                 return null;
             }
-            identityStore.provisionOrSyncExternalUser(username, rawTunnelUser.trim(), mappedRole, "tunnel");
+            UserProfileRecord synced = identityStore.provisionOrSyncExternalUser(
+                    username, rawTunnelUser.trim(), mappedRole, "tunnel");
+            username = synced.userId;
         } else if (securityManager.getUserInfo(username) == null) {
             if (!config.trustedTunnelAutoProvisionViewer)
                 return null;
-            identityStore.provisionOrSyncExternalUser(
+            UserProfileRecord synced = identityStore.provisionOrSyncExternalUser(
                     username, rawTunnelUser.trim(), OscarIdentityStore.ROLE_VIEWER, "tunnel");
+            username = synced.userId;
         }
         if (!identityStore.isUserActive(username))
             return null;
@@ -543,7 +571,19 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return Authentication.SEND_FAILURE;
         }
 
-        String username = identityStore.resolveUsername(credentials.substring(0, separator));
+        String rawUsername = credentials.substring(0, separator);
+        if (OscarIdentityStore.isFederationServiceUser(rawUsername)) {
+            log.warn("Rejected HTTP Basic authentication for internal federation service user '{}'", rawUsername);
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            return Authentication.SEND_FAILURE;
+        }
+
+        String username = identityStore.resolveUsername(rawUsername);
+        if (OscarIdentityStore.isFederationServiceUser(username)) {
+            log.warn("Rejected HTTP Basic authentication for internal federation service user '{}'", username);
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            return Authentication.SEND_FAILURE;
+        }
         String password = credentials.substring(separator + 1);
         String remoteIp = clientIp(request);
 
@@ -558,6 +598,14 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             identityStore.recordAuthFailure(remoteIp, username);
             log.warn("Failed Basic authentication for user '{}'", username);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+            return Authentication.SEND_FAILURE;
+        }
+
+        UserProfileRecord profile = identityStore.getProfile(username);
+        if (profile != null && profile.mustChangePassword) {
+            verifiedBasicAuthCache.remove(username);
+            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
+                    "Password change required before accessing OSCAR resources.");
             return Authentication.SEND_FAILURE;
         }
 
@@ -578,10 +626,10 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
      * account disable, or rate-limit lockout.
      */
     private LocalVerifyOutcome verifyBasicCredentialsWithCache(String username, String password, HttpServletRequest request) {
-        if (username == null || password == null)
+        if (username == null || password == null || OscarIdentityStore.isFederationServiceUser(username))
             return LocalVerifyOutcome.FAILED;
         UserProfileRecord profile = identityStore.getProfile(username);
-        if (profile != null && !profile.enabled) {
+        if (profile != null && (!profile.enabled || OscarIdentityStore.isExternalSsoAuthSource(profile.authSource))) {
             verifiedBasicAuthCache.remove(username);
             return LocalVerifyOutcome.FAILED;
         }
@@ -590,7 +638,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         String storedHash = user != null ? user.getPassword() : null;
         long now = basicAuthClock.getAsLong();
 
-        if (storedHash != null && basicAuthCacheTtlMs > 0L) {
+        if (storedHash != null && basicAuthCacheTtlMs > 0L
+                && (profile == null || !profile.mustChangePassword)) {
             CachedBasicAuth cached = verifiedBasicAuthCache.get(username);
             if (cached != null) {
                 byte[] expectedDigest = computeBasicAuthCacheDigest(username, storedHash, password);
@@ -613,12 +662,15 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return LocalVerifyOutcome.FAILED;
         }
 
-        if (storedHash != null && basicAuthCacheTtlMs > 0L) {
+        IUserInfo refreshedUser = securityManager != null ? securityManager.getUserInfo(username) : user;
+        String effectiveHash = refreshedUser != null ? refreshedUser.getPassword() : storedHash;
+        if (effectiveHash != null && basicAuthCacheTtlMs > 0L
+                && (profile == null || !profile.mustChangePassword)) {
             putBasicAuthCacheEntry(
                     username,
                     new CachedBasicAuth(
-                            computeBasicAuthCacheDigest(username, storedHash, password),
-                            storedHash,
+                            computeBasicAuthCacheDigest(username, effectiveHash, password),
+                            effectiveHash,
                             now + basicAuthCacheTtlMs),
                     now);
         }
@@ -680,22 +732,28 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
     }
 
     private boolean verifyLocalCredentials(String username, String password, HttpServletRequest request) {
-        if (username == null || password == null)
+        if (username == null || username.isBlank() || password == null || password.isEmpty())
+            return false;
+        if (OscarIdentityStore.isFederationServiceUser(username))
             return false;
         UserProfileRecord profile = identityStore.getProfile(username);
-        if (profile != null && !profile.enabled)
+        if (profile != null && (!profile.enabled || OscarIdentityStore.isExternalSsoAuthSource(profile.authSource)))
             return false;
 
-        if (_loginService != null) {
-            UserIdentity jettyIdentity = login(username, password, request);
-            if (jettyIdentity != null)
-                return true;
-        }
-
+        // Authenticate strictly against BasicSecurityRealm + PasswordHasher; never delegate password
+        // logins through OshLoginService's client-certificate/DN login path.
         IUserInfo user = securityManager != null ? securityManager.getUserInfo(username) : null;
-        if (user == null || user.getPassword() == null)
+        if (user == null || user.getPassword() == null || user.getPassword().isEmpty())
             return false;
-        return PasswordHasher.verifyPassword(user.getPassword(), password);
+
+        String storedHash = user.getPassword();
+        if (!PasswordHasher.verifyPassword(storedHash, password))
+            return false;
+
+        if (PasswordHasher.needsRehash(storedHash)) {
+            identityStore.upgradePasswordHashIfNeeded(username, password);
+        }
+        return true;
     }
 
     // -------------------------------------------------------------------------
@@ -739,11 +797,16 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         boolean keepSignedIn = allowKeepSignedIn && !"false".equalsIgnoreCase(request.getParameter("keepSignedIn"))
                 && (request.getParameter("keepSignedIn") != null || request.getParameter("keepSignedInPresent") == null);
 
-        if (username == null || password == null || username.length() > 256 || password.length() > 4096) {
+        if (username == null || password == null || username.length() > 256 || password.length() > 4096
+                || OscarIdentityStore.isFederationServiceUser(username)) {
             renderLogin(response, true, null, redirectTarget, lang);
             return;
         }
         username = identityStore.resolveUsername(username);
+        if (OscarIdentityStore.isFederationServiceUser(username)) {
+            renderLogin(response, true, null, redirectTarget, lang);
+            return;
+        }
 
         String remoteIp = clientIp(request);
         if (identityStore.isRateLimited(remoteIp, username)) {
@@ -780,8 +843,16 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         String lang = resolveLoginLanguage(request);
         LoginCopy copy = LoginCopy.forLanguage(lang);
 
+        UserProfileRecord profile = identityStore.getProfile(username);
+        if (profile != null && OscarIdentityStore.isExternalSsoAuthSource(profile.authSource)) {
+            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
+                    "Local password changes are disabled for external SSO accounts.");
+            return;
+        }
+        boolean requireCurrentPassword = (profile == null || !profile.mustChangePassword);
+
         if ("GET".equalsIgnoreCase(request.getMethod())) {
-            renderPasswordChange(response, false, null, redirectTarget, copy);
+            renderPasswordChange(response, HttpServletResponse.SC_OK, null, redirectTarget, copy, requireCurrentPassword);
             return;
         }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
@@ -789,18 +860,29 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return;
         }
 
+        if (!requireSameOrigin(request, response, false, true)) {
+            return;
+        }
+
+        String currentPassword = request.getParameter("currentPassword");
         String newPassword = request.getParameter("newPassword");
         String confirmPassword = request.getParameter("confirmPassword");
         if (newPassword == null || !newPassword.equals(confirmPassword)) {
-            renderPasswordChange(response, true, copy.passwordMismatch, redirectTarget, copy);
+            renderPasswordChange(response, HttpServletResponse.SC_BAD_REQUEST, copy.passwordMismatch,
+                    redirectTarget, copy, requireCurrentPassword);
             return;
         }
         try {
             String currentToken = readSessionCookie(request);
-            identityStore.completeForcedPasswordChange(username, newPassword, currentToken);
+            identityStore.completeForcedPasswordChange(username, currentPassword, newPassword, currentToken);
+            verifiedBasicAuthCache.remove(username);
             response.sendRedirect(response.encodeRedirectURL(redirectTarget));
+        } catch (SecurityException e) {
+            renderPasswordChange(response, HttpServletResponse.SC_FORBIDDEN, e.getMessage(),
+                    redirectTarget, copy, requireCurrentPassword);
         } catch (IllegalArgumentException e) {
-            renderPasswordChange(response, true, e.getMessage(), redirectTarget, copy);
+            renderPasswordChange(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage(),
+                    redirectTarget, copy, requireCurrentPassword);
         }
     }
 
@@ -1096,7 +1178,9 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                     .append("<input id=\"enroll-passkey-name\" type=\"text\" maxlength=\"64\" placeholder=\"")
                     .append(escapeHtml(passkeyNamePlaceholder)).append("\">")
                     .append("<button type=\"button\" id=\"enroll-passkey-btn\" class=\"primary-btn\" data-error-msg=\"")
-                    .append(escapeHtml(copy.passkeyFailed)).append("\">")
+                    .append(escapeHtml(copy.passkeyFailed))
+                    .append("\" data-blocked-msg=\"")
+                    .append(escapeHtml(copy.passkeyBlocked)).append("\">")
                     .append(escapeHtml(passkeySetupBtn)).append("</button>")
                     .append("<p id=\"enroll-passkey-status\" class=\"error\" role=\"alert\" hidden></p>")
                     .append("<div class=\"divider\"><span>").append(escapeHtml(copy.orDivider)).append("</span></div>")
@@ -1354,9 +1438,13 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 return;
             }
 
-            identityStore.recordAuthSuccess(clientIp(request), claims.username);
-            createSession(request, response, claims.username, pending.keepSignedIn());
+            identityStore.recordAuthSuccess(clientIp(request), profile.userId);
+            createSession(request, response, profile.userId, pending.keepSignedIn());
             response.sendRedirect(response.encodeRedirectURL(pending.redirectTarget()));
+        } catch (OscarIdentityStore.LocalAccountCollisionException collision) {
+            log.warn("OIDC callback rejected due to local account collision: {}", collision.getMessage());
+            renderLoginWithStatus(response, HttpServletResponse.SC_FORBIDDEN, collision.getMessage(),
+                    pending.redirectTarget(), lang);
         } catch (Exception e) {
             log.warn("OIDC callback verification failed: {}", e.getMessage());
             renderLogin(response, true, copy.oidcUnavailable, pending.redirectTarget(), lang);
@@ -1400,7 +1488,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         }
 
         if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
-            if (!requireJsonSameOrigin(request, response))
+            boolean requireOriginProof = "/account/password".equals(subpath);
+            if (!requireSameOrigin(request, response, true, requireOriginProof))
                 return;
         }
 
@@ -1412,6 +1501,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 String newPassword = getJsonString(body, "newPassword");
                 String keepToken = readSessionCookie(request);
                 identityStore.changeOwnPassword(username, currentPassword, newPassword, keepToken);
+                verifiedBasicAuthCache.remove(username);
                 sendJson(response, HttpServletResponse.SC_OK, Map.of("updated", true));
                 return;
             }
@@ -1853,11 +1943,11 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         }
         if (body.has("trustedTunnelUserHeader")) {
             String hdr = getJsonString(body, "trustedTunnelUserHeader");
-            config.trustedTunnelUserHeader = (hdr == null || hdr.isBlank()) ? "X-Octelium-User" : hdr.trim();
+            config.trustedTunnelUserHeader = (hdr == null || hdr.isBlank()) ? "X-Authentik-Username" : hdr.trim();
         }
         if (body.has("trustedTunnelGroupsHeader")) {
             String grpHdr = getJsonString(body, "trustedTunnelGroupsHeader");
-            config.trustedTunnelGroupsHeader = (grpHdr == null || grpHdr.isBlank()) ? "X-Octelium-Groups" : grpHdr.trim();
+            config.trustedTunnelGroupsHeader = (grpHdr == null || grpHdr.isBlank()) ? "X-Authentik-Groups" : grpHdr.trim();
         }
         if (body.has("trustedTunnelSharedSecret")) {
             String sec = getJsonString(body, "trustedTunnelSharedSecret");
@@ -2038,10 +2128,13 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         policy.put("externalIdentityConsoleUrl",
                 config.externalIdentityConsoleUrl == null ? "" : config.externalIdentityConsoleUrl);
         policy.put("trustedTunnelSsoEnabled", config.trustedTunnelSsoEnabled);
-        policy.put("trustedTunnelUserHeader", config.trustedTunnelUserHeader);
+        policy.put("trustedTunnelUserHeader",
+                (config.trustedTunnelUserHeader == null || config.trustedTunnelUserHeader.isBlank())
+                        ? "X-Authentik-Username"
+                        : config.trustedTunnelUserHeader);
         policy.put("trustedTunnelGroupsHeader",
                 (config.trustedTunnelGroupsHeader == null || config.trustedTunnelGroupsHeader.isBlank())
-                        ? "X-Octelium-Groups"
+                        ? "X-Authentik-Groups"
                         : config.trustedTunnelGroupsHeader);
         policy.put("trustedTunnelHasSharedSecret",
                 config.trustedTunnelSharedSecret != null && config.trustedTunnelSharedSecret.length() >= 16);
@@ -2179,9 +2272,23 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                              String customError,
                              String redirectTarget,
                              String lang) throws IOException {
+        renderLoginWithStatus(
+                response,
+                failed ? HttpServletResponse.SC_UNAUTHORIZED : HttpServletResponse.SC_OK,
+                failed ? (customError != null ? customError : LoginCopy.forLanguage(lang).error) : null,
+                redirectTarget,
+                lang);
+    }
+
+    private void renderLoginWithStatus(HttpServletResponse response,
+                                       int statusCode,
+                                       String errorText,
+                                       String redirectTarget,
+                                       String lang) throws IOException {
         LoginCopy copy = LoginCopy.forLanguage(lang);
-        String errText = customError != null ? customError : copy.error;
-        String error = failed ? "<p class=\"error\" role=\"alert\">" + escapeHtml(errText) + "</p>" : "";
+        String error = (errorText != null && !errorText.isBlank())
+                ? "<p class=\"error\" role=\"alert\">" + escapeHtml(errorText) + "</p>"
+                : "";
         String continueInput = "<input type=\"hidden\" name=\"continue\" value=\""
                 + escapeHtml(redirectTarget) + "\">";
         String langInput = "<input type=\"hidden\" name=\"lang\" value=\""
@@ -2200,7 +2307,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + "<div class=\"divider\"><span>" + escapeHtml(copy.orDivider) + "</span></div>"
                 + "<button type=\"button\" id=\"passkey-signin-btn\" class=\"secondary-btn\""
                 + " data-unknown-msg=\"" + escapeHtml(copy.passkeyUnknown) + "\""
-                + " data-error-msg=\"" + escapeHtml(copy.passkeyFailed) + "\">"
+                + " data-error-msg=\"" + escapeHtml(copy.passkeyFailed) + "\""
+                + " data-blocked-msg=\"" + escapeHtml(copy.passkeyBlocked) + "\">"
                 + escapeHtml(copy.passkeySignIn) + "</button>"
                 + "<p id=\"passkey-status\" class=\"error\" role=\"alert\" hidden></p>"
                 + "</div>";
@@ -2277,7 +2385,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + "<script src=\"" + LOGIN_JS_PATH + "\" defer></script></main></body></html>";
 
         byte[] body = page.getBytes(StandardCharsets.UTF_8);
-        response.setStatus(failed ? HttpServletResponse.SC_UNAUTHORIZED : HttpServletResponse.SC_OK);
+        response.setStatus(statusCode);
         response.setContentType("text/html; charset=UTF-8");
         response.setContentLength(body.length);
         response.setHeader("Cache-Control", "no-store");
@@ -2287,13 +2395,20 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
     }
 
     private void renderPasswordChange(HttpServletResponse response,
-                                      boolean failed,
+                                      int statusCode,
                                       String errorMsg,
                                       String redirectTarget,
-                                      LoginCopy copy) throws IOException {
-        String error = (failed && errorMsg != null)
+                                      LoginCopy copy,
+                                      boolean requireCurrentPassword) throws IOException {
+        String error = (errorMsg != null && !errorMsg.isBlank())
                 ? "<p class=\"error\" role=\"alert\">" + escapeHtml(errorMsg) + "</p>"
                 : "";
+        String currentPasswordHtml = requireCurrentPassword
+                ? "<label for=\"current-password\">" + escapeHtml(copy.currentPasswordLabel) + "</label>"
+                + "<input id=\"current-password\" name=\"currentPassword\" type=\"password\" required maxlength=\"4096\""
+                + " autocomplete=\"current-password\" spellcheck=\"false\" autocorrect=\"off\" autocapitalize=\"none\" autofocus>"
+                : "";
+        String newPasswordAutofocus = requireCurrentPassword ? "" : " autofocus";
         String page = "<!doctype html><html lang=\"" + escapeHtml(copy.lang) + "\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>" + escapeHtml(copy.changePasswordTitle) + "</title><style>"
@@ -2311,10 +2426,11 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + error
                 + "<form method=\"post\" action=\"" + LOGIN_PASSWORD_CHANGE_PATH + "\">"
                 + "<input type=\"hidden\" name=\"continue\" value=\"" + escapeHtml(redirectTarget) + "\">"
+                + currentPasswordHtml
                 + "<label for=\"new-password\">" + escapeHtml(copy.newPasswordLabel) + "</label>"
                 + "<div class=\"pw-wrap\">"
                 + "<input id=\"new-password\" name=\"newPassword\" type=\"password\" required minlength=\"14\" maxlength=\"512\""
-                + " autocomplete=\"new-password\" spellcheck=\"false\" autocorrect=\"off\" autocapitalize=\"none\" autofocus>"
+                + " autocomplete=\"new-password\" spellcheck=\"false\" autocorrect=\"off\" autocapitalize=\"none\"" + newPasswordAutofocus + ">"
                 + "<button type=\"button\" id=\"toggle-new-password\" class=\"pw-toggle\" aria-controls=\"new-password\""
                 + " aria-pressed=\"false\" data-show-label=\"" + escapeHtml(copy.showPassword) + "\""
                 + " data-hide-label=\"" + escapeHtml(copy.hidePassword) + "\" hidden>" + escapeHtml(copy.showPassword) + "</button>"
@@ -2326,7 +2442,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + "<script src=\"" + LOGIN_JS_PATH + "\" defer></script></main></body></html>";
 
         byte[] body = page.getBytes(StandardCharsets.UTF_8);
-        response.setStatus(failed ? HttpServletResponse.SC_BAD_REQUEST : HttpServletResponse.SC_OK);
+        response.setStatus(statusCode);
         response.setContentType("text/html; charset=UTF-8");
         response.setContentLength(body.length);
         response.setHeader("Cache-Control", "no-store");
@@ -2515,26 +2631,93 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         return proto + "://" + host;
     }
 
+    private Set<String> resolveStrictSameOrigins(HttpServletRequest request) {
+        Set<String> origins = new LinkedHashSet<>();
+        origins.add(buildExternalOrigin(request));
+        if (!secureCookie) {
+            origins.add("http://localhost:8282");
+            origins.add("http://localhost:3000");
+        }
+        return origins;
+    }
+
+    private static String extractOriginFromUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank())
+            return null;
+        try {
+            java.net.URI uri = java.net.URI.create(rawUrl.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isBlank())
+                return null;
+            int port = uri.getPort();
+            boolean defaultPort = port < 0
+                    || ("https".equalsIgnoreCase(scheme) && port == 443)
+                    || ("http".equalsIgnoreCase(scheme) && port == 80);
+            String hostPart = host.contains(":") ? "[" + host + "]" : host;
+            return scheme.toLowerCase(Locale.ROOT) + "://" + hostPart.toLowerCase(Locale.ROOT)
+                    + (defaultPort ? "" : ":" + port);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     private boolean requireJsonSameOrigin(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String contentType = request.getHeader("Content-Type");
-        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
-            sendJsonError(response, HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE,
-                    "Content-Type must be application/json");
-            return false;
+        return requireSameOrigin(request, response, true, false);
+    }
+
+    private boolean requireSameOrigin(HttpServletRequest request,
+                                      HttpServletResponse response,
+                                      boolean requireJsonContentType,
+                                      boolean requireExplicitOriginProof) throws IOException {
+        if (requireJsonContentType) {
+            String contentType = request.getHeader("Content-Type");
+            if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
+                sendJsonError(response, HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE,
+                        "Content-Type must be application/json");
+                return false;
+            }
         }
         String secFetchSite = request.getHeader("Sec-Fetch-Site");
-        if (secFetchSite != null && !"same-origin".equalsIgnoreCase(secFetchSite)
-                && !"none".equalsIgnoreCase(secFetchSite)) {
-            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, "Cross-site requests are not permitted");
-            return false;
+        boolean hasSameOriginProof = false;
+        if (secFetchSite != null && !secFetchSite.isBlank()) {
+            String trimmedSfs = secFetchSite.trim();
+            if (!"same-origin".equalsIgnoreCase(trimmedSfs) && !"none".equalsIgnoreCase(trimmedSfs)) {
+                sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, "Cross-site requests are not permitted");
+                return false;
+            }
+            if ("same-origin".equalsIgnoreCase(trimmedSfs)) {
+                hasSameOriginProof = true;
+            }
         }
+        Set<String> allowed = resolveStrictSameOrigins(request);
         String origin = request.getHeader("Origin");
-        if (origin != null && !origin.isBlank() && !"null".equalsIgnoreCase(origin)) {
-            Set<String> allowed = resolveAllowedOrigins(request, resolveRpId(request));
-            if (!allowed.contains(origin.trim())) {
+        if (origin != null) {
+            String trimmedOrigin = origin.trim();
+            if (trimmedOrigin.isEmpty() || "null".equalsIgnoreCase(trimmedOrigin)
+                    || !allowed.contains(trimmedOrigin)) {
                 sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, "Origin mismatch");
                 return false;
             }
+            hasSameOriginProof = true;
+        }
+        String referer = request.getHeader("Referer");
+        if (referer != null && !referer.isBlank()) {
+            String refererOrigin = extractOriginFromUrl(referer);
+            if (refererOrigin == null || !allowed.contains(refererOrigin)) {
+                sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, "Referer origin mismatch");
+                return false;
+            }
+            hasSameOriginProof = true;
+        }
+        String xrw = request.getHeader("X-Requested-With");
+        if (xrw != null && !xrw.isBlank()) {
+            hasSameOriginProof = true;
+        }
+        if (requireExplicitOriginProof && !hasSameOriginProof) {
+            sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
+                    "Same-origin verification header (Origin, Sec-Fetch-Site, Referer, or X-Requested-With) is required");
+            return false;
         }
         return true;
     }
@@ -2818,10 +3001,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         final String passkeySignIn;
         final String passkeyUnknown;
         final String passkeyFailed;
+        final String passkeyBlocked;
         final String ssoSignInPrefix;
         final String oidcUnavailable;
         final String changePasswordTitle;
         final String changePasswordSubtitle;
+        final String currentPasswordLabel;
         final String newPasswordLabel;
         final String confirmPasswordLabel;
         final String savePasswordButton;
@@ -2831,10 +3016,10 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         private LoginCopy(String lang, String title, String subtitle, String error, String rateLimited,
                           String username, String password, String showPassword, String hidePassword,
                           String keepSignedIn, String submit, String orDivider,
-                          String passkeySignIn, String passkeyUnknown, String passkeyFailed,
+                          String passkeySignIn, String passkeyUnknown, String passkeyFailed, String passkeyBlocked,
                           String ssoSignInPrefix, String oidcUnavailable,
                           String changePasswordTitle, String changePasswordSubtitle,
-                          String newPasswordLabel, String confirmPasswordLabel,
+                          String currentPasswordLabel, String newPasswordLabel, String confirmPasswordLabel,
                           String savePasswordButton, String passwordMismatch, String languageAria) {
             this.lang = lang;
             this.title = title;
@@ -2851,10 +3036,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             this.passkeySignIn = passkeySignIn;
             this.passkeyUnknown = passkeyUnknown;
             this.passkeyFailed = passkeyFailed;
+            this.passkeyBlocked = passkeyBlocked;
             this.ssoSignInPrefix = ssoSignInPrefix;
             this.oidcUnavailable = oidcUnavailable;
             this.changePasswordTitle = changePasswordTitle;
             this.changePasswordSubtitle = changePasswordSubtitle;
+            this.currentPasswordLabel = currentPasswordLabel;
             this.newPasswordLabel = newPasswordLabel;
             this.confirmPasswordLabel = confirmPasswordLabel;
             this.savePasswordButton = savePasswordButton;
@@ -2878,10 +3065,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 "Sign in with a passkey",
                 "This passkey is no longer registered on this OSCAR node.",
                 "Passkey sign-in could not be completed. Use your password or try again.",
+                "Your browser blocked Passkey access immediately. Check the address bar for a certificate warning icon (\u26a0\ufe0f / Not secure). On Android after installing OSCAR\u2019s Root CA certificate, open Settings \u2192 Apps \u2192 Chrome \u2192 Force stop, reopen OSCAR in a new tab until the warning disappears, and try again.",
                 "Sign in with",
                 "Organization SSO is currently unreachable. Sign in with your local OSCAR password or passkey.",
                 "Update your OSCAR password",
                 "Choose a new password (at least 14 characters) to finish signing in.",
+                "Current password",
                 "New password",
                 "Confirm new password",
                 "Save password & continue",
@@ -2904,10 +3093,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 "Iniciar sesi\u00f3n con llave de acceso (Passkey)",
                 "Esta llave de acceso ya no est\u00e1 registrada en este nodo OSCAR.",
                 "No se pudo completar el acceso con llave. Use su contrase\u00f1a o int\u00e9ntelo de nuevo.",
+                "El navegador bloque\u00f3 el acceso con Passkey de inmediato. Revise la barra de direcciones por un icono de advertencia (\u26a0\ufe0f). En Android tras instalar la CA Ra\u00edz de OSCAR, abra Ajustes \u2192 Aplicaciones \u2192 Chrome \u2192 Forzar detenci\u00f3n, abra OSCAR en una pesta\u00f1a nueva e int\u00e9ntelo de nuevo.",
                 "Iniciar sesi\u00f3n con",
                 "El inicio de sesi\u00f3n corporativo no est\u00e1 disponible. Use su contrase\u00f1a o llave local de OSCAR.",
                 "Actualizar contrase\u00f1a de OSCAR",
                 "Elija una contrase\u00f1a nueva (m\u00ednimo 14 caracteres) para continuar.",
+                "Contrase\u00f1a actual",
                 "Nueva contrase\u00f1a",
                 "Confirmar nueva contrase\u00f1a",
                 "Guardar contrase\u00f1a y continuar",
@@ -2930,10 +3121,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 "Se connecter avec une cl\u00e9 d\u2019acc\u00e8s (Passkey)",
                 "Cette cl\u00e9 d\u2019acc\u00e8s n\u2019est plus enregistr\u00e9e sur ce n\u0153ud OSCAR.",
                 "La connexion par cl\u00e9 d\u2019acc\u00e8s a \u00e9chou\u00e9. Utilisez votre mot de passe ou r\u00e9essayez.",
+                "Votre navigateur a imm\u00e9diatement bloqu\u00e9 la cl\u00e9 Passkey. V\u00e9rifiez la barre d\u2019adresse (ic\u00f4ne \u26a0\ufe0f). Sur Android apr\u00e8s l\u2019installation de la CA Racine OSCAR, ouvrez Param\u00e8tres \u2192 Applications \u2192 Chrome \u2192 Forcer l\u2019arr\u00eat, rouvrez OSCAR dans un nouvel onglet et r\u00e9essayez.",
                 "Se connecter avec",
                 "Le fournisseur SSO est inaccessible. Connectez-vous avec votre mot de passe ou cl\u00e9 locale OSCAR.",
                 "Mettre \u00e0 jour votre mot de passe OSCAR",
                 "Choisissez un nouveau mot de passe (au moins 14 caract\u00e8res) pour continuer.",
+                "Mot de passe actuel",
                 "Nouveau mot de passe",
                 "Confirmer le nouveau mot de passe",
                 "Enregistrer et continuer",
@@ -2956,10 +3149,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 "\u03a3\u03cd\u03bd\u03b4\u03b5\u03c3\u03b7 \u03bc\u03b5 \u03ba\u03bb\u03b5\u03b9\u03b4\u03af \u03c0\u03c1\u03cc\u03c3\u03b2\u03b1\u03c3\u03b7\u03c2 (Passkey)",
                 "\u0391\u03c5\u03c4\u03cc \u03c4\u03bf \u03ba\u03bb\u03b5\u03b9\u03b4\u03af \u03c0\u03c1\u03cc\u03c3\u03b2\u03b1\u03c3\u03b7\u03c2 \u03b4\u03b5\u03bd \u03b5\u03af\u03bd\u03b1\u03b9 \u03c0\u03bb\u03ad\u03bf\u03bd \u03ba\u03b1\u03c4\u03b1\u03c7\u03c9\u03c1\u03b7\u03bc\u03ad\u03bd\u03bf \u03c3\u03b5 \u03b1\u03c5\u03c4\u03cc\u03bd \u03c4\u03bf\u03bd \u03ba\u03cc\u03bc\u03b2\u03bf OSCAR.",
                 "\u0397 \u03c3\u03cd\u03bd\u03b4\u03b5\u03c3\u03b7 \u03bc\u03b5 \u03ba\u03bb\u03b5\u03b9\u03b4\u03af \u03c0\u03c1\u03cc\u03c3\u03b2\u03b1\u03c3\u03b7\u03c2 \u03b1\u03c0\u03ad\u03c4\u03c5\u03c7\u03b5. \u03a7\u03c1\u03b7\u03c3\u03b9\u03bc\u03bf\u03c0\u03bf\u03b9\u03ae\u03c3\u03c4\u03b5 \u03c4\u03bf\u03bd \u03ba\u03c9\u03b4\u03b9\u03ba\u03cc \u03c3\u03b1\u03c2.",
+                "\u039f browser \u03b1\u03c0\u03ad\u03ba\u03bb\u03b5\u03b9\u03c3\u03b5 \u03b1\u03bc\u03ad\u03c3\u03c9\u03c2 \u03c4\u03bf Passkey. \u0395\u03bb\u03ad\u03b3\u03be\u03c4\u03b5 \u03b3\u03b9\u03b1 \u03b5\u03b9\u03ba\u03bf\u03bd\u03af\u03b4\u03b9\u03bf \u03c0\u03c1\u03bf\u03b5\u03b9\u03b4\u03bf\u03c0\u03bf\u03af\u03b7\u03c3\u03b7\u03c2 (\u26a0\ufe0f). \u03a3\u03b5 Android \u03bc\u03b5\u03c4\u03ac \u03c4\u03b7\u03bd \u03b5\u03b3\u03ba\u03b1\u03c4\u03ac\u03c3\u03c4\u03b1\u03c3\u03b7 Root CA, \u03b1\u03bd\u03bf\u03af\u03be\u03c4\u03b5 \u03a1\u03c5\u03b8\u03bc\u03af\u03c3\u03b5\u03b9\u03c2 \u2192 \u0395\u03c6\u03b1\u03c1\u03bc\u03bf\u03b3\u03ad\u03c2 \u2192 Chrome \u2192 \u0391\u03bd\u03b1\u03b3\u03ba\u03b1\u03c3\u03c4\u03b9\u03ba\u03ae \u03b4\u03b9\u03b1\u03ba\u03bf\u03c0\u03ae, \u03b1\u03bd\u03bf\u03af\u03be\u03c4\u03b5 \u03be\u03b1\u03bd\u03ac \u03c3\u03b5 \u03bd\u03ad\u03b1 \u03ba\u03b1\u03c1\u03c4\u03ad\u03bb\u03b1 \u03ba\u03b1\u03b9 \u03b4\u03bf\u03ba\u03b9\u03bc\u03ac\u03c3\u03c4\u03b5 \u03be\u03b1\u03bd\u03ac.",
                 "\u03a3\u03cd\u03bd\u03b4\u03b5\u03c3\u03b7 \u03bc\u03b5",
                 "\u0397 \u03c5\u03c0\u03b7\u03c1\u03b5\u03c3\u03af\u03b1 SSO \u03b4\u03b5\u03bd \u03b5\u03af\u03bd\u03b1\u03b9 \u03b4\u03b9\u03b1\u03b8\u03ad\u03c3\u03b9\u03bc\u03b7. \u03a3\u03c5\u03bd\u03b4\u03b5\u03b8\u03b5\u03af\u03c4\u03b5 \u03bc\u03b5 \u03c4\u03bf\u03c0\u03b9\u03ba\u03cc \u03ba\u03c9\u03b4\u03b9\u03ba\u03cc \u03ae Passkey.",
                 "\u0395\u03bd\u03b7\u03bc\u03ad\u03c1\u03c9\u03c3\u03b7 \u03ba\u03c9\u03b4\u03b9\u03ba\u03bf\u03cd OSCAR",
                 "\u0395\u03c0\u03b9\u03bb\u03ad\u03be\u03c4\u03b5 \u03bd\u03ad\u03bf \u03ba\u03c9\u03b4\u03b9\u03ba\u03cc (\u03c4\u03bf\u03c5\u03bb\u03ac\u03c7\u03b9\u03c3\u03c4\u03bf\u03bd 14 \u03c7\u03b1\u03c1\u03b1\u03ba\u03c4\u03ae\u03c1\u03b5\u03c2) \u03b3\u03b9\u03b1 \u03c3\u03c5\u03bd\u03ad\u03c7\u03b5\u03b9\u03b1.",
+                "\u03a4\u03c1\u03ad\u03c7\u03c9\u03bd \u03ba\u03c9\u03b4\u03b9\u03ba\u03cc\u03c2",
                 "\u039d\u03ad\u03bf\u03c2 \u03ba\u03c9\u03b4\u03b9\u03ba\u03cc\u03c2",
                 "\u0395\u03c0\u03b9\u03b2\u03b5\u03b2\u03b1\u03af\u03c9\u03c3\u03b7 \u03bd\u03ad\u03bf\u03c5 \u03ba\u03c9\u03b4\u03b9\u03ba\u03bf\u03cd",
                 "\u0391\u03c0\u03bf\u03b8\u03ae\u03ba\u03b5\u03c5\u03c3\u03b7 \u03ba\u03b1\u03b9 \u03c3\u03c5\u03bd\u03ad\u03c7\u03b5\u03b9\u03b1",

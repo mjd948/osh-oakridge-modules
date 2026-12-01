@@ -223,8 +223,15 @@ public final class CargoUffManager {
             next.encryptedPassword = "";
         } else if (newPasswordOrNull != null && !newPasswordOrNull.isEmpty()) {
             next.encryptedPassword = encryptSecret(newPasswordOrNull);
-        } else {
+        } else if (this.currentConfig.encryptedPassword != null && !this.currentConfig.encryptedPassword.isEmpty()) {
+            if ("smb".equals(next.sourceType) && !next.shareUrl.isEmpty()
+                    && !isSameSavedSmbEndpoint(next.shareUrl, next.subPath)) {
+                throw new IllegalArgumentException(
+                        "Supply the SMB password explicitly (or clear the stored password) when changing the SMB host, port, or share.");
+            }
             next.encryptedPassword = this.currentConfig.encryptedPassword;
+        } else {
+            next.encryptedPassword = "";
         }
 
         int win = correlationWindowMinutes != null ? correlationWindowMinutes : this.currentConfig.correlationWindowMinutes;
@@ -290,8 +297,14 @@ public final class CargoUffManager {
         String effPass;
         if (candidatePasswordOrNull != null && !candidatePasswordOrNull.isEmpty()) {
             effPass = candidatePasswordOrNull;
-        } else {
+        } else if (this.currentConfig.encryptedPassword != null && !this.currentConfig.encryptedPassword.isEmpty()) {
+            if ("smb".equals(effType) && !isSameSavedSmbEndpoint(effShareUrl, effSubPath)) {
+                throw new IllegalArgumentException(
+                        "Saved SMB password cannot be reused when testing a different SMB host, port, or share; supply the password explicitly.");
+            }
             effPass = decryptSecret(this.currentConfig.encryptedPassword);
+        } else {
+            effPass = "";
         }
 
         List<RemoteUffFileEntry> discovered;
@@ -618,11 +631,17 @@ public final class CargoUffManager {
                 return;
             }
 
+            String contentType = resolveContentType(cleanEntry);
             resp.setStatus(HttpServletResponse.SC_OK);
-            resp.setContentType(resolveContentType(cleanEntry));
+            resp.setContentType(contentType);
             resp.setHeader("ETag", etag);
             resp.setHeader("Cache-Control", "private, max-age=3600");
             resp.setHeader("X-Content-Type-Options", "nosniff");
+            if (UploadPolicy.isActiveScriptableContent(cleanEntry, contentType)) {
+                resp.setHeader("Content-Security-Policy", UploadPolicy.SANDBOX_CSP);
+                resp.setHeader("Content-Disposition",
+                        "attachment; filename=\"" + safeAttachmentFilename(cleanEntry) + "\"");
+            }
             if (entryMeta.uncompressedSize() >= 0 && entryMeta.uncompressedSize() <= Integer.MAX_VALUE) {
                 resp.setContentLengthLong(entryMeta.uncompressedSize());
             }
@@ -852,10 +871,47 @@ public final class CargoUffManager {
         return List.copyOf(set);
     }
 
+    private boolean isSameSavedSmbEndpoint(String candidateShareUrl, String candidateSubPath) {
+        if (this.currentConfig == null
+                || this.currentConfig.shareUrl == null
+                || this.currentConfig.shareUrl.isBlank()
+                || candidateShareUrl == null
+                || candidateShareUrl.isBlank()) {
+            return false;
+        }
+        try {
+            ParsedSmbEndpoint saved = UffSmbConnector.parseSmbTarget(this.currentConfig.shareUrl, this.currentConfig.subPath);
+            ParsedSmbEndpoint candidate = UffSmbConnector.parseSmbTarget(candidateShareUrl, candidateSubPath);
+            return saved.host().equalsIgnoreCase(candidate.host())
+                    && saved.port() == candidate.port()
+                    && saved.shareName().equalsIgnoreCase(candidate.shareName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String safeAttachmentFilename(String entryPath) {
+        String name = entryPath == null ? "" : entryPath.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 0x20 && c != 0x7F && c != '"' && c != '\\' && c != ';') {
+                sb.append(c);
+            }
+        }
+        String cleaned = sb.toString().trim();
+        return cleaned.isEmpty() ? "entry.bin" : cleaned;
+    }
+
     private static String resolveContentType(String name) {
         String lower = name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".svg") || lower.endsWith(".svgz")) return "image/svg+xml";
         if (lower.endsWith(".tif") || lower.endsWith(".tiff")) return "image/tiff";
         if (lower.endsWith(".pdf")) return "application/pdf";
         if (lower.endsWith(".xml") || lower.endsWith(".n42")) return "application/xml;charset=utf-8";

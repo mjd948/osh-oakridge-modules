@@ -48,13 +48,20 @@ public class DefaultObjectHandler implements IObjectHandler {
             throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
 
         try {
-            ctx.getResponse().setContentType(mimeType);
-            if (isAttachmentRequested(ctx, objectKey)) {
-                ctx.getResponse().setHeader("Content-Disposition",
+            HttpServletResponse response = ctx.getResponse();
+            response.setContentType(mimeType);
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            boolean activeScriptable = UploadPolicy.isActiveScriptableContent(objectKey, mimeType);
+            if (activeScriptable) {
+                response.setHeader("Content-Security-Policy", UploadPolicy.SANDBOX_CSP);
+                response.setHeader("Content-Disposition",
+                        "attachment; filename=\"" + safeDownloadFileName(objectKey) + "\"");
+            } else if (isAttachmentRequested(ctx, objectKey)) {
+                response.setHeader("Content-Disposition",
                         "attachment; filename=\"" + safeDownloadFileName(objectKey) + "\"");
             }
             try (InputStream objectData = bucketStore.getObject(bucketName, objectKey)) {
-                objectData.transferTo(ctx.getResponse().getOutputStream());
+                objectData.transferTo(response.getOutputStream());
             }
         } catch (DataStoreException e) {
             throw ServiceErrors.internalError(IBucketStore.FAILED_GET_OBJECT + bucketName);

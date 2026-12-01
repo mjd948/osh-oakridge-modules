@@ -42,15 +42,15 @@ public class LocationOutputTest {
         });
 
         // Missing / (0.0, 0.0) GPS coordinates are ignored
+        long fixTimeMs = ((System.currentTimeMillis() / 1_000L) - 10L) * 1_000L + 456L;
         RS350Message zeroMsg = mock(RS350Message.class);
         when(zeroMsg.getRs350ForegroundMeasurement()).thenReturn(new RS350ForegroundMeasurement(
-                "Foreground", 1_764_000_123_456L, 1.0, List.of(), List.of(), 100.0, 1.0, 0.05, 0.0, 0.0, 0.0));
+                "Foreground", fixTimeMs, 1.0, List.of(), List.of(), 100.0, 1.0, 0.05, 0.0, 0.0, 0.0));
         output.onNewMessage(zeroMsg);
         assertEquals(0, published.size());
         assertNull(output.getLatestRecord());
 
-        // Valid GPS fix updates latestRecord, preserves millisecond event time, and writes sub-second double timestamp
-        long fixTimeMs = 1_764_000_123_456L;
+        // Valid GPS fix within clock-skew tolerance updates latestRecord, preserves millisecond event time, and writes sub-second double timestamp
         RS350Message validMsg = mock(RS350Message.class);
         when(validMsg.getRs350ForegroundMeasurement()).thenReturn(new RS350ForegroundMeasurement(
                 "Foreground", fixTimeMs, 1.0, List.of(), List.of(), 120.0, 2.0, 0.08, 35.931125, -84.310875, 268.4));
@@ -79,5 +79,20 @@ public class LocationOutputTest {
         assertEquals(2, published.size());
         assertEquals(nextTimeMs, output.getLatestRecordTime());
         assertEquals(35.931200, output.getLatestRecord().getDoubleValue(1), 1e-6);
+
+        // Drifted 2022 RTC fix falls back to server UTC so map breadcrumbs are never buried in 2022
+        long drifted2022Ms = 1_652_751_881_000L;
+        RS350Message driftedMsg = mock(RS350Message.class);
+        when(driftedMsg.getRs350ForegroundMeasurement()).thenReturn(new RS350ForegroundMeasurement(
+                "Foreground", drifted2022Ms, 1.0, List.of(), List.of(), 130.0, 2.0, 0.09, 35.931300, -84.310950, 270.0));
+        long beforeMs = System.currentTimeMillis();
+        output.onNewMessage(driftedMsg);
+        long afterMs = System.currentTimeMillis();
+
+        assertEquals(3, published.size());
+        assertEquals(35.931300, output.getLatestRecord().getDoubleValue(1), 1e-6);
+        long clampedMs = output.getLatestRecordTime();
+        org.junit.Assert.assertTrue("Drifted 2022 GPS fix time must fall back to server UTC",
+                clampedMs >= beforeMs && clampedMs <= afterMs);
     }
 }

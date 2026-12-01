@@ -16,6 +16,7 @@
 package com.botts.impl.process.rs350.occupancy;
 
 import com.botts.impl.process.rs350.occupancy.helpers.OccupancyProcessInterface;
+import com.botts.impl.sensor.rs350.output.Rs350ClockSanitizer;
 import com.botts.impl.utils.n42.RadAlarmCategoryCodeSimpleType;
 import org.sensorhub.impl.utils.rad.model.OccupancyExtended;
 import net.opengis.sensorml.v20.IOPropertyList;
@@ -67,15 +68,18 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
     public static final String BACKGROUND_NAME = "backgroundReport";
     public static final String FOREGROUND_NAME = "foregroundReport";
     public static final String LOCATION_NAME = "location";
+    public static final String STATUS_NAME = "status";
     private static final long LOCATION_FIX_MAX_AGE_MS = 120_000L;
+    private static final Set<String> CONTINUOUS_SCAN_MODES = Set.of("auto", "search", "continuous");
     private static final String SAMPLING_TIME_NAME = radHelper.createPrecisionTimeStamp().getName();
     private static final String DURATION_NAME = radHelper.createDuration().getName();
     private static final String ALARM_CAT_NAME = radHelper.createAlarmCatCode().getName();
     private static final String GAMMA_GROSS_COUNT_NAME = radHelper.createGammaGrossCount().getName();
     private static final String NEUTRON_GROSS_COUNT_NAME = radHelper.createNeutronGrossCount().getName();
+    private static final String SCAN_MODE_NAME = radHelper.createScanMode().getName();
 
     // All RS350 outputs. Some arrive less regularly, so do not connect all as blocking SML inputs.
-    public static final List<String> ALL_OUTPUTS = List.of(ALARM_NAME, BACKGROUND_NAME, FOREGROUND_NAME, LOCATION_NAME);
+    public static final List<String> ALL_OUTPUTS = List.of(ALARM_NAME, BACKGROUND_NAME, FOREGROUND_NAME, LOCATION_NAME, STATUS_NAME);
     // Subset of RS350 outputs connected to SML process input
     public static final List<String> RS350_OUTPUTS = List.of(FOREGROUND_NAME);
     public final List<Flow.Subscription> subscriptions = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -99,6 +103,8 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
     private long lastDailyFileTime = 0;
     private final Object lock = new Object();
     private final Rs350LiveOccupancyTracker liveOccupancy = new Rs350LiveOccupancyTracker();
+    private final Rs350ClockSanitizer clockSanitizer = new Rs350ClockSanitizer();
+    private boolean continuousForegroundMode = false;
     private boolean liveOccupancyStateChanged = false;
     private final ScheduledExecutorService liveOccupancyScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "rs350-live-occupancy");
@@ -170,6 +176,7 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
         synchronized (lock) {
             cancelLiveOccupancyExpiryLocked();
             liveOccupancy.reset();
+            continuousForegroundMode = false;
             liveOccupancyStateChanged = false;
         }
         for (var output : outputData) {
@@ -272,7 +279,7 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
 
         boolean publishLiveState = false;
         switch (outputName) {
-            case ALARM_NAME -> processAlarm(obsResults);
+            case ALARM_NAME -> publishLiveState = processAlarm(obsResults);
             case BACKGROUND_NAME -> {
                 processBackground(obsResults);
                 publishLiveState = true;
@@ -282,6 +289,7 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
                 publishLiveState = true;
             }
             case LOCATION_NAME -> processLocation(obsResults);
+            case STATUS_NAME -> publishLiveState = processStatus(obsResults);
             default -> logger.debug("(Default) Received data event for unknown output: {}", outputName);
         }
 
@@ -293,6 +301,59 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
                 logger.warn("Interrupted while publishing RS350 live occupancy state");
             }
         }
+    }
+
+    static boolean isContinuousScanMode(String scanMode) {
+        if (scanMode == null) {
+            return false;
+        }
+        return CONTINUOUS_SCAN_MODES.contains(scanMode.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private boolean processStatus(DataBlock... eventRecords) {
+        synchronized (lock) {
+            DataComponent statusComponent = (DataComponent) allInputs.get(STATUS_NAME);
+            if (statusComponent == null) {
+                return false;
+            }
+            boolean publish = false;
+            for (DataBlock eventRecord : eventRecords) {
+                if (eventRecord == null) {
+                    continue;
+                }
+                statusComponent.setData(eventRecord);
+                DataComponent scanModeComp = statusComponent.getComponent(SCAN_MODE_NAME);
+                if (scanModeComp != null && scanModeComp.hasData()) {
+                    publish |= onStatusSampleLocked(scanModeComp.getData().getStringValue());
+                }
+            }
+            return publish;
+        }
+    }
+
+    /**
+     * Package-private test seam for deterministic status/scan-mode updates.
+     */
+    boolean onStatusSample(String scanMode) {
+        synchronized (lock) {
+            return onStatusSampleLocked(scanMode);
+        }
+    }
+
+    private boolean onStatusSampleLocked(String scanMode) {
+        boolean continuous = isContinuousScanMode(scanMode);
+        if (continuous != continuousForegroundMode) {
+            continuousForegroundMode = continuous;
+            logger.info("RS-350 scan mode '{}' detected -> continuous backpack mode {}",
+                    scanMode, continuous ? "enabled" : "disabled");
+        }
+        if (continuousForegroundMode && !doPublishOccupancy) {
+            cancelLiveOccupancyExpiryLocked();
+            boolean changed = liveOccupancy.onContinuousIdle();
+            liveOccupancyStateChanged |= changed;
+            return changed;
+        }
+        return false;
     }
 
     private void processLocation(DataBlock... eventRecords) {
@@ -313,48 +374,72 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
         }
     }
 
-    private synchronized void processAlarm(DataBlock... eventRecords) {
+    private boolean processAlarm(DataBlock... eventRecords) {
         synchronized (lock) {
-            long now = System.currentTimeMillis();
-            if (doPublishOccupancy || now - lastOccupancyPublish < OCCUPANCY_INTERVAL_MS) {
-                return;
-            }
-            lastAlarmTime = now;
-
             DataComponent alarmComponent = (DataComponent) allInputs.get(ALARM_NAME);
             if (alarmComponent == null || eventRecords.length == 0) {
-                return;
+                return false;
             }
 
             var eventRecord = eventRecords[0];
             alarmComponent.setData(eventRecord);
 
-            double startTime = ((Time) alarmComponent.getComponent(SAMPLING_TIME_NAME)).getValue().getAsDouble();
-            double endTime = startTime + ((Quantity) alarmComponent.getComponent(DURATION_NAME)).getValue();
-            alarmDuration = endTime - startTime;
-
+            double rawStartTime = ((Time) alarmComponent.getComponent(SAMPLING_TIME_NAME)).getValue().getAsDouble();
+            double rawDuration = ((Quantity) alarmComponent.getComponent(DURATION_NAME)).getValue();
             String alarmCat = alarmComponent.getComponent(ALARM_CAT_NAME).getData().getStringValue();
-            boolean hasGammaAlarm = alarmCat.toLowerCase().contains(RadAlarmCategoryCodeSimpleType.GAMMA.value().toLowerCase());
-            boolean hasNeutronAlarm = alarmCat.toLowerCase().contains(RadAlarmCategoryCodeSimpleType.NEUTRON.value().toLowerCase());
-            if (!hasGammaAlarm && !hasNeutronAlarm) {
-                hasGammaAlarm = true;
-                hasNeutronAlarm = true;
-            }
-
-            occupancyBuilder = new OccupancyExtended.Builder();
-            occupancyBuilder.alarmCategory(alarmCat);
-            if (lastFixTimeMillis > 0 && now - lastFixTimeMillis < LOCATION_FIX_MAX_AGE_MS) {
-                occupancyBuilder.location(lastFixLat, lastFixLon);
-            }
-            occupancyBuilder.startTime(startTime).endTime(endTime).samplingTime(startTime);
-            occupancyBuilder.gammaAlarm(hasGammaAlarm).neutronAlarm(hasNeutronAlarm);
-            occupancyBuilder.maxGammaCount(maxGammaCount).maxNeutronCount(maxNeutronCount);
-            occupancyBuilder.neutronBackground(latestNeutronBackground);
-            occupancyBuilder.occupancyCount(++occupancyCount);
-
-            occupancy = occupancyBuilder.build();
-            doPublishOccupancy = true;
+            return onAlarmSampleLocked(rawStartTime, rawDuration, alarmCat, System.currentTimeMillis());
         }
+    }
+
+    /**
+     * Package-private test seam for deterministic alarm ingestion.
+     */
+    boolean onAlarmSample(double rawStartTimeSeconds, double rawDurationSeconds, String alarmCat, long nowMillis) {
+        synchronized (lock) {
+            return onAlarmSampleLocked(rawStartTimeSeconds, rawDurationSeconds, alarmCat, nowMillis);
+        }
+    }
+
+    private boolean onAlarmSampleLocked(double rawStartTimeSeconds, double rawDurationSeconds, String alarmCat, long now) {
+        if (doPublishOccupancy || (lastOccupancyPublish > 0 && now - lastOccupancyPublish < OCCUPANCY_INTERVAL_MS)) {
+            return false;
+        }
+        lastAlarmTime = now;
+
+        double startTime = clockSanitizer.sanitizeEpochSeconds(rawStartTimeSeconds, now / 1000.0, ALARM_NAME);
+        double duration = Double.isFinite(rawDurationSeconds) && rawDurationSeconds > 0.0 ? rawDurationSeconds : 1.0;
+        double endTime = startTime + duration;
+        alarmDuration = duration;
+
+        String safeAlarmCat = alarmCat != null ? alarmCat : "";
+        boolean hasGammaAlarm = safeAlarmCat.toLowerCase(Locale.ROOT)
+                .contains(RadAlarmCategoryCodeSimpleType.GAMMA.value().toLowerCase(Locale.ROOT));
+        boolean hasNeutronAlarm = safeAlarmCat.toLowerCase(Locale.ROOT)
+                .contains(RadAlarmCategoryCodeSimpleType.NEUTRON.value().toLowerCase(Locale.ROOT));
+        if (!hasGammaAlarm && !hasNeutronAlarm) {
+            hasGammaAlarm = true;
+            hasNeutronAlarm = true;
+        }
+
+        occupancyBuilder = new OccupancyExtended.Builder();
+        occupancyBuilder.alarmCategory(safeAlarmCat);
+        if (lastFixTimeMillis > 0 && now - lastFixTimeMillis < LOCATION_FIX_MAX_AGE_MS) {
+            occupancyBuilder.location(lastFixLat, lastFixLon);
+        }
+        occupancyBuilder.startTime(startTime).endTime(endTime).samplingTime(startTime);
+        occupancyBuilder.gammaAlarm(hasGammaAlarm).neutronAlarm(hasNeutronAlarm);
+        occupancyBuilder.maxGammaCount(maxGammaCount).maxNeutronCount(maxNeutronCount);
+        occupancyBuilder.neutronBackground(latestNeutronBackground);
+        occupancyBuilder.occupancyCount(++occupancyCount);
+
+        occupancy = occupancyBuilder.build();
+        doPublishOccupancy = true;
+
+        if (continuousForegroundMode) {
+            cancelLiveOccupancyExpiryLocked();
+            liveOccupancyStateChanged |= liveOccupancy.onAlarmEpisodeStart(startTime);
+        }
+        return true;
     }
 
     // Concerned w/ max gamma and neutron counts
@@ -365,23 +450,50 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
                 return;
             }
 
+            long nowMillis = System.currentTimeMillis();
+            long nowNanos = System.nanoTime();
             for (DataBlock eventRecord : eventRecords) {
                 foregroundComponent.setData(eventRecord);
-                double measurementStart = ((Time) foregroundComponent.getComponent(SAMPLING_TIME_NAME))
+                double rawMeasurementStart = ((Time) foregroundComponent.getComponent(SAMPLING_TIME_NAME))
                         .getValue().getAsDouble();
-                liveOccupancyStateChanged |= liveOccupancy.onForeground(measurementStart, System.nanoTime());
-
-                int newGrossGamma = ((Count)foregroundComponent.getComponent(GAMMA_GROSS_COUNT_NAME)).getValue();
-                int newGrossNeutron = ((Count)foregroundComponent.getComponent(NEUTRON_GROSS_COUNT_NAME)).getValue();
-
-                if (newGrossGamma > maxGammaCount) {
-                    maxGammaCount = newGrossGamma;
-                }
-                if (newGrossNeutron > maxNeutronCount) {
-                    maxNeutronCount = newGrossNeutron;
-                }
+                int newGrossGamma = ((Count) foregroundComponent.getComponent(GAMMA_GROSS_COUNT_NAME)).getValue();
+                int newGrossNeutron = ((Count) foregroundComponent.getComponent(NEUTRON_GROSS_COUNT_NAME)).getValue();
+                onForegroundSampleLocked(rawMeasurementStart, newGrossGamma, newGrossNeutron, nowMillis, nowNanos);
             }
-            scheduleLiveOccupancyExpiryLocked();
+            if (!continuousForegroundMode) {
+                scheduleLiveOccupancyExpiryLocked();
+            }
+        }
+    }
+
+    /**
+     * Package-private test seam for deterministic foreground ingestion.
+     */
+    void onForegroundSample(double rawMeasurementStartSeconds, int grossGamma, int grossNeutron,
+                            long nowMillis, long nowNanos) {
+        synchronized (lock) {
+            onForegroundSampleLocked(rawMeasurementStartSeconds, grossGamma, grossNeutron, nowMillis, nowNanos);
+        }
+    }
+
+    private void onForegroundSampleLocked(double rawMeasurementStartSeconds, int newGrossGamma, int newGrossNeutron,
+                                          long nowMillis, long nowNanos) {
+        double measurementStart = clockSanitizer.sanitizeEpochSeconds(
+                rawMeasurementStartSeconds, nowMillis / 1000.0, FOREGROUND_NAME);
+        if (continuousForegroundMode) {
+            if (!doPublishOccupancy) {
+                cancelLiveOccupancyExpiryLocked();
+                liveOccupancyStateChanged |= liveOccupancy.onContinuousIdle();
+            }
+        } else {
+            liveOccupancyStateChanged |= liveOccupancy.onForeground(measurementStart, nowNanos);
+        }
+
+        if (newGrossGamma > maxGammaCount) {
+            maxGammaCount = newGrossGamma;
+        }
+        if (newGrossNeutron > maxNeutronCount) {
+            maxNeutronCount = newGrossNeutron;
         }
     }
 
@@ -395,13 +507,20 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
 
             for (DataBlock eventRecord : eventRecords) {
                 backgroundComponent.setData(eventRecord);
-                liveOccupancy.onBackground(System.nanoTime());
+                if (!continuousForegroundMode) {
+                    liveOccupancy.onBackground(System.nanoTime());
+                }
 
                 Count grossCount = (Count) backgroundComponent.getComponent(NEUTRON_GROSS_COUNT_NAME);
                 Quantity liveTime = (Quantity) backgroundComponent.getComponent(DURATION_NAME);
-                latestNeutronBackground = grossCount.getValue() / liveTime.getValue();
+                double liveTimeSec = liveTime.getValue();
+                if (Double.isFinite(liveTimeSec) && liveTimeSec > 0.0) {
+                    latestNeutronBackground = grossCount.getValue() / liveTimeSec;
+                }
             }
-            scheduleLiveOccupancyExpiryLocked();
+            if (!continuousForegroundMode) {
+                scheduleLiveOccupancyExpiryLocked();
+            }
         }
     }
 
@@ -460,41 +579,9 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
     protected void publishData() throws InterruptedException {
         synchronized (lock) {
             long now = System.currentTimeMillis();
-            boolean isAlarmingInterval = now - OCCUPANCY_INTERVAL_MS < lastAlarmTime;
-            boolean isDailyFileIntervalElapsed = now - DAILYFILE_INTERVAL_MS > lastDailyFileTime;
-
-            // Don't need to publish dailyfile again if we have already published during this alarm (or non-alarm)
-            if (!isDailyFileIntervalElapsed && !liveOccupancyStateChanged) {
+            if (!prepareOutputsLocked(now)) {
                 return;
             }
-
-            // A default false value would incorrectly turn an unknown RS350
-            // state into a known-clear lane before the first source report.
-            if (!liveOccupancy.isKnown()) {
-                return;
-            }
-
-            // Want to publish occupancy only after the duration
-            if (doPublishOccupancy && !isAlarmingInterval) {
-                //isAlarming = true;
-                setOccupancyOutput(occupancy);
-                doPublishOccupancy = false;
-                lastOccupancyPublish = now;
-                logger.info("Publishing occupancy output");
-            }
-
-            lastDailyFileTime = now;
-
-            DataComponent dailyFile = outputData.getComponent(DailyFileStruct.DAILY_FILE_NAME);
-            if (!dailyFile.hasData()) {
-                dailyFile.renewDataBlock();
-            }
-            dailyFile.getComponent(DailyFileStruct.OCCUPIED_NAME).getData()
-                    .setBooleanValue(liveOccupancy.isOccupied());
-            dailyFile.getComponent(DailyFileStruct.OCCUPANCY_START_TIME_NAME).getData()
-                    .setDoubleValue(liveOccupancy.getOccupancyStartTime());
-            dailyFile.getComponent(DailyFileStruct.ALARM_NAME).getData().setBooleanValue(doPublishOccupancy);
-            dailyFile.getComponent(DailyFileStruct.samplingTime.getName()).getData().setDoubleValue(now / 1000.0);
             try {
                 super.publishData();
                 liveOccupancyStateChanged = false;
@@ -502,6 +589,69 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
                 logger.error("Error publishing daily file", e);
             }
         }
+    }
+
+    /**
+     * Package-private test seam that updates output DataComponents using a
+     * caller-controlled wall clock without requiring a running SML chain.
+     *
+     * @return the newly emitted {@link OccupancyExtended} if an alarm episode
+     *         completed on this tick, or {@code null} otherwise.
+     */
+    OccupancyExtended flushOutputsForTest(long nowMillis) {
+        synchronized (lock) {
+            boolean wasPending = doPublishOccupancy;
+            if (!prepareOutputsLocked(nowMillis)) {
+                return null;
+            }
+            liveOccupancyStateChanged = false;
+            return (wasPending && !doPublishOccupancy) ? occupancy : null;
+        }
+    }
+
+    DataComponent getDailyFileOutputForTest() {
+        return outputData.getComponent(DailyFileStruct.DAILY_FILE_NAME);
+    }
+
+    private boolean prepareOutputsLocked(long now) {
+        boolean isAlarmingInterval = now - OCCUPANCY_INTERVAL_MS < lastAlarmTime;
+        boolean isDailyFileIntervalElapsed = now - DAILYFILE_INTERVAL_MS > lastDailyFileTime;
+
+        // Don't need to publish dailyfile again if we have already published during this alarm (or non-alarm)
+        if (!isDailyFileIntervalElapsed && !liveOccupancyStateChanged) {
+            return false;
+        }
+
+        // A default false value would incorrectly turn an unknown RS350
+        // state into a known-clear lane before the first source report.
+        if (!liveOccupancy.isKnown()) {
+            return false;
+        }
+
+        // Want to publish occupancy only after the duration
+        if (doPublishOccupancy && !isAlarmingInterval) {
+            setOccupancyOutput(occupancy);
+            doPublishOccupancy = false;
+            lastOccupancyPublish = now;
+            if (continuousForegroundMode) {
+                liveOccupancyStateChanged |= liveOccupancy.onContinuousIdle();
+            }
+            logger.info("Publishing occupancy output");
+        }
+
+        lastDailyFileTime = now;
+
+        DataComponent dailyFile = outputData.getComponent(DailyFileStruct.DAILY_FILE_NAME);
+        if (!dailyFile.hasData()) {
+            dailyFile.renewDataBlock();
+        }
+        dailyFile.getComponent(DailyFileStruct.OCCUPIED_NAME).getData()
+                .setBooleanValue(liveOccupancy.isOccupied());
+        dailyFile.getComponent(DailyFileStruct.OCCUPANCY_START_TIME_NAME).getData()
+                .setDoubleValue(liveOccupancy.getOccupancyStartTime());
+        dailyFile.getComponent(DailyFileStruct.ALARM_NAME).getData().setBooleanValue(doPublishOccupancy);
+        dailyFile.getComponent(DailyFileStruct.samplingTime.getName()).getData().setDoubleValue(now / 1000.0);
+        return true;
     }
 
     @Override
@@ -521,6 +671,7 @@ public class Rs350OutputToOccupancy extends ExecutableProcessImpl implements ISe
             disposed = true;
             cancelLiveOccupancyExpiryLocked();
             liveOccupancy.reset();
+            continuousForegroundMode = false;
             liveOccupancyStateChanged = false;
         }
         liveOccupancyScheduler.shutdownNow();

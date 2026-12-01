@@ -15,8 +15,10 @@
 
 package com.botts.impl.service.oscar.diagnostics;
 
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import org.sensorhub.api.ISensorHub;
 import org.slf4j.Logger;
 
 import javax.servlet.http.HttpServlet;
@@ -49,23 +51,37 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
+    private final ISensorHub hub;
     private final GatewayTlsCertInspector tlsInspector;
     private final Logger logger;
 
     public SystemDiagnosticsServlet(Logger logger) {
-        this(new GatewayTlsCertInspector(), logger);
+        this(null, new GatewayTlsCertInspector(), logger);
+    }
+
+    public SystemDiagnosticsServlet(ISensorHub hub, Logger logger) {
+        this(hub, new GatewayTlsCertInspector(), logger);
     }
 
     public SystemDiagnosticsServlet(GatewayTlsCertInspector tlsInspector, Logger logger) {
+        this(null, tlsInspector, logger);
+    }
+
+    public SystemDiagnosticsServlet(ISensorHub hub, GatewayTlsCertInspector tlsInspector, Logger logger) {
+        this.hub = hub;
         this.tlsInspector = Objects.requireNonNull(tlsInspector, "tlsInspector");
         this.logger = logger;
     }
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        String user = resolveUsername(req);
+        String user = OscarServletSecurity.resolveUsername(req);
         if (user == null || user.isBlank()) {
             sendJsonError(resp, HttpServletResponse.SC_UNAUTHORIZED, "Authentication required");
+            return;
+        }
+        if (!OscarServletSecurity.hasValidInteractiveUserRole(hub, req, user)) {
+            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user role required");
             return;
         }
         String sub = normalizeSubpath(req);
@@ -97,18 +113,6 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             return;
         }
         sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown diagnostics endpoint: " + sub);
-    }
-
-    private static String resolveUsername(HttpServletRequest req) {
-        if (req == null) {
-            return null;
-        }
-        if (req.getUserPrincipal() != null && req.getUserPrincipal().getName() != null
-                && !req.getUserPrincipal().getName().isBlank()) {
-            return req.getUserPrincipal().getName().trim();
-        }
-        String remote = req.getRemoteUser();
-        return remote != null && !remote.isBlank() ? remote.trim() : null;
     }
 
     private static String normalizeSubpath(HttpServletRequest req) {

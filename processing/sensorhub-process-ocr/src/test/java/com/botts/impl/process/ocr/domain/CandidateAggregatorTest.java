@@ -182,4 +182,25 @@ class CandidateAggregatorTest {
         assertTrue(upgraded.get(0).checksumValid());
         assertFalse(upgraded.get(0).checkDigitRepaired());
     }
+
+    @Test
+    void suppressesTickingTopEdgeCameraClockOsdAcrossFrames() {
+        CandidateAggregator aggregator = new CandidateAggregator(0.45);
+        Rectangle topBanner = new Rectangle(240, 6, 360, 18);
+        var result = aggregator.aggregate(List.of(
+                new CandidateAggregator.FrameInput(0, 640, 480, List.of(
+                        new OcrRead("ed Apr 15 17:15:41 2026", 0.94, topBanner),
+                        new OcrRead("L102 TOP CAM 2026-04-15 17:15:41", 0.96, topBanner)
+                )),
+                new CandidateAggregator.FrameInput(1, 640, 480, List.of(
+                        new OcrRead("ed Apr 15 17:15:43 2026", 0.95, topBanner),
+                        new OcrRead("L102 TOP CAM 2026-04-15 17:15:43", 0.96, topBanner)
+                )),
+                new CandidateAggregator.FrameInput(2, 640, 480, List.of(
+                        new OcrRead("ed Apr 15 17:15:45 2026", 0.93, topBanner),
+                        new OcrRead("L102 TOP CAM 2026-04-15 17:15:45", 0.97, topBanner)
+                ))
+        ));
+        assertTrue(result.isEmpty(), "Expected ticking top-edge camera OSD banners to be suppressed, got: " + result);
+    }
 }

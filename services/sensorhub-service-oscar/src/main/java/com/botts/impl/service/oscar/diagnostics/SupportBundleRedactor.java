@@ -45,7 +45,14 @@ public final class SupportBundleRedactor {
             "keyalias",
             "idprovidertype",
             "authmethod",
-            "securecookie"
+            "securecookie",
+            "mustchangepassword",
+            "oidchasclientsecret",
+            "trustedtunnelhassharedsecret",
+            "passwordconfigured",
+            "tokenprefix",
+            "hasclientsecret",
+            "hassharedsecret"
     );
 
     private static final Set<String> SECRET_FILE_KEYS = Set.of(
@@ -111,11 +118,14 @@ public final class SupportBundleRedactor {
     private static final Pattern COOKIE_PAIR_PATTERN = Pattern.compile(
             "([A-Za-z0-9._-]+)=([^;\\s\"',]+)");
 
+    private static final Pattern OSCAR_TOKEN_PATTERN = Pattern.compile(
+            "\\boscar_(?:fed|inv)_[A-Za-z0-9]{4,32}_[A-Za-z0-9_-]{4,}\\b");
+
     private static final Pattern QUERY_SECRET_PATTERN = Pattern.compile(
-            "(?i)([?&](?:password|passwd|pwd|token|access_token|refresh_token|api_key|apikey|secret|auth|session|sig|signature)=)([^&\\s\"'#]+)");
+            "(?i)([?&][A-Za-z0-9_.-]*(?:password|passwd|pwd|token|api[_-]?key|secret|auth|session|sig|signature)=)([^&\\s\"'#]+)");
 
     private static final Pattern KEY_VALUE_SECRET_PATTERN = Pattern.compile(
-            "(?i)(\"?\\b(?:password|passwd|pwd|secret|api[_-]?key|(?:(?:access|refresh|id|auth|session|csrf|api)[_-]?)?token|private[_-]?key|passphrase|db_password|admin_password)\\b\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"']+)");
+            "(?i)(\"?([A-Za-z0-9_.-]*(?:password(?:[_-]?hash)?|passwd|pwd|secret|api[_-]?key|token|private[_-]?key|passphrase|credential))\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"']+)");
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "\\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})\\b");
@@ -284,6 +294,12 @@ public final class SupportBundleRedactor {
                     if (stats != null) stats.cookiesRedacted += count;
                 });
 
+        result = replaceCounting(OSCAR_TOKEN_PATTERN, result,
+                matcher -> REDACTED,
+                count -> {
+                    if (stats != null) stats.keyValueSecretsRedacted += count;
+                });
+
         result = replaceCounting(QUERY_SECRET_PATTERN, result,
                 matcher -> matcher.group(1) + REDACTED,
                 count -> {
@@ -292,7 +308,11 @@ public final class SupportBundleRedactor {
 
         result = replaceCounting(KEY_VALUE_SECRET_PATTERN, result,
                 matcher -> {
-                    String valueToken = matcher.group(2);
+                    String matchedKey = matcher.group(2);
+                    if (isNonSecretMetadataKey(matchedKey)) {
+                        return null;
+                    }
+                    String valueToken = matcher.group(3);
                     if (valueToken == null || valueToken.isEmpty()
                             || "\"\"".equals(valueToken) || "''".equals(valueToken)
                             || valueToken.contains(REDACTED)) {
@@ -326,15 +346,30 @@ public final class SupportBundleRedactor {
         return SECRET_FILE_KEYS.contains(normalized);
     }
 
+    static boolean isNonSecretMetadataKey(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        String normalized = key.trim().toLowerCase(Locale.ROOT);
+        int lastDot = normalized.lastIndexOf('.');
+        String leaf = lastDot >= 0 ? normalized.substring(lastDot + 1) : normalized;
+        return SAFE_KEY_ALLOWLIST.contains(normalized)
+                || SAFE_KEY_ALLOWLIST.contains(leaf)
+                || leaf.endsWith("hasclientsecret")
+                || leaf.endsWith("hassharedsecret");
+    }
+
     static boolean isSensitiveKey(String key) {
         if (key == null || key.isBlank())
             return false;
         String normalized = key.trim().toLowerCase(Locale.ROOT);
-        if (SAFE_KEY_ALLOWLIST.contains(normalized))
+        if (isNonSecretMetadataKey(normalized))
             return false;
         if (EXACT_SENSITIVE_KEYS.contains(normalized))
             return true;
         return normalized.endsWith("password")
+                || normalized.endsWith("passwordhash")
+                || normalized.endsWith("password_hash")
                 || normalized.endsWith("passwd")
                 || normalized.endsWith("secret")
                 || normalized.endsWith("token")

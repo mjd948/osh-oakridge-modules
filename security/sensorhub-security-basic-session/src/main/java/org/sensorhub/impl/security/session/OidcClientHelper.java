@@ -242,7 +242,7 @@ public final class OidcClientHelper {
                 // Fall back to delimited parsing below.
             }
         }
-        for (String token : trimmed.split("[,;]")) {
+        for (String token : trimmed.split("[,;|]")) {
             String cleaned = token.trim();
             if (cleaned.length() >= 2 && cleaned.startsWith("\"") && cleaned.endsWith("\"")) {
                 cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
@@ -403,12 +403,34 @@ public final class OidcClientHelper {
         throw new GeneralSecurityException("No X509TrustManager available");
     }
 
+    private static boolean isAllowedOidcEndpointUri(String rawUrl, boolean allowLoopbackHttp) {
+        if (rawUrl == null || rawUrl.isBlank())
+            return false;
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isBlank() || uri.getRawUserInfo() != null)
+                return false;
+            if ("https".equalsIgnoreCase(scheme))
+                return true;
+            if (allowLoopbackHttp && "http".equalsIgnoreCase(scheme)) {
+                String lowerHost = host.toLowerCase(Locale.ROOT);
+                return "localhost".equals(lowerHost) || "127.0.0.1".equals(lowerHost);
+            }
+            return false;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private CachedDiscovery discover(HttpClient client, String rawIssuer) throws IOException, InterruptedException {
         if (rawIssuer == null || rawIssuer.isBlank())
             throw new IOException("OIDC issuer URL is not configured");
         String normalizedIssuer = rawIssuer.trim().replaceAll("/+$", "");
-        if (!normalizedIssuer.startsWith("https://") && !normalizedIssuer.startsWith("http://localhost"))
-            throw new IOException("OIDC issuer URL must use HTTPS");
+        if (!isAllowedOidcEndpointUri(normalizedIssuer, true))
+            throw new IOException("OIDC issuer URL must use HTTPS (or http://localhost for local testing)");
+        boolean allowLoopbackHttp = normalizedIssuer.regionMatches(true, 0, "http://", 0, 7);
 
         CachedDiscovery current = cachedDiscovery;
         long now = System.currentTimeMillis();
@@ -426,12 +448,23 @@ public final class OidcClientHelper {
             throw new IOException("OIDC discovery failed with HTTP " + resp.statusCode());
 
         JsonObject doc = JsonParser.parseString(resp.body()).getAsJsonObject();
-        String issuer = firstNonBlank(getString(doc, "issuer"), normalizedIssuer);
+        String discoveredIssuer = getString(doc, "issuer");
+        if (discoveredIssuer != null && !discoveredIssuer.isBlank()) {
+            String cleanDiscovered = discoveredIssuer.trim().replaceAll("/+$", "");
+            if (!cleanDiscovered.equals(normalizedIssuer))
+                throw new IOException("OIDC discovery issuer mismatch");
+        }
+        String issuer = firstNonBlank(discoveredIssuer, normalizedIssuer);
         String authEndpoint = getString(doc, "authorization_endpoint");
         String tokenEndpoint = getString(doc, "token_endpoint");
         String jwksUri = getString(doc, "jwks_uri");
         if (authEndpoint == null || tokenEndpoint == null || jwksUri == null)
             throw new IOException("OIDC discovery metadata is incomplete");
+        if (!isAllowedOidcEndpointUri(authEndpoint, allowLoopbackHttp)
+                || !isAllowedOidcEndpointUri(tokenEndpoint, allowLoopbackHttp)
+                || !isAllowedOidcEndpointUri(jwksUri, allowLoopbackHttp)) {
+            throw new IOException("OIDC discovery endpoints must use HTTPS");
+        }
 
         CachedDiscovery resolved = new CachedDiscovery(
                 issuer, authEndpoint, tokenEndpoint, jwksUri, now + DISCOVERY_TTL_MILLIS);
@@ -480,6 +513,9 @@ public final class OidcClientHelper {
             if (!elem.isJsonObject())
                 continue;
             JsonObject jwk = elem.getAsJsonObject();
+            String jwkUse = getString(jwk, "use");
+            if (jwkUse != null && !"sig".equals(jwkUse))
+                continue;
             String jwkKid = getString(jwk, "kid");
             if (kid != null && jwkKid != null && !kid.equals(jwkKid))
                 continue;
@@ -517,11 +553,20 @@ public final class OidcClientHelper {
 
         if (!audienceMatches(payload.get("aud"), expectedAudience))
             throw new IOException("OIDC id_token audience mismatch");
+        JsonElement audEl = payload.get("aud");
+        if (audEl != null && audEl.isJsonArray() && audEl.getAsJsonArray().size() > 1) {
+            String azp = getString(payload, "azp");
+            if (azp == null || !expectedAudience.equals(azp))
+                throw new IOException("OIDC id_token authorized party (azp) mismatch");
+        }
 
         long nowSec = System.currentTimeMillis() / 1000L;
         JsonElement expEl = payload.get("exp");
         if (expEl == null || !expEl.isJsonPrimitive() || expEl.getAsLong() + 60L < nowSec)
             throw new IOException("OIDC id_token has expired");
+        JsonElement nbfEl = payload.get("nbf");
+        if (nbfEl != null && nbfEl.isJsonPrimitive() && nbfEl.getAsLong() - 60L > nowSec)
+            throw new IOException("OIDC id_token is not yet valid (nbf)");
 
         String nonce = getString(payload, "nonce");
         if (expectedNonce != null && !expectedNonce.equals(nonce))

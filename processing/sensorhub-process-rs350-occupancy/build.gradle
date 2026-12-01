@@ -6,6 +6,11 @@ dependencies {
   implementation 'org.sensorhub:sensorhub-core:' + oshCoreVersion
     implementation project(':sensorhub-utils-rad')
   implementation project(':sensorhub-driver-rs350')
+  testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+  useJUnit()
 }
 
 sourceSets {

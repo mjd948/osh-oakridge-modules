@@ -89,17 +89,17 @@ public class BasicSessionConfig extends SecurityModuleConfig {
     @DisplayInfo(label = "External SSO Admin Console URL", desc = "Optional HTTPS URL to an external federated user management console (such as Authentik, Keycloak, Entra ID, or Okta), surfaced as a shortcut in Users & Access.")
     public String externalIdentityConsoleUrl = "";
 
-    @DisplayInfo(label = "Enable Trusted Tunnel SSO", desc = "Accept verified user identity headers injected by an authenticated Zero Trust tunnel sidecar (such as Octelium).")
+    @DisplayInfo(label = "Enable Trusted Tunnel SSO", desc = "Accept verified user identity headers injected by an authenticated Zero Trust tunnel or Authentik forward-auth reverse proxy.")
     public boolean trustedTunnelSsoEnabled = false;
 
-    @DisplayInfo(label = "Trusted Tunnel Identity Header", desc = "HTTP header carrying the verified tunnel username.")
-    public String trustedTunnelUserHeader = "X-Octelium-User";
+    @DisplayInfo(label = "Trusted Tunnel Identity Header", desc = "HTTP header carrying the verified tunnel or forward-auth username (default X-Authentik-Username; configurable for any trusted reverse proxy).")
+    public String trustedTunnelUserHeader = "X-Authentik-Username";
 
-    @DisplayInfo(label = "Trusted Tunnel Groups Header", desc = "Optional HTTP header carrying comma-delimited or JSON-array verified tunnel group names mapped against OIDC Administrator/Operator groups.")
-    public String trustedTunnelGroupsHeader = "X-Octelium-Groups";
+    @DisplayInfo(label = "Trusted Tunnel Groups Header", desc = "Optional HTTP header carrying pipe-, comma-, semicolon-delimited, or JSON-array verified group names mapped against OIDC Administrator/Operator groups (default X-Authentik-Groups).")
+    public String trustedTunnelGroupsHeader = "X-Authentik-Groups";
 
     @FieldType(FieldType.Type.PASSWORD)
-    @DisplayInfo(label = "Trusted Tunnel Shared Secret", desc = "Required secret header (X-Oscar-Tunnel-Secret, >= 16 characters) proving the request originated from the local tunnel sidecar.")
+    @DisplayInfo(label = "Trusted Tunnel Shared Secret", desc = "Required secret header (X-Oscar-Tunnel-Secret, >= 16 characters) proving the request originated from the trusted Zero Trust tunnel or reverse proxy.")
     public String trustedTunnelSharedSecret = "";
 
     @DisplayInfo(label = "Auto-Provision Tunnel Users as Viewer", desc = "Automatically create a read-only Viewer profile when a verified tunnel user has no existing local OSCAR account.")

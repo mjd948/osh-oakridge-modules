@@ -44,6 +44,12 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
     private long lastReconnectAttemptMs;
     /** Guards swapping commProvider/messageHandler without holding this monitor across TCP connect timeouts. */
     private final Object connectionSwapLock = new Object();
+    /** Shared across all outputs so drifted device RTC warnings are rate-limited once per sensor. */
+    private final Rs350ClockSanitizer clockSanitizer = new Rs350ClockSanitizer();
+
+    public Rs350ClockSanitizer getClockSanitizer() {
+        return clockSanitizer;
+    }
 
     @Override
     protected void doInit() throws SensorHubException {
