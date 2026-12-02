@@ -1,4 +1,4 @@
-# Manuel d'administration et d'exploitation d'OSCAR 4.0.2
+# Manuel d'administration et d'exploitation d'OSCAR 4.0.3
 
 Ce manuel couvre la première utilisation et l'exploitation complète : certificat, connexion, plan géoréférencé, import/création des voies, adjudication et preuves, événements, statistiques nationales, rapports et fédération de nœuds.
 
@@ -32,7 +32,7 @@ L'interface d'administration sélectionne automatiquement le manuel correspondan
 
 Vous avez besoin :
 
-- d'un déploiement OSCAR 4.0.2 installé et démarré ;
+- d'un déploiement OSCAR 4.0.3 installé et démarré ;
 - de l'URL OSCAR, généralement `https://oscar.local/` sauf si un autre hôte a été choisi ;
 - d'un compte administrateur pour `/sensorhub/admin` ;
 - de l'image de site approuvée et des coordonnées des coins inférieur gauche et supérieur droit ;
@@ -1057,7 +1057,7 @@ Une fois les portails distants connectés via des jetons `oscar_fed_...`, **Év�
 
 ## 12. Conservation des données et stockage
 
-Le profil standard OSCAR 4.0.2 utilise l'architecture à plusieurs niveaux sur PostgreSQL 19.0 optimisé +
+Le profil standard OSCAR 4.0.3 utilise l'architecture à plusieurs niveaux sur PostgreSQL 19.0 optimisé +
 PostGIS 3.7.0 et Apache Parquet V2 en mode `PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`),
 unique mode de stockage dans OSCAR 4.0 (le bac à sable de formation fonctionne également en
 `PARQUET_PRIMARY` avec `archive.enabled = false`). Les flux de configuration statiques (`sensorLocation`,
@@ -1145,7 +1145,7 @@ Utilisez les commandes `archive status`, `archive verify`, de conservation, d'ex
 suppression avec simulation/jeton du lanceur, ainsi que `backup` et `backup-verify` uniquement en mode
 `single`. Protégez séparément la clé de chiffrement et conservez une copie hors hôte si la politique
 du site exige un autre domaine de défaillance. Ne supprimez jamais à la main les fichiers catalogués.
-OSCAR 4.0.2 établit la base globale de démarrage propre : les déploiements pilotes antérieurs à 4.0
+OSCAR 4.0.3 établit la base globale de démarrage propre : les déploiements pilotes antérieurs à 4.0
 (`3.5`–`3.12`) effectuent une installation propre avec `oscar init`, et toutes les versions futures
 `4.0.0 -> 4.x -> 5.x` — y compris les futures versions majeures de PostgreSQL — se mettent à niveau
 sur place avec retour arrière automatique instantané en cas d'échec. Les guides de stockage de
@@ -1347,7 +1347,7 @@ Les administrateurs peuvent mettre à niveau OSCAR directement depuis **OSCAR Vi
   </video>
 </details>
 
-Pour les nouveaux serveurs physiques Ubuntu Server 24.04 LTS, téléchargez l’archive autonome **`oscar-4.0.2-autoinstall-usb-creator.zip`** (`~73 KiB`) avec `ubuntu-24.04.x-live-server-amd64.iso` et `oscar-4.0.2-ubuntu-x86_64-offline-full.zip` sans décompresser au préalable l’archive hors ligne. Lancez l’**interface graphique (GUI)** (`create-autoinstall-usb.bat` sous Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` sous Ubuntu), le **TUI interactif** (`-Tui` / `--tui`) ou la **CLI** pour préparer une clé USB UEFI Secure-Boot avec hachage SHA-512 (`$6$`), chiffrement LUKS2 facultatif, `--require-sudo-password`, `--ssh-keys-only` et **préconfiguration clé en main du site** (mot de passe web initial `admin` haché en PBKDF2 sans texte clair sur la clé, `lanes.csv` / `config.json` et initialisation automatique au premier démarrage via `-AutoInitOscar` / `--auto-init-oscar` afin qu’il ne reste sur site qu’à inscrire les opérateurs et téléverser `.pmtiles` ou le schéma du site), tout en protégeant les disques internes et `OSCAR_BACKUP`. Une fois la clé créée, les utilitaires Windows 11 et Ubuntu enregistrent automatiquement une **fiche technique PDF imprimable d’une page** uniquement sur le poste local (`0600` sous Linux, ACL NTFS restreinte sous Windows — jamais écrite sur la clé USB) regroupant identifiants, mots de passe, phrases secrètes LUKS2/sauvegarde, résumé réseau (`site-network.env`), empreinte SHA-256 vérifiée, fichiers `seed/` et liste de contrôle post-installation.
+Pour les nouveaux serveurs physiques Ubuntu Server 24.04 LTS, téléchargez l’archive autonome **`oscar-4.0.3-autoinstall-usb-creator.zip`** (`~73 KiB`) avec `ubuntu-24.04.x-live-server-amd64.iso` et `oscar-4.0.3-ubuntu-x86_64-offline-full.zip` sans décompresser au préalable l’archive hors ligne. Lancez l’**interface graphique (GUI)** (`create-autoinstall-usb.bat` sous Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` sous Ubuntu), le **TUI interactif** (`-Tui` / `--tui`) ou la **CLI** pour préparer une clé USB UEFI Secure-Boot avec hachage SHA-512 (`$6$`), chiffrement LUKS2 facultatif, `--require-sudo-password`, `--ssh-keys-only` et **préconfiguration clé en main du site** (mot de passe web initial `admin` haché en PBKDF2 sans texte clair sur la clé, `lanes.csv` / `config.json` et initialisation automatique au premier démarrage via `-AutoInitOscar` / `--auto-init-oscar` afin qu’il ne reste sur site qu’à inscrire les opérateurs et téléverser `.pmtiles` ou le schéma du site), tout en protégeant les disques internes et `OSCAR_BACKUP`. Une fois la clé créée, les utilitaires Windows 11 et Ubuntu enregistrent automatiquement une **fiche technique PDF imprimable d’une page** uniquement sur le poste local (`0600` sous Linux, ACL NTFS restreinte sous Windows — jamais écrite sur la clé USB) regroupant identifiants, mots de passe, phrases secrètes LUKS2/sauvegarde, résumé réseau (`site-network.env`), empreinte SHA-256 vérifiée, fichiers `seed/` et liste de contrôle post-installation.
 
 ![Créateur de clé USB d’installation automatique Ubuntu 24.04 hors ligne](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1431,4 +1431,4 @@ Pour l'assistance technique, exportez une archive de diagnostic expurgée (`.zip
 
 ---
 
-Référence du document : comportement du code OSCAR 4.0.2, revu le 2026-10-18. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.
+Référence du document : comportement du code OSCAR 4.0.3, revu le 2026-10-18. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.

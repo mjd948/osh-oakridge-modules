@@ -1,4 +1,4 @@
-# Manual de administración y operación de OSCAR 4.0.2
+# Manual de administración y operación de OSCAR 4.0.3
 
 Este manual cubre el primer uso y la operación completa: certificado, acceso, plano georreferenciado, importación/creación de carriles, adjudicación y evidencias, eventos, estadísticas nacionales, informes y federación de nodos.
 
@@ -32,7 +32,7 @@ La interfaz de administración selecciona automáticamente la versión del manua
 
 Necesita:
 
-- un despliegue OSCAR 4.0.2 instalado y en ejecución;
+- un despliegue OSCAR 4.0.3 instalado y en ejecución;
 - la URL de OSCAR, normalmente `https://oscar.local/` salvo que se haya elegido otro host;
 - una cuenta administradora para `/sensorhub/admin`;
 - la imagen aprobada del sitio y la latitud/longitud de sus esquinas inferior izquierda y superior derecha;
@@ -1058,7 +1058,7 @@ Con nodos remotos conectados mediante tokens `oscar_fed_...`, **Eventos -> Compa
 
 ## 12. Retención de datos y almacenamiento
 
-El perfil estándar de OSCAR 4.0.2 utiliza la arquitectura por niveles sobre PostgreSQL 19.0 ajustado +
+El perfil estándar de OSCAR 4.0.3 utiliza la arquitectura por niveles sobre PostgreSQL 19.0 ajustado +
 PostGIS 3.7.0 y Apache Parquet V2 en modo `PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`),
 único modo de almacenamiento en OSCAR 4.0 (el entorno efímero de formación también opera en
 `PARQUET_PRIMARY` con `archive.enabled = false`). Los flujos de configuración estáticos (`sensorLocation`,
@@ -1142,7 +1142,7 @@ instantánea gestionada anterior.
 Use los comandos `archive status`, `archive verify`, retenciones, exportación portátil y eliminación
 con vista previa y token del lanzador, y `backup` y `backup-verify` solo en modo `single`. Proteja por
 separado la clave de cifrado y conserve una copia externa si la política del sitio exige otro dominio
-de fallo. Nunca borre directamente archivos catalogados. OSCAR 4.0.2 establece la línea base global
+de fallo. Nunca borre directamente archivos catalogados. OSCAR 4.0.3 establece la línea base global
 de inicio limpio: las instalaciones piloto anteriores a 4.0 (`3.5`–`3.12`) realizan una instalación nueva
 con `oscar init`, y todas las versiones futuras `4.0.0 -> 4.x -> 5.x` — incluidas futuras versiones
 mayores de PostgreSQL — se actualizan en el sitio con reversión automática instantánea en caso de fallo.
@@ -1344,7 +1344,7 @@ Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer ->
   </video>
 </details>
 
-Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-4.0.2-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-4.0.2-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
+Para nuevos servidores físicos Ubuntu Server 24.04 LTS, descargue el paquete independiente **`oscar-4.0.3-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con `ubuntu-24.04.x-live-server-amd64.iso` y `oscar-4.0.3-ubuntu-x86_64-offline-full.zip` sin descomprimir antes el paquete sin conexión. Ejecute la **GUI de escritorio** (`create-autoinstall-usb.bat` en Windows 11 o `sudo bash create-autoinstall-usb.sh --gui` en Ubuntu), la **TUI interactiva** (`-Tui` / `--tui`) o la **CLI** para crear un USB UEFI Secure-Boot con hash SHA-512 (`$6$`), cifrado LUKS2 opcional, `--require-sudo-password`, `--ssh-keys-only` y **preconfiguración llave en mano del sitio** (contraseña web inicial `admin` con hash PBKDF2 sin texto plano en el USB, `lanes.csv` / `config.json` y auto-inicialización en el primer arranque mediante `-AutoInitOscar` / `--auto-init-oscar` para que en el sitio solo registre usuarios y suba `.pmtiles` o el plano de fondo), protegiendo siempre los discos internos y `OSCAR_BACKUP`. Al finalizar, tanto el creador de Windows 11 como el de Ubuntu generan automáticamente un **PDF imprimible de una página para el técnico** guardado únicamente en la estación local (`0600` en Linux, ACL NTFS restringida en Windows; nunca en el USB) con usuarios, contraseñas, frases de paso LUKS2/respaldo, resumen de red estática (`site-network.env`), SHA-256 verificado, archivos `seed/` y lista de verificación posterior a la instalación.
 
 ![Creador USB de autoinstalación Ubuntu 24.04 sin conexión](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1428,4 +1428,4 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
 
 ---
 
-Base del documento: comportamiento del código OSCAR 4.0.2, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.
+Base del documento: comportamiento del código OSCAR 4.0.3, revisado el 2026-10-18. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.

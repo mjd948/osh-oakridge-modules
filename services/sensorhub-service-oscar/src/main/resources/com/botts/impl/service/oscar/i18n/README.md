@@ -1,4 +1,4 @@
-# OSCAR 4.0.2 administrator and operator manual
+# OSCAR 4.0.3 administrator and operator manual
 
 This manual covers the complete first-use and operations workflow including certificate trust, sign-in, site-diagram georeferencing, lane import/manual creation, alarm adjudication and evidence, event review, national statistics, reports, and node federation.
 
@@ -32,7 +32,7 @@ The screenshots show the English interface. OSCAR also supplies Spanish, French,
 
 You need:
 
-- an installed and running OSCAR 4.0.2 deployment;
+- an installed and running OSCAR 4.0.3 deployment;
 - the OSCAR URL, normally `https://oscar.local/` unless deployment selected another hostname;
 - an administrator account for `/sensorhub/admin`;
 - the approved site image and the latitude/longitude of its lower-left and upper-right corners;
@@ -1092,7 +1092,7 @@ Once one or more remote portals are connected via `oscar_fed_...` Federation Ser
 
 ## 12. Data retention and storage behavior
 
-The standard OSCAR 4.0.2 profile uses the tiered tuned PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2
+The standard OSCAR 4.0.3 profile uses the tiered tuned PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2
 architecture in `PARQUET_PRIMARY` mode (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`), which is OSCAR 4.0's sole
 storage mode (the ephemeral Training Sandbox also runs `PARQUET_PRIMARY` with `archive.enabled = false`). Static
 singleton configuration streams (`sensorLocation`, `adjudicationCodes`, `siteInfo`) remain in PostgreSQL
@@ -1171,7 +1171,7 @@ managed snapshot is removed automatically.
 Use the release launcher's `archive status`, `archive verify`, hold, portable-export, and tokenized
 dry-run/purge workflows, plus `backup` and `backup-verify` only in `single` mode. Protect the backup
 encryption key separately and retain an off-host copy if site policy requires another failure
-domain. Never delete cataloged archive/media files directly. OSCAR 4.0.2 establishes the clean-start
+domain. Never delete cataloged archive/media files directly. OSCAR 4.0.3 establishes the clean-start
 global baseline: pre-4.0 pilot deployments (`3.5`–`3.12`) perform a fresh `oscar init` installation,
 and all future `4.0.0 -> 4.x -> 5.x` releases — including future PostgreSQL major versions — upgrade
 cleanly in place with automatic side-by-side rollback safety.
@@ -1373,7 +1373,7 @@ Administrators can update OSCAR directly from **OSCAR Viewer -> Users & Access (
   </video>
 </details>
 
-For new bare-metal Ubuntu Server 24.04 LTS appliances, download the compact standalone **`oscar-4.0.2-autoinstall-usb-creator.zip`** (`~73 KiB`) alongside `ubuntu-24.04.x-live-server-amd64.iso` and `oscar-4.0.2-ubuntu-x86_64-offline-full.zip` without unpacking the offline bundle first. Launch the **Desktop GUI** (`create-autoinstall-usb.bat` on Windows 11 or `sudo bash create-autoinstall-usb.sh --gui` on Ubuntu), **Interactive Terminal TUI** (`-Tui` / `--tui`), or **Scriptable CLI** to build a UEFI Secure-Boot installer USB with native `$6$` SHA-512 Linux password hashing, optional 12+ character LUKS2 full-disk encryption, `--require-sudo-password`, `--ssh-keys-only`, and **Turnkey Site Pre-Configuration**—pre-staging a PBKDF2-hashed initial OSCAR web `admin` password (`14+` characters, zero plaintext on USB), `lanes.csv` / `config.json`, and unattended first-boot OSCAR initialization (`-AutoInitOscar` / `--auto-init-oscar`) so on arrival at the site you only open `https://<hostname>/`, register site operators, and upload `.pmtiles` or the site background diagram while keeping internal OS and `OSCAR_BACKUP` disks strictly protected. After building the stick, both the Windows 11 and Ubuntu creators automatically save a printable 1-page **Technician Handover One-Sheet PDF** strictly to the local staging workstation (`0600` on Linux, restricted current-user NTFS ACL on Windows—never written to the USB drive) containing usernames, passwords, LUKS2/backup passphrases, parsed `site-network.env` IP settings, verified SHA-256 checksums, staged seed files, and post-autoinstall checklist steps.
+For new bare-metal Ubuntu Server 24.04 LTS appliances, download the compact standalone **`oscar-4.0.3-autoinstall-usb-creator.zip`** (`~73 KiB`) alongside `ubuntu-24.04.x-live-server-amd64.iso` and `oscar-4.0.3-ubuntu-x86_64-offline-full.zip` without unpacking the offline bundle first. Launch the **Desktop GUI** (`create-autoinstall-usb.bat` on Windows 11 or `sudo bash create-autoinstall-usb.sh --gui` on Ubuntu), **Interactive Terminal TUI** (`-Tui` / `--tui`), or **Scriptable CLI** to build a UEFI Secure-Boot installer USB with native `$6$` SHA-512 Linux password hashing, optional 12+ character LUKS2 full-disk encryption, `--require-sudo-password`, `--ssh-keys-only`, and **Turnkey Site Pre-Configuration**—pre-staging a PBKDF2-hashed initial OSCAR web `admin` password (`14+` characters, zero plaintext on USB), `lanes.csv` / `config.json`, and unattended first-boot OSCAR initialization (`-AutoInitOscar` / `--auto-init-oscar`) so on arrival at the site you only open `https://<hostname>/`, register site operators, and upload `.pmtiles` or the site background diagram while keeping internal OS and `OSCAR_BACKUP` disks strictly protected. After building the stick, both the Windows 11 and Ubuntu creators automatically save a printable 1-page **Technician Handover One-Sheet PDF** strictly to the local staging workstation (`0600` on Linux, restricted current-user NTFS ACL on Windows—never written to the USB drive) containing usernames, passwords, LUKS2/backup passphrases, parsed `site-network.env` IP settings, verified SHA-256 checksums, staged seed files, and post-autoinstall checklist steps.
 
 ![Bare-Metal Ubuntu 24.04 Offline Autoinstall USB Creator](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1457,4 +1457,4 @@ When collecting support data, export a redacted troubleshooting support bundle (
 
 ---
 
-Document baseline: OSCAR 4.0.2 source behavior, reviewed 2026-10-18. If a later release changes fields or workflows, update the English canonical manual and all three translations together.
+Document baseline: OSCAR 4.0.3 source behavior, reviewed 2026-10-18. If a later release changes fields or workflows, update the English canonical manual and all three translations together.
