@@ -69,6 +69,8 @@ import org.sensorhub.impl.security.session.OscarIdentityStore.PasskeyRecord;
 import org.sensorhub.impl.security.session.OscarIdentityStore.PendingChallenge;
 import org.sensorhub.impl.security.session.OscarIdentityStore.PersistedSession;
 import org.sensorhub.impl.security.session.OscarIdentityStore.UserProfileRecord;
+import org.sensorhub.api.security.IPermission;
+import org.sensorhub.impl.security.PermissionRequest;
 import org.slf4j.Logger;
 
 /**
@@ -370,6 +372,14 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
 
                 if (sessionSubpath != null) {
                     handleSessionApi(request, response, activeSession, sessionSubpath);
+                    return Authentication.SEND_CONTINUE;
+                }
+
+                // A signed-in account that may not open the web app (for example a phone's
+                // mobile-ingest upload account) would otherwise get a bare 403 from the root file
+                // server on every page, with no way to sign out or switch users.
+                if (isBlockedFromWebApp(request, username)) {
+                    renderNoWebAccess(request, response, username);
                     return Authentication.SEND_CONTINUE;
                 }
 
@@ -2161,6 +2171,86 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             throw new IllegalArgumentException("External SSO console URL must use https:// without embedded credentials");
         }
         return parsed.toASCIIString();
+    }
+
+    // -------------------------------------------------------------------------
+    // No web access page (signed in, but the account may not open the viewer)
+    // -------------------------------------------------------------------------
+
+    /** Module type alias of the root file server that serves the OSCAR viewer. */
+    static final String FILESERVER_PERMISSION_PREFIX = "fileserver[";
+
+    /** title, body (with %s for the user), sign-out button; per login language. */
+    private static final Map<String, String[]> NO_WEB_ACCESS_COPY = Map.of(
+            "en", new String[] {"No web access for this account", "You are signed in as %s, but this account cannot open the OSCAR web app. Sign out to sign in as a different user.", "Sign out and switch user"},
+            "es", new String[] {"Sin acceso web para esta cuenta", "Ha iniciado sesi\u00f3n como %s, pero esta cuenta no puede abrir la aplicaci\u00f3n web de OSCAR. Cierre la sesi\u00f3n para entrar con otro usuario.", "Cerrar sesi\u00f3n y cambiar de usuario"},
+            "fr", new String[] {"Pas d\u2019acc\u00e8s web pour ce compte", "Vous \u00eates connect\u00e9 en tant que %s, mais ce compte ne peut pas ouvrir l\u2019application web OSCAR. D\u00e9connectez-vous pour vous connecter avec un autre utilisateur.", "Se d\u00e9connecter et changer d\u2019utilisateur"},
+            "el", new String[] {"\u03a7\u03c9\u03c1\u03af\u03c2 \u03c0\u03c1\u03cc\u03c3\u03b2\u03b1\u03c3\u03b7 web \u03b3\u03b9\u03b1 \u03b1\u03c5\u03c4\u03cc\u03bd \u03c4\u03bf\u03bd \u03bb\u03bf\u03b3\u03b1\u03c1\u03b9\u03b1\u03c3\u03bc\u03cc", "\u0388\u03c7\u03b5\u03c4\u03b5 \u03c3\u03c5\u03bd\u03b4\u03b5\u03b8\u03b5\u03af \u03c9\u03c2 %s, \u03b1\u03bb\u03bb\u03ac \u03b1\u03c5\u03c4\u03cc\u03c2 \u03bf \u03bb\u03bf\u03b3\u03b1\u03c1\u03b9\u03b1\u03c3\u03bc\u03cc\u03c2 \u03b4\u03b5\u03bd \u03bc\u03c0\u03bf\u03c1\u03b5\u03af \u03bd\u03b1 \u03b1\u03bd\u03bf\u03af\u03be\u03b5\u03b9 \u03c4\u03b7\u03bd \u03b5\u03c6\u03b1\u03c1\u03bc\u03bf\u03b3\u03ae web \u03c4\u03bf\u03c5 OSCAR. \u0391\u03c0\u03bf\u03c3\u03c5\u03bd\u03b4\u03b5\u03b8\u03b5\u03af\u03c4\u03b5 \u03b3\u03b9\u03b1 \u03bd\u03b1 \u03c3\u03c5\u03bd\u03b4\u03b5\u03b8\u03b5\u03af\u03c4\u03b5 \u03bc\u03b5 \u03ac\u03bb\u03bb\u03bf\u03bd \u03c7\u03c1\u03ae\u03c3\u03c4\u03b7.", "\u0391\u03c0\u03bf\u03c3\u03cd\u03bd\u03b4\u03b5\u03c3\u03b7 \u03ba\u03b1\u03b9 \u03b1\u03bb\u03bb\u03b1\u03b3\u03ae \u03c7\u03c1\u03ae\u03c3\u03c4\u03b7"}
+    );
+
+    /**
+     * True when this is a browser page load of the viewer (outside {@code /sensorhub}) by a user
+     * whom the root file server would refuse, because no role of theirs grants any
+     * {@code fileserver[...]} permission. Requests under {@code /sensorhub}, API calls and
+     * nodes without access control or without a file server are left alone.
+     */
+    boolean isBlockedFromWebApp(HttpServletRequest request, String username) {
+        if (securityManager == null || !securityManager.isAccessControlEnabled())
+            return false;
+        if (!"GET".equalsIgnoreCase(request.getMethod()) || !acceptsHtml(request))
+            return false;
+        String uri = request.getRequestURI();
+        if (uri == null || uri.equals("/sensorhub") || uri.startsWith("/sensorhub/"))
+            return false;
+        String ctx = request.getContextPath();
+        if (ctx != null && !ctx.isEmpty() && !"/".equals(ctx))
+            return false;
+
+        IUserInfo user = securityManager.getUserInfo(username);
+        if (user == null)
+            return false;
+        java.util.Collection<IPermission> modulePerms = securityManager.getAllModulePermissions();
+        if (modulePerms == null)
+            return false;
+        boolean anyFileServer = false;
+        for (IPermission perm : modulePerms) {
+            if (perm == null || perm.getName() == null || !perm.getName().startsWith(FILESERVER_PERMISSION_PREFIX))
+                continue;
+            anyFileServer = true;
+            try {
+                if (securityManager.isAuthorized(user, new PermissionRequest(perm)))
+                    return false;
+            } catch (RuntimeException e) {
+                log.debug("Cannot check web app access for {}: {}", username, e.getMessage());
+                return false;
+            }
+        }
+        return anyFileServer;
+    }
+
+    private void renderNoWebAccess(HttpServletRequest request, HttpServletResponse response, String username)
+            throws IOException {
+        String lang = resolveLoginLanguage(request);
+        String[] copy = NO_WEB_ACCESS_COPY.getOrDefault(lang, NO_WEB_ACCESS_COPY.get("en"));
+        String body = escapeHtml(copy[1]).replace("%s", "<strong>" + escapeHtml(username) + "</strong>");
+        String page = "<!doctype html><html lang=\"" + escapeHtml(lang) + "\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>" + escapeHtml(copy[0]) + "</title><style>"
+                + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;"
+                + "display:grid;place-items:center;min-height:100vh;margin:0}"
+                + "main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;"
+                + "width:min(25rem,calc(100% - 2.5rem))}"
+                + "h1{margin:0 0 .75rem;font-size:1.4rem}p{margin:0 0 1.25rem;color:#334155;line-height:1.45}"
+                + "a.btn{display:block;padding:.7rem;background:#0f4c81;color:#fff;border-radius:.4rem;"
+                + "font-weight:600;text-align:center;text-decoration:none}a.btn:hover{background:#0c3b66}"
+                + "</style></head><body><main><h1>" + escapeHtml(copy[0]) + "</h1>"
+                + "<p>" + body + "</p>"
+                + "<a class=\"btn\" href=\"" + LOGOUT_PATH + "\">" + escapeHtml(copy[2]) + "</a>"
+                + "</main></body></html>";
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setHeader("Cache-Control", "no-store");
+        response.setContentType("text/html; charset=UTF-8");
+        response.getOutputStream().write(page.getBytes(StandardCharsets.UTF_8));
     }
 
     // -------------------------------------------------------------------------
