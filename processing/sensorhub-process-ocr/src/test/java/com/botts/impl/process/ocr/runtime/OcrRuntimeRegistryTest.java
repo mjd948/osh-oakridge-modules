@@ -111,6 +111,8 @@ class OcrRuntimeRegistryTest {
                 ? new StubCustomOcrEngine().recognize(img)
                 : List.of();
         assertEquals(1, reads.size());
+        assertEquals(reads, new StubCustomOcrEngine().recognize(img, OcrEngine.DEFAULT_DET_MAX_SIDE, 0.93),
+                "Existing custom engines remain compatible with the per-lane rotation option");
 
         // 4. Reject corrupt upload fail-closed without losing active SPI engine
         Path badZip = tempDir.resolve("broken.zip");

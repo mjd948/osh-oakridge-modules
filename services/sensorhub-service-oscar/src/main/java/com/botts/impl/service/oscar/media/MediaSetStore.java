@@ -28,6 +28,10 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -90,6 +94,11 @@ public final class MediaSetStore {
     private static final String PUBLICATION_COMMIT_FILE = ".publication-commit.json";
     private static final String PARTIAL_MARKER = ".partial-";
     private static final String BUCKET_PATH_ANCHOR = ".oscar-retained-media-path-anchor";
+    private static final DateTimeFormatter CLIP_FILENAME_TS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss", Locale.ROOT);
+    private static final int MAX_CLIP_DEPTH = 3;
+    private static final long OLDEST_LIVE_CLIP_CACHE_TTL_NANOS = Duration.ofMinutes(5).toNanos();
+    private static final int MAX_LIVE_CLIP_STAT_FALLBACKS_PER_CAMERA = 256;
     private static final int MAX_INTERNAL_JSON_BYTES = 1024 * 1024;
     private static final byte[] DELETION_INDEX_HEADER = new byte[]{
             'O', 'S', 'C', 'A', 'R', 'M', 'D', 'I', 0, 0, 0, 1, 0, 0, 0, 36
@@ -138,6 +147,14 @@ public final class MediaSetStore {
     private int exactIndexCacheRecordCount;
     private volatile Runnable initialPublicationCommitHook = () -> { };
     private volatile Duration secondaryFrameRetention;
+    private volatile OldestLiveClipCacheEntry oldestLiveClipCache;
+
+    private record OldestLiveClipCacheEntry(
+            Optional<Instant> value,
+            long expiresAtNanos,
+            long rootMtimeMs,
+            long clipsDirMtimeMs
+    ) {}
 
     public MediaSetStore(IBucketStore bucketStore) throws DataStoreException {
         this(bucketStore, null);
@@ -260,15 +277,32 @@ public final class MediaSetStore {
         return result;
     }
 
+    /**
+     * Materializes every committed retained-media manifest in the bucket into a single list.
+     *
+     * @deprecated Unbounded full-catalog listing is unsafe for production multi-year deployments.
+     *             Use {@link #listManifests(String, int)} for bounded cursor pagination or
+     *             {@link #findEvent(String, int)} for targeted event lookups; retained only for
+     *             small test fixtures and backwards compatibility.
+     */
+    @Deprecated
     public List<ManifestEntry> listManifests() throws IOException {
         List<ManifestEntry> result = new ArrayList<>();
         try {
             if (!bucketStore.bucketExists(VIDEO_BUCKET))
                 return result;
-            for (String key : bucketStore.listObjects(VIDEO_BUCKET)) {
-                String normalizedKey = key.replace('\\', '/');
-                if (isFinalManifestKey(normalizedKey))
-                    result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
+            String cursor = "";
+            while (true) {
+                IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                        VIDEO_BUCKET, ROOT_PREFIX, "/" + MANIFEST_FILE, cursor, 1_000);
+                for (String key : page.keys()) {
+                    String normalizedKey = key.replace('\\', '/');
+                    if (isFinalManifestKey(normalizedKey))
+                        result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
+                }
+                if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
+                    break;
+                cursor = page.nextCursor();
             }
         } catch (DataStoreException e) {
             throw new IOException("Unable to list retained media catalog", e);
@@ -280,17 +314,27 @@ public final class MediaSetStore {
     public List<ManifestEntry> listManifests(String afterKey, int limit) throws IOException {
         if (limit < 1)
             throw new IllegalArgumentException("manifest listing limit must be positive");
-        String resumeAfter = afterKey == null ? "" : afterKey;
-        List<ManifestEntry> result = new ArrayList<>();
+        String cursor = afterKey == null ? "" : afterKey.replace('\\', '/');
+        List<ManifestEntry> result = new ArrayList<>(Math.min(limit, 256));
         try {
-            for (String key : bucketStore.listObjects(VIDEO_BUCKET, ROOT_PREFIX).stream()
-                    .map(value -> value.replace('\\', '/'))
-                    .filter(MediaSetStore::isFinalManifestKey)
-                    .filter(value -> value.compareTo(resumeAfter) > 0)
-                    .sorted()
-                    .limit(limit)
-                    .toList())
-                result.add(new ManifestEntry(key, readManifest(key)));
+            if (!bucketStore.bucketExists(VIDEO_BUCKET))
+                return result;
+            while (result.size() < limit) {
+                int remaining = limit - result.size();
+                IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                        VIDEO_BUCKET, ROOT_PREFIX, "/" + MANIFEST_FILE, cursor, remaining);
+                for (String key : page.keys()) {
+                    String normalizedKey = key.replace('\\', '/');
+                    if (isFinalManifestKey(normalizedKey)) {
+                        result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
+                        if (result.size() >= limit)
+                            break;
+                    }
+                }
+                if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
+                    break;
+                cursor = page.nextCursor();
+            }
         } catch (DataStoreException e) {
             throw new IOException("Unable to scan retained media catalog", e);
         }
@@ -524,6 +568,224 @@ public final class MediaSetStore {
 
     public Optional<Duration> secondaryFrameRetention() {
         return Optional.ofNullable(secondaryFrameRetention);
+    }
+
+    /**
+     * Inspects {@code videos/clips/} recursively up to {@value #MAX_CLIP_DEPTH} directory levels
+     * plus immediate top-level video files under {@code videos/} (explicitly skipping
+     * {@code retained-media/}, {@code streams/}, symlinks, and partials) to find the earliest
+     * timestamp among live raw video clips still on disk. Results are cached for 5 minutes and
+     * invalidated immediately when any clip is deleted or pruned.
+     */
+    public Optional<Instant> findOldestLiveClipTimestamp() {
+        Path clipsDir = videoBucketRoot.resolve("clips");
+        long nowNanos = System.nanoTime();
+        long rootMtimeMs = directoryMtimeOrAbsent(videoBucketRoot);
+        long clipsMtimeMs = directoryMtimeOrAbsent(clipsDir);
+        OldestLiveClipCacheEntry cached = this.oldestLiveClipCache;
+        if (cached != null
+                && (nowNanos - cached.expiresAtNanos()) < 0L
+                && cached.rootMtimeMs() == rootMtimeMs
+                && cached.clipsDirMtimeMs() == clipsMtimeMs) {
+            return cached.value();
+        }
+        Optional<Instant> computed = scanOldestLiveClipTimestamp(clipsDir);
+        this.oldestLiveClipCache = new OldestLiveClipCacheEntry(
+                computed,
+                nowNanos + OLDEST_LIVE_CLIP_CACHE_TTL_NANOS,
+                rootMtimeMs,
+                clipsMtimeMs
+        );
+        return computed;
+    }
+
+    public void invalidateOldestLiveClipCache() {
+        this.oldestLiveClipCache = null;
+    }
+
+    private Optional<Instant> scanOldestLiveClipTimestamp(Path clipsDir) {
+        Instant oldest = null;
+        if (!Files.isSymbolicLink(clipsDir) && Files.isDirectory(clipsDir, LinkOption.NOFOLLOW_LINKS)) {
+            oldest = earlier(oldest, findOldestClipRecursive(clipsDir, 0));
+        }
+        oldest = earlier(oldest, findOldestTopLevelVideoInBucketRoot(videoBucketRoot));
+        return Optional.ofNullable(oldest);
+    }
+
+    private static Instant findOldestClipRecursive(Path dir, int depth) {
+        String minTimestampedName = null;
+        Path minTimestampedPath = null;
+        Instant oldestFallbackMtime = null;
+        int fallbackStats = 0;
+        List<Path> subDirs = null;
+
+        try (var entries = Files.list(dir)) {
+            for (Path child : (Iterable<Path>) entries::iterator) {
+                if (Files.isSymbolicLink(child)) {
+                    continue;
+                }
+                String name = child.getFileName().toString();
+                if (name.startsWith(".")) {
+                    continue;
+                }
+                if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                    if (depth < MAX_CLIP_DEPTH) {
+                        if (subDirs == null) {
+                            subDirs = new ArrayList<>();
+                        }
+                        subDirs.add(child);
+                    }
+                    continue;
+                }
+                if (!isLiveClipFileName(name)) {
+                    continue;
+                }
+                if (hasLeadingClipTimestamp(name)) {
+                    if (minTimestampedName == null || name.compareTo(minTimestampedName) < 0) {
+                        minTimestampedName = name;
+                        minTimestampedPath = child;
+                    }
+                } else if (fallbackStats < MAX_LIVE_CLIP_STAT_FALLBACKS_PER_CAMERA
+                        && Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
+                    fallbackStats++;
+                    try {
+                        Instant mtime = Files.getLastModifiedTime(child, LinkOption.NOFOLLOW_LINKS).toInstant();
+                        oldestFallbackMtime = earlier(oldestFallbackMtime, mtime);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            return null;
+        }
+
+        Instant oldest = oldestFallbackMtime;
+        if (minTimestampedPath != null && Files.isRegularFile(minTimestampedPath, LinkOption.NOFOLLOW_LINKS)) {
+            oldest = earlier(oldest, extractClipTimestamp(minTimestampedPath, minTimestampedName));
+        }
+        if (subDirs != null) {
+            for (Path subDir : subDirs) {
+                oldest = earlier(oldest, findOldestClipRecursive(subDir, depth + 1));
+            }
+        }
+        return oldest;
+    }
+
+    private static Instant findOldestTopLevelVideoInBucketRoot(Path bucketRoot) {
+        if (Files.isSymbolicLink(bucketRoot) || !Files.isDirectory(bucketRoot, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        String minTimestampedName = null;
+        Path minTimestampedPath = null;
+        Instant oldestFallbackMtime = null;
+        int fallbackStats = 0;
+
+        try (var entries = Files.list(bucketRoot)) {
+            for (Path child : (Iterable<Path>) entries::iterator) {
+                if (Files.isSymbolicLink(child)) {
+                    continue;
+                }
+                String name = child.getFileName().toString();
+                if (name.startsWith(".")
+                        || "retained-media".equals(name)
+                        || "streams".equals(name)
+                        || "clips".equals(name)) {
+                    continue;
+                }
+                if (!isLiveClipFileName(name) || !Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                if (hasLeadingClipTimestamp(name)) {
+                    if (minTimestampedName == null || name.compareTo(minTimestampedName) < 0) {
+                        minTimestampedName = name;
+                        minTimestampedPath = child;
+                    }
+                } else if (fallbackStats < MAX_LIVE_CLIP_STAT_FALLBACKS_PER_CAMERA) {
+                    fallbackStats++;
+                    try {
+                        Instant mtime = Files.getLastModifiedTime(child, LinkOption.NOFOLLOW_LINKS).toInstant();
+                        oldestFallbackMtime = earlier(oldestFallbackMtime, mtime);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            return null;
+        }
+
+        Instant oldest = oldestFallbackMtime;
+        if (minTimestampedPath != null) {
+            oldest = earlier(oldest, extractClipTimestamp(minTimestampedPath, minTimestampedName));
+        }
+        return oldest;
+    }
+
+    private static long directoryMtimeOrAbsent(Path dir) {
+        if (dir == null || Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return Long.MIN_VALUE;
+        }
+        try {
+            return Files.getLastModifiedTime(dir, LinkOption.NOFOLLOW_LINKS).toMillis();
+        } catch (IOException ignored) {
+            return Long.MIN_VALUE;
+        }
+    }
+
+    private static Instant earlier(Instant current, Instant candidate) {
+        if (candidate == null) {
+            return current;
+        }
+        return (current == null || candidate.isBefore(current)) ? candidate : current;
+    }
+
+    private static boolean isLiveClipFileName(String name) {
+        if (name == null || name.isEmpty() || name.startsWith(".")
+                || name.contains(PARTIAL_MARKER) || name.endsWith(".partial")) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".mp4")
+                || lower.endsWith(".ts")
+                || lower.endsWith(".mkv")
+                || lower.endsWith(".avi")
+                || lower.endsWith(".mov");
+    }
+
+    private static boolean hasLeadingClipTimestamp(String name) {
+        if (name == null || name.length() < 19) {
+            return false;
+        }
+        return Character.isDigit(name.charAt(0)) && Character.isDigit(name.charAt(1))
+                && Character.isDigit(name.charAt(2)) && Character.isDigit(name.charAt(3))
+                && name.charAt(4) == '-'
+                && Character.isDigit(name.charAt(5)) && Character.isDigit(name.charAt(6))
+                && name.charAt(7) == '-'
+                && Character.isDigit(name.charAt(8)) && Character.isDigit(name.charAt(9))
+                && name.charAt(10) == '_'
+                && Character.isDigit(name.charAt(11)) && Character.isDigit(name.charAt(12))
+                && name.charAt(13) == '-'
+                && Character.isDigit(name.charAt(14)) && Character.isDigit(name.charAt(15))
+                && name.charAt(16) == '-'
+                && Character.isDigit(name.charAt(17)) && Character.isDigit(name.charAt(18));
+    }
+
+    private static Instant extractClipTimestamp(Path file, String name) {
+        Instant parsed = null;
+        if (hasLeadingClipTimestamp(name)) {
+            try {
+                parsed = LocalDateTime.parse(name.substring(0, 19), CLIP_FILENAME_TS).toInstant(ZoneOffset.UTC);
+            } catch (DateTimeParseException ignored) {
+            }
+        }
+        Instant mtime = null;
+        try {
+            mtime = Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
+        } catch (IOException ignored) {
+        }
+        if (parsed != null && mtime != null) {
+            return parsed.isBefore(mtime) ? parsed : mtime;
+        }
+        return parsed != null ? parsed : mtime;
     }
 
     public boolean requiresSourceLifecycleMaintenance(MediaManifest manifest) {
@@ -1374,7 +1636,11 @@ public final class MediaSetStore {
 
     /** Deletes a videos-bucket object and makes its absence durable before returning. */
     public long deleteVideoObjectDurably(String key) throws IOException {
-        return deleteIfPresent(key);
+        try {
+            return deleteIfPresent(key);
+        } finally {
+            invalidateOldestLiveClipCache();
+        }
     }
 
     public long mediaSetBytes(MediaManifest manifest) {
@@ -2126,6 +2392,9 @@ public final class MediaSetStore {
         // The queue/member state that makes this delete retryable is cleared only after the
         // nearest existing parent has durably recorded this unlink (or a missing parent).
         forceDurableAbsence(path, key);
+        if (existed && key != null && !key.replace('\\', '/').startsWith("retained-media/")) {
+            invalidateOldestLiveClipCache();
+        }
         return new DurableDeleteResult(existed, bytes);
     }
 

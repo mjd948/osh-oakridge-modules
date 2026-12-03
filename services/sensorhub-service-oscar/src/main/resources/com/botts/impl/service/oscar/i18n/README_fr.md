@@ -1,4 +1,4 @@
-# Manuel d'administration et d'exploitation d'OSCAR 4.0.3
+# Manuel d'administration et d'exploitation d'OSCAR 4.0.4
 
 Ce manuel couvre la première utilisation et l'exploitation complète : certificat, connexion, plan géoréférencé, import/création des voies, adjudication et preuves, événements, statistiques nationales, rapports et fédération de nœuds.
 
@@ -32,7 +32,7 @@ L'interface d'administration sélectionne automatiquement le manuel correspondan
 
 Vous avez besoin :
 
-- d'un déploiement OSCAR 4.0.3 installé et démarré ;
+- d'un déploiement OSCAR 4.0.4 installé et démarré ;
 - de l'URL OSCAR, généralement `https://oscar.local/` sauf si un autre hôte a été choisi ;
 - d'un compte administrateur pour `/sensorhub/admin` ;
 - de l'image de site approuvée et des coordonnées des coins inférieur gauche et supérieur droit ;
@@ -41,6 +41,8 @@ Vous avez besoin :
 - d'un navigateur pris en charge sur un poste capable de résoudre et de joindre l'hôte OSCAR.
 
 Consultez le [Guide de démarrage rapide](https://github.com/ORNL/oscar/blob/main/dist/release/QUICKSTART.md) pour l'installation. Le [Guide de déploiement](https://github.com/ORNL/oscar/blob/main/dist/release/DEPLOYMENT.md) couvre l'initialisation, le DNS, les certificats, les commandes de cycle de vie, les contrôles de sécurité et les mises à niveau. OSCAR ne fournit aucun mot de passe administrateur par défaut ; il est défini pendant `oscar init`.
+
+Pour tout nouveau site en production, l'**installation automatique sur serveur physique Ubuntu Server par clé USB (Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 ou 26.04 LTS) constitue la **méthode de déploiement privilégiée et recommandée**. L'installation manuelle Docker sur Ubuntu Server (`oscar.sh`) et Windows 11 + WSL 2 (`oscar.bat`) demeurent des alternatives prises en charge.
 
 ### Conventions de coordonnées et de réseau
 
@@ -60,22 +62,24 @@ Consultez le [Guide de démarrage rapide](https://github.com/ORNL/oscar/blob/mai
 | **EML (Apprentissage automatique amélioré / Enhanced Machine Learning) et Code `9999`** | Algorithme pour portiques Rapiscan comparant les fenêtres gamma de basse, moyenne et haute énergie pour distinguer le fret **NORM** bénin des sources menaçantes. Lorsqu'une alarme est classée non menaçante, OSCAR enregistre une décision automatique (`Code 9999: EML Non-Threat`). |
 | **Occupation prolongée (`Fault - Extended Occupancy`) et Code `9998`** | Lorsqu'un véhicule occupe une voie pendant au moins son **Seuil d'occupation prolongée (min)** (`extendedOccupancyThresholdMinutes`, `1`–`1440` min, défaut `1` min), OSCAR publie `Fault - Extended Occupancy` et comptabilise le défaut dans les rapports et statistiques jusqu'à la libération de la voie. Si cette occupation prolongée se termine par une **alarme gamma seule** (`gammaAlarm = true`, `neutronAlarm = false`), OSCAR la masque de la file active du tableau de bord et enregistre une décision automatique (`Code 9998: Extended Occupancy Gamma Alarm`). Toute occupation prolongée comportant une alarme neutron n'est jamais adjugée automatiquement. |
 | **WebID et DRF (Fonction de réponse du détecteur)** | **WebID** est le service Sandia Full Spectrum d'identification isotopique des spectres téléversés (`.n42`, `.spe` ASCII Ortec, `.spc` binaire Ortec/Canberra et `.xml`), avec repli local automatique par photopics hors ligne ; les spectrogrammes gamma utilisent par défaut l'échelle logarithmique `Coups (Log)` avec bascule en un clic vers `Linéaire`. Une **DRF** indique à WebID le modèle physique et la géométrie du détecteur utilisé. |
-| **Fichier quotidien et codes (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Journal CSV quotidien par voie contenant les messages RPM bruts capturés de façon synchrone dans le journal binaire CRC32C récupérable après incident (`liveOnlyOutputNames: ["dailyFile"]`, conservant le flux ConSys MQTT en direct sans triple stockage PostgreSQL/Parquet) et servis de façon transparente sur le journal en direct du jour (`~11 ms`) et les CSV publiés via `/buckets/dailyfiles/dailyfile-slice` : `GB`/`NB` = bruit de fond gamma/neutrons, `GS` = début d'occupation, `GC`/`NC` = profil de comptage, `GA`/`NA`/`NS` = alarme gamma/neutrons, `GX` = fin d'occupation, `TT`/`TC` = défaut/rétablissement de sabotage, et `SG1`–`SG3`/`SN1`–`SN2` = paramètres quotidiens de configuration gamma/neutrons (qui mettent automatiquement à jour les paramètres du pilote Rapiscan en mémoire et regroupent les modifications dans `config.json`). |
+| **Fichier quotidien et codes (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Journal CSV quotidien par voie contenant les messages RPM bruts enregistrés de façon synchrone dans le journal récupérable après incident (sans dupliquer les lignes dans PostgreSQL ni dans Parquet) et servis sans coupure sur l'activité du jour comme sur les journées clôturées. Codes clés : `GB`/`NB` = bruit de fond gamma/neutrons, `GS` = début d'occupation, `GC`/`NC` = profil de comptage, `GA`/`NA`/`NS` = alarme gamma/neutrons, `GX` = fin d'occupation, `TT`/`TC` = défaut/rétablissement de sabotage, et `SG1`–`SG3`/`SN1`–`SN2` = paramètres quotidiens de configuration matérielle (appliqués automatiquement au pilote Rapiscan). |
 | **UUID d'événement (`Event UUID`)** | Identifiant unique global attribué à chaque événement d'occupation pour la recherche, l'exportation QR et le suivi dans les rapports et nœuds fédérés. |
-| **Vue opérationnelle (`Operational View`)** | Filtre nommé sélectionnable depuis le menu déroulant **Vue opérationnelle** de la barre supérieure (ou via `?view=<clé>` / `/view/<clé>`) limitant le Tableau de bord, les Événements, l'État de santé, la Carte et le Générateur de rapports à un groupe de voies précis dans le respect des permissions `allowedViews`. |
-| **Niveau froid Parquet (`PARQUET_PRIMARY`)** | Mode de stockage unique d'OSCAR 4.0 sur PostgreSQL 19.0 optimisé + PostGIS 3.7.0, dans lequel PostgreSQL conserve une fenêtre de transit de 30 minutes et l'archivage sans débordement scinde directement les partitions terminées à l'export en profils Apache Parquet V2 compressés ZSTD (`archive/datasets/observations/`) pour les 25 sorties persistées : `RAW_TELEMETRY` en écriture unique (16 flux 1 Hz/d'état jamais réécrits) et `RAW_EVENTS` avec filtres Bloom (9 flux d'événements consultables, compactés en `DAILY_EVENTS` puis `MONTHLY_EVENTS`), tandis que `dailyFile` fonctionne en direct uniquement (`liveOnlyOutputNames: ["dailyFile"]`). |
+| **Vue opérationnelle (`Operational View`)** | Filtre nommé sélectionnable depuis le menu déroulant **Vue opérationnelle** de la barre supérieure (ou via `?view=<clé>` / `/view/<clé>`) limitant le Tableau de bord, les Événements, l'État de santé, la Carte et le Générateur de rapports à un groupe de voies précis dans le respect des droits d'accès de chaque utilisateur. |
+| **Niveau froid Parquet (`PARQUET_PRIMARY`)** | Mode de stockage unique d'OSCAR 4.0.4 sur PostgreSQL et PostGIS. PostgreSQL conserve une fenêtre active de 30 minutes avant que l'archivage automatique n'exporte les partitions terminées en archives Apache Parquet compressées — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables — tandis que le fichier quotidien alimente directement le journal sans triple stockage. |
 | **Médias conservés à 5 images** | Pour chaque occupation avec alarme, OSCAR extrait 5 instantanés JPEG (`frame-01.jpg` à `frame-05.jpg`). Après 30 jours, les images secondaires (`01`, `02`, `04`, `05`) sont purgées et l'image centrale (`frame-03.jpg`) est conservée. |
-| **OCR des véhicules (`ocrConfig`)** | Lecture optique facultative par voie (`Activer l'OCR des véhicules = false` par défaut) analysant de façon asynchrone les codes conteneur ISO 6346 (avec chiffre de contrôle) et les plaques d'immatriculation selon les ressources CPU et mémoire disponibles (`OcrResourceGovernor`), publiant des candidats `vehicleOcr` (`PARQUET_PRIMARY`), des vignettes JPEG partitionnées par date (`/sensorhub/buckets/ocr/crops/<YYYY-MM-DD>/`, alignées sur `frame-03.jpg` et `ocrCropRetentionDays = 365`) et préremplissant l'**ID véhicule** pour les conteneurs ISO valides ou les plaques `>= 85%`. Lorsque `Alarmes uniquement` est décoché, les séquences hors alarme sont analysées de manière transitoire puis supprimées immédiatement tout en gardant `occupancy.videoPaths` vide (`[]`). |
+| **OCR des conteneurs et plaques (`OCR des véhicules`)** | Lecture optique facultative par voie (désactivée par défaut) analysant de façon asynchrone les codes conteneur ISO 6346 (avec chiffre de contrôle) et les plaques d'immatriculation selon les ressources disponibles du serveur. Elle conserve des vignettes JPEG classées par date avec `frame-03.jpg` (365 jours par défaut) et préremplit l'**ID véhicule** pour les conteneurs vérifiés ou les plaques `>= 85%` ; si **Alarmes uniquement** est décoché, les séquences hors alarme sont analysées puis supprimées immédiatement. |
+| **Fret NII (`WCO UFF 2.0` et `3.0.0`)** | Intégration facultative (désactivée par défaut) pour les archives d'inspection radiographique du fret (`.uff`). Les opérateurs peuvent téléverser des fichiers `.uff` locaux dans **Inspection secondaire** à tout moment, ou les administrateurs peuvent connecter un partage réseau en lecture seule avec indexation asynchrone fragmentée du plus récent au plus ancien, visionnage radiographique 16 bits et corrélation exacte ou tolérante à 1 caractère. |
 | **SAN (Nom alternatif du sujet)** | Liste des noms d'hôtes et adresses IP (tels que `oscar.local` et `192.0.2.10`) inscrits dans un certificat HTTPS que le navigateur vérifie avant d'établir la connexion. |
-| **Clés d'accès (WebAuthn / FIDO2) et sessions persistantes** | Connexion par clé publique (`ES256` / `RS256`) résistante à l'hameçonnage via Windows Hello, Touch ID, Face ID ou clés matérielles USB/NFC (comme YubiKey), vérifiée localement par OSCAR sans internet. Les postes dédiés restent connectés après redémarrage du navigateur, du serveur et `oscar upgrade` jusqu'au clic sur **Déconnexion** ; les sites sans téléphones utilisent des mots de passe locaux PBKDF2 individuels. |
-| **Jetons de service de fédération (`oscar_fed_...`)** | Identifiants révocables à privilège minimal (`Lecteur` ou `Opérateur`) créés dans **Utilisateurs et accès (`/users`)** pour fédérer les flux HTTP et MQTT sans partager de mots de passe administrateur. |
-| **Sauvegardes USB (`/usb-backups`)** | Sauvegarde incrémentale optionnelle sans interruption (`0,0 s`) sur SSD NVMe USB 3.x externe (`NTFS` par défaut) gérée depuis **OSCAR Viewer -> Sauvegardes USB** ou `oscar usb-backup`, avec modes `continual` ou `occasional`, éjection sécurisée (`SAFE_TO_UNPLUG`) et restauration `usb-backup restore`. |
-| **Extensions enfichables (`/extensions`)** | Espace d'administration (**OSCAR Viewer -> Extensions**) permettant de téléverser des règles/modèles OCR régionaux (`plate-rules.json`, `.onnx` ou `.jar` `OcrEngine`), des fonds de carte hors ligne Leaflet `.pmtiles` (unique pile cartographique d'OSCAR 4.0), des bibliothèques de spectroscopie, des certificats d'AC d'entreprise (`.pem`/`.crt`), des packs de politiques d'adjudication et des modules EML préservés lors d'`oscar upgrade`, avec retour en un clic aux valeurs fournies par défaut. |
-| **Bac à sable de formation pratique (`oscar-sandbox`, `:8444`)** | Pile Docker Compose éphémère isolée (`sudo bash oscar.sh sandbox start` / `.\oscar.bat sandbox start`) réutilisant les images OSCAR installées sur `:8444` en mode `PARQUET_PRIMARY` avec `archive.enabled = false`, micro-émulateurs locaux Rapiscan RPM (`127.0.0.1:10099`), sac à dos mobile RS-350 (`127.0.0.1:10110`), caméra RTSP conteneur (`127.0.0.1:8554/tutorial-cam`) et `WebRelay-Quad` (`127.0.0.1:10180`), 22 ateliers guidés entièrement traduits en 4 langues (`Pratiquer · Décoder · Regarder · Lire · Auto-vérifier`) pour Opérateur (`8`), Superviseur (`5`) et Administrateur (`9`) (avec glossaire de termes clés, pièges courants, guide des rôles, barres d’avancement, `/dashboards`, Sauvegardes USB/DR, canaux de mise à jour et vue scindée `/sensorhub/admin`), filigrane `TRAINING SANDBOX — NON-OPERATIONAL` et purge complète via `sandbox stop` sans toucher à PostgreSQL ni aux archives Parquet. |
-| **Feux et sirène du RPM (`webRelayConfig` — WebRelay-Quad)** | Intégration réseau facultative par voie (`Activer le contrôle WebRelay = false` par défaut) pour modules ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) via HTTP/XML (`stateFull.xml` / `state.xml`) sur unité primaire et unité auxiliaire facultative à contacts secs. Prend en charge le mode **Automatique (`AUTO`)** (armement `R1=1, R2=1` pendant l'occupation, suppression des feux et de la sirène pour `Code 9999: EML Non-Threat` et en option `Code 9998: Extended Occupancy Gamma Alarm`, impulsion `R3` feu rouge gamma + sirène et/ou `R4` feu bleu neutron sur alarme réelle, retour de sécurité `0,0,0,0` à l'arrêt), **Passage direct (`PASS_THROUGH`)**, **Muet (`MUTED`)** et les commandes manuelles administrateur dans `/sensorhub/admin`, **État de santé (`/health`)** et **Vue de voie (`/lane-view`)**. |
-| **Proxy de périphérie RPM en parallèle avec une CAS (`oscar-rpm-proxy`)** | Service Docker Compose isolé facultatif (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) pour exploiter OSCAR en parallèle d'une station centrale d'alarmes (CAS) existante. Diffuse `1–50` flux TCP Rapiscan RPM en temps réel (`< 1 ms`) en mode ports mappés (`11601..11650`) ou IP virtuelle transparente `:1600` sous Ubuntu 24.04, rejoue les trames `SG1..SG3` / `SN1..SN2`, maintient la CAS connectée lors des redémarrages/mises à niveau d'OSCAR et propage les déconnexions physiques du RPM en `<= 4,0 s`. |
-| **Tableaux personnalisés (`/dashboards`)** | Espace de travail multi-widgets optionnel accessible depuis **Tableaux personnalisés** (icône de mosaïque avec `+`) dans le menu latéral gauche sans modifier les vues canoniques d'OSCAR (`/`, `/event-log`, `/event-details`, `/lane-view`, `/health`, `/map`, `/national-view`, `/report`). Propose des **Modèles de départ** (**Mur multi-voies**, **Vue alarmes et carte**, **Vue d'ensemble statistique**, **Tableau de bord** et **Tableau vierge**), l'isolation des dispositions par opérateur et par **Vue opérationnelle**, l'import/export JSON validé (`<= 512 KiB`), un état de lecture isolé par table d'événements, la surveillance sonore globale des alarmes sur toutes les routes et des garde-fous pour 50 voies (`<= 4` widgets vidéo en direct et `<= 6` graphiques de comptage par page ; actualisation statistique automatique `>= 60 s` via compteurs de résumé `phenomenonTime` PostgreSQL avec `POOL <= 2`). |
-| **Système de détecteur mobile (`MobileDetectorSystem`)** | Module dédié dans SensorHub Admin (`http://sensorml.com/ont/swe/system/MobileDetectorLane`, formulaire `MobileDetectorConfigForm`) pour les détecteurs portables **sac à dos RS-350** (`STX..ETX` ANSI N42.42, spectres à 1 024 canaux + `WebID`) et **Kromek D5** (protocole RFC 1055 SLIP, spectres à 4 096 canaux). Active automatiquement la sortie GPS `location` tout en séparant les portiques fixes RS-350/D5 (`enableLocationOutput = false`) et en masquant les options de caméras, d'OCR véhicules, d'Occupation prolongée (`Code 9998`) et de WebRelay ; archive `location`, `alarm`, `KromekDetectorRadiometricsV1Report` et `KromekSerialRadiometricStatusReport` parmi les 25 flux persistés `PARQUET_PRIMARY` ; maintient l'état en ligne sans GPS en intérieur (`foregroundReport` / état radiométrique D5) ; et affiche les traces GPS et info-bulles d'alarmes sur la carte Leaflet `/map` ainsi que la spectroscopie sur `/lane-view`. |
+| **Clés d'accès (WebAuthn / FIDO2) et sessions persistantes** | Connexion résistante à l'hameçonnage via Windows Hello, Touch ID, Face ID ou clés matérielles USB/NFC (comme YubiKey), vérifiée localement par OSCAR sans internet. Les postes dédiés restent connectés après redémarrage du navigateur, du serveur et mises à niveau jusqu'au clic sur **Déconnexion** ou révocation administrative ; les sites sans téléphones peuvent utiliser des mots de passe locaux robustes individuels (indépendants de tout hub Zero-Trust ou SSO d'entreprise). |
+| **Jetons de service de fédération (`oscar_fed_...`)** | Identifiants révocables à privilège minimal (`Lecteur` ou `Opérateur`) créés sur un nœud supervisé dans **Utilisateurs et accès (`/users`) -> Jetons de fédération** et collés dans **Serveurs (`/servers?auth=bearer`)** sur le poste de supervision afin de fédérer données et alertes sans partager de mots de passe personnels. |
+| **Sauvegardes USB (`/usb-backups`)** | Sauvegarde incrémentale optionnelle sans interruption sur SSD NVMe USB 3.x externe (`NTFS` par défaut) gérée depuis **OSCAR Viewer -> Sauvegardes USB** ou `oscar usb-backup`, avec modes `continual` ou `occasional`, éjection sécurisée (`SAFE_TO_UNPLUG`) et restauration `usb-backup restore`. |
+| **Extensions enfichables (`/extensions`)** | Espace d'administration (**OSCAR Viewer -> Extensions d'exécution**) permettant de téléverser des packs OCR régionaux, des fonds de carte hors ligne Leaflet `.pmtiles`, des bibliothèques de spectroscopie, des certificats d'AC d'entreprise (`.pem`/`.crt`), des packs de politiques d'adjudication et des modules EML préservés lors des mises à niveau, avec retour en un clic aux valeurs par défaut. |
+| **Bac à sable de formation pratique (`oscar-sandbox`, `:8444`)** | Environnement temporaire isolé (`sudo bash oscar.sh sandbox start` / `.\oscar.bat sandbox start`) sur le port HTTPS `:8444` (mode `PARQUET_PRIMARY` avec archivage froid désactivé), équipé de simulateurs intégrés de RPM Rapiscan, sac à dos RS-350, caméra RTSP et `WebRelay-Quad`. Il propose 22 ateliers guidés en 4 langues pour Opérateur, Superviseur et Administrateur, appose le filigrane `TRAINING SANDBOX — NON-OPERATIONAL` sur chaque export et efface toutes les données d'exercice à l'arrêt sans toucher aux données réelles. |
+| **Feux et sirène du RPM (`WebRelay-Quad`)** | Intégration réseau facultative par voie (désactivée par défaut) pour modules ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) primaire et auxiliaire à contacts secs. Prend en charge le mode **Automatique (`AUTO`)** (suppression des feux et de la sirène sur `Code 9999: EML Non-Threat` et en option `Code 9998`, impulsion des indicateurs gamma/neutron sur alarme réelle, retour de sécurité à l'arrêt), **Passage direct (`PASS_THROUGH`)**, **Muet (`MUTED`)** et commandes manuelles en direct pour administrateurs. |
+| **Proxy de périphérie RPM en parallèle avec une CAS (`oscar-rpm-proxy`)** | Service conteneurisé isolé facultatif (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) pour exploiter OSCAR en parallèle d'une station centrale d'alarmes (CAS) existante. Il diffuse `1–50` flux TCP Rapiscan RPM en temps réel (`< 1 ms`) en mode ports mappés (`11601..11650`) ou IP virtuelle transparente `:1600`, rejoue les trames de configuration en cache, maintient la CAS connectée lors des redémarrages/mises à niveau et propage les déconnexions physiques en `<= 4,0 s`. |
+| **Tableaux personnalisés (`/dashboards`)** | Espace de travail multi-widgets optionnel accessible depuis le menu latéral gauche sans modifier les vues standard d'OSCAR. Propose des modèles de départ (**Mur multi-voies**, **Vue alarmes et carte**, **Vue d'ensemble statistique**, **Tableau de bord** et **Tableau vierge**), l'isolation par opérateur et par vue opérationnelle, l'import/export JSON validé (`<= 512 KiB`), la surveillance sonore globale des alarmes et des garde-fous pour 50 voies (`<= 4` widgets vidéo en direct, `<= 6` graphiques en direct et actualisation statistique automatique `>= 60 s`). |
+| **Système de détecteur mobile** | Module dédié dans SensorHub Admin pour les détecteurs portables **sac à dos RS-350** (spectres à 1 024 canaux + `WebID`) et **Kromek D5** (spectres à 4 096 canaux), nettement séparé des portiques fixes de véhicules. Il affiche les traces GPS et points d'alarme sur **Carte (`/map`)**, maintient l'état en ligne en intérieur sans GPS sur **État de santé (`/health`)** et présente les spectres en temps réel sur **Vue de voie (`/lane-view`)**. |
+| **Onduleur (UPS) et arrêt contrôlé ordonné** | Surveillance électrique native facultative côté hôte (`oscar.sh ups` sous Linux ; `oscar.bat ups` sous Windows 11), masquée lorsqu'elle n'est pas configurée. Une fois activée, **État de santé (`/health`)** affiche la batterie, l'autonomie et la charge en direct, une bannière globale **Alerte alimentation onduleur** apparaît en cas de coupure secteur ou de défaut, et l'atteinte des seuils de batterie faible déclenche un arrêt ordonné sûr pour la base de données (vidage d'OSCAR puis validation PostgreSQL avant extinction). |
 
 ## 2. Approuver le certificat OSCAR
 
@@ -140,7 +144,7 @@ Ouvrez `https://<hote-oscar>/sensorhub/admin` et saisissez les identifiants cré
 
 ### 3.1 Langue
 
-Utilisez le sélecteur de langue (ou **Paramètres**, repéré par l’**icône d’engrenage**) en haut de l’administration ou d’OSCAR Viewer. Anglais, espagnol, français et grec sont pris en charge. Le choix est partagé entre les deux interfaces et s’applique au chargement ou rechargement. Cet onglet README ouvre automatiquement le manuel localisé, et les 34 guides vidéo hors ligne `1080p` à `30 i/s` intègrent des pistes natives de sous-titres en anglais (`en`), espagnol (`es`), français (`fr`) et grec (`el`) qui basculent automatiquement selon la langue choisie par l’opérateur. Après toute mise à niveau d’OSCAR, ouvrez **Aide (`?`) → Nouveautés** pour consulter les changements de commandes et accéder directement aux rubriques d’aide et guides vidéo mis à jour.
+Utilisez le sélecteur de langue (ou **Paramètres**, repéré par l’**icône d’engrenage**) en haut de l’administration ou d’OSCAR Viewer. Anglais, espagnol, français et grec sont pris en charge. Le choix est partagé entre les deux interfaces et s’applique au chargement ou rechargement. Cet onglet README ouvre automatiquement le manuel localisé, et les 36 guides vidéo hors ligne `1080p` à `30 i/s` intègrent des pistes natives de sous-titres en anglais (`en`), espagnol (`es`), français (`fr`) et grec (`el`) qui basculent automatiquement selon la langue choisie par l’opérateur. Après toute mise à niveau d’OSCAR, ouvrez **Aide (`?`) → Nouveautés** pour consulter les changements de commandes et accéder directement aux rubriques d’aide et guides vidéo mis à jour.
 
 ### 3.2 Trois actions différentes
 
@@ -156,11 +160,13 @@ Ouvrez **Utilisateurs et accès** (`/users`, repéré par l’**icône personne 
 
 ![Utilisateurs, clés Passkey et contrôle d'accès OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/36-users-and-passkeys.png)
 
-- **Rester connecté jusqu'à Déconnexion :** Par défaut (`idleTimeoutSeconds = 0`, `absoluteTimeoutSeconds = 0`), l'option **Rester connecté jusqu'à la déconnexion** sur `/login` enregistre une empreinte SHA-256 dans `/var/lib/oscar/.moduledata/oscar-identity.json` afin que les postes dédiés restent connectés après redémarrage du navigateur, de l'hôte et `oscar upgrade`.
-- **Clés Passkey hors ligne, noms d'hôte LAN, mots de passe sans téléphone et indépendance vis-à-vis du hub Zero-Trust (`Mon compte et Passkeys`) :** Chaque utilisateur peut enregistrer Windows Hello, Touch ID, Face ID ou une clé YubiKey USB/NFC, ou modifier son mot de passe local PBKDF2 (`>= 14` caractères). **Changer votre mot de passe local OSCAR n'oblige pas à changer le mot de passe Authentik / du hub Zero-Trust** (et n'interrompt jamais le tunnel Headscale WireGuard activé via `oscar.sh remote-access enable` / `oscar.bat remote-access enable`) ; les Passkeys locales hors ligne demeurent 100 % indépendantes sur le réseau LAN. Alors que le mot de passe fonctionne par domaine ou par adresse IP brute, les navigateurs exigent deux étapes uniques pour utiliser les Passkeys sur le réseau local : **(1)** ouvrir OSCAR via un nom de domaine (`https://oscar.local`, ou un nom distinct par nœud tel que `https://portal-north.example.org` et `https://portal-south.example.org`, résolu par le DNS local du routeur ou le fichier `hosts` du poste) et **(2)** approuver `tls/server.crt` (ou une autorité locale avec certificats `<= 825` jours pour macOS/iOS ; voir `DEPLOYMENT.md`). Les Passkeys étant liées au domaine (`rpId`), si vous accédez aussi via un tunnel public Zero-Trust, ajoutez une Passkey supplémentaire sur cette URL sous le même compte.
-- **Inscription individuelle ou groupée (`Inscription groupée CSV`) avec message de démarrage et QR :** Les administrateurs attribuent les rôles (`Administrateur`, `Opérateur` ou `Lecteur`), limitent éventuellement l'accès à des **Vues opérationnelles** précises et peuvent importer une liste CSV/Excel (`username, role, display_name, views`). OSCAR crée les comptes et produit immédiatement un message texte prêt à envoyer, des fiches imprimables, un code QR à usage unique (`/login/enroll?token=oscar_inv_...`) permettant de configurer une Passkey ou un mot de passe en un geste, ainsi qu'un code temporaire lisible pour les postes sans téléphone.
-- **Jetons de service de fédération et où les utiliser (`Jetons de fédération` -> `Serveurs`) :** Dans **Utilisateurs et accès -> Jetons de fédération**, générez un jeton révocable `oscar_fed_...` sur le site supervisé, puis cliquez sur **Ouvrir la page Serveurs (Mode jeton de fédération)** (`/servers?auth=bearer`, page repérée par l’**icône nuage**) sur le poste de supervision/QG afin de coller le jeton dans **Méthode d'authentification : Jeton de service de fédération** (`HTTPS`, port `443`).
-- **Hub auto-hébergé de fédération et SSO centralisé (`Politique de connexion et SSO` + `ORNL/oscar-federation-hub`) :** Pour relier plusieurs sites derrière un pare-feu et gérer les accès depuis une console unique sans IdP infonuagique complexe, déployez [`ORNL/oscar-federation-hub`](https://github.com/ORNL/oscar-federation-hub) (Headscale + Caddy + Authentik sous Docker Compose : `./oscar-hub.sh init --domain hub.example.org` et `./oscar-hub.sh add-site <slug>`), raccordez chaque nœud de terrain OSCAR avec `oscar.sh remote-access enable` / `oscar.bat remote-access enable` et reportez les paramètres OIDC / tunnel de confiance (par défaut `X-Authentik-Username` + `X-Authentik-Groups` protégés par `X-Oscar-Tunnel-Secret`, certificat CA PEM privé facultatif et **URL de la console SSO externe** affichant un bouton d'accès direct sur `/users`), tout en conservant les Passkeys et mots de passe locaux 100 % indépendants hors ligne sur le LAN.
+- **Rester connecté jusqu'à Déconnexion :** Par défaut, cocher **Rester connecté jusqu'à la déconnexion** sur `/login` maintient la session des postes dédiés après redémarrage du navigateur, du serveur et mises à niveau jusqu'au clic sur **Déconnexion** ou révocation administrative. Les postes partagés peuvent choisir le préréglage `30 min` d'inactivité / `8 h` maximum dans **Politique de connexion et SSO**.
+- **Clés Passkey hors ligne et mots de passe locaux (`Mon compte et Passkeys`) :** Chaque utilisateur peut enregistrer Windows Hello, Touch ID, Face ID ou une clé YubiKey USB/NFC pour se connecter hors ligne, ou mettre à jour son mot de passe local (`>= 14` caractères) sur les sites sans téléphone.
+  - **Indépendance vis-à-vis du SSO distant :** Modifier votre mot de passe local OSCAR n'affecte jamais les identifiants Authentik ni le hub Zero-Trust et n'interrompt pas le tunnel d'accès distant ; les Passkeys locales continuent de fonctionner sur le LAN même en cas de coupure WAN.
+  - **Prérequis uniques pour les Passkeys sur le LAN :** Le mot de passe fonctionne par nom de domaine ou par adresse IP locale, tandis que les navigateurs exigent pour les Passkeys **(1)** d'ouvrir OSCAR via un nom d'hôte (par exemple `https://oscar.local` ou des noms distincts par nœud dans le DNS local / fichier `hosts`) et **(2)** d'approuver le certificat serveur ou l'AC racine du site sur le poste client (voir section 2 et `DEPLOYMENT.md`). Les Passkeys étant liées au nom d'hôte, ajoutez une Passkey supplémentaire une fois si vous accédez aussi via une URL distante Zero-Trust.
+- **Inscription individuelle ou groupée (`Utilisateurs et rôles`) :** Les administrateurs attribuent les rôles (`Administrateur`, `Opérateur` ou `Lecteur`) et peuvent limiter les comptes à des **Vues opérationnelles** précises. **Inscription groupée (CSV / Coller)** importe une liste CSV/Excel (`username, role, display_name, views`) et génère le pack **Messages de démarrage et codes QR** contenant un message prêt à envoyer, des fiches imprimables, des codes QR à usage unique (`/login/enroll?token=oscar_inv_...`) et des codes de secours lisibles pour les postes sans téléphone.
+- **Jetons de service de fédération (`Jetons de fédération` -> `Serveurs`) :** Dans **Utilisateurs et accès -> Jetons de fédération**, générez un jeton révocable `Viewer` ou `Operator` (`oscar_fed_...`) sur le site supervisé. Sur le poste de supervision/QG, ouvrez **Serveurs** (`/servers?auth=bearer`, **icône nuage**) ou cliquez sur **Ouvrir la page Serveurs (Mode jeton de fédération)**, saisissez le nom d'hôte en HTTPS (`443`) et collez le jeton dans **Jeton de service de fédération**.
+- **Hub auto-hébergé de fédération et SSO centralisé (`Politique de connexion et SSO`) :** Les déploiements multi-sites nécessitant un accès distant HTTPS sortant et un annuaire central peuvent déployer [`ORNL/oscar-federation-hub`](https://github.com/ORNL/oscar-federation-hub) (`./oscar-hub.sh init --domain hub.example.org` et `./oscar-hub.sh add-site <slug>`). Raccordez chaque nœud de terrain avec `oscar.sh remote-access enable` (ou `oscar.bat remote-access enable`) et saisissez les paramètres OIDC ou de tunnel de confiance (ainsi que l'**URL de la console SSO externe** facultative pour le raccourci direct sur `/users`), tout en gardant les Passkeys et mots de passe locaux totalement indépendants sur le LAN.
 
 ![Inscription groupée et invitations QR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/37-bulk-enroll-qr-invites.png)
 
@@ -254,7 +260,7 @@ requête de production reste de 5 minutes par défaut.
 
 | Champ | Défaut | Comportement |
 | --- | ---: | --- |
-| Seuil d'élagage précoce des images secondaires (%) | 75 | À ce seuil (avant le démarrage de la purge complète à 85%), OSCAR supprime les images secondaires (`frame-1,2,4,5`) tout en préservant l'image centrale principale (`frame-3.jpg`) et les vignettes OCR (`0` désactive l'élagage précoce). |
+| Seuil d'élagage précoce des images secondaires (%) | 75 | À ce seuil (avant le démarrage de la purge complète à 85%), OSCAR supprime les images secondaires (`frame-01`, `frame-02`, `frame-04`, `frame-05`) tout en préservant l'image centrale principale (`frame-03.jpg`) et les vignettes OCR (`0` désactive l'élagage précoce). |
 | Seuil de déclenchement (%) | 85 | Déclenche la purge à ce taux. Doit être supérieur à la cible et au plus égal à 100. |
 | Utilisation cible (%) | 80 | La purge continue jusqu'à cette cible ou jusqu'à épuisement des fichiers éligibles. |
 | Période de contrôle (minutes) | 1 | Fréquence des contrôles ; doit être positive. |
@@ -262,21 +268,9 @@ requête de production reste de 5 minutes par défaut.
 | Nombre maximal d'ensembles multimédias par cycle | 200 | Limite les entrées de l'index direct inspectées pendant un cycle. La file durable reprend le travail restant après redémarrage ou au cycle suivant. |
 | Chemin de stockage | `files` | Système de fichiers dont l'usage commande la purge. Doit viser le volume de fichiers OSCAR réel. |
 
-La purge sous pression ne supprime que les objets éligibles du compartiment `videos` dans l'ordre durable de publication ; elle n'énumère ni ne trie tout l'arbre des médias conservés pendant un cycle. En complément, l'archive froide Parquet applique une politique de pression télémétrique (`telemetryPressureEnabled = true`) : à `85%` (cible `80%`), elle récupère en toute sécurité les générations froides les plus anciennes de `RAW_TELEMETRY` / `DAILY_TELEMETRY` âgées de plus de `365 jours` (ou `30 jours` dès `>= 92%` critique), tout en protégeant **100% des événements, adjudications, gelages légaux, CSV quotidiens et lignes d'état récent**. Les sauvegardes horodatées `config.json.bak.<yyyyMMddHHmmss>` sont aussi automatiquement limitées à `25` fichiers (`-Dosh.config.maxBackups`) tout en conservant les sauvegardes nommées manuellement. Surveillez aussi le stockage au niveau du système d'exploitation : ce mécanisme d'urgence ne remplace pas les sauvegardes.
+La purge sous pression supprime uniquement les objets éligibles du compartiment `videos` dans l'ordre de publication sans parcourir toute l'arborescence. En complément, l'archive froide Parquet protège automatiquement l'espace disque : à `85%` (cible `80%`), les plus anciennes archives de télémétrie brute âgées de plus de `365 jours` (ou `30 jours` dès `>= 92%` critique) sont récupérées en toute sécurité tout en protégeant **100% des événements, adjudications, gels légaux, CSV quotidiens et enregistrements d'état récent**. Les sauvegardes automatiques `config.json.bak.*` sont limitées à `25` fichiers tout en conservant les sauvegardes nommées manuellement. Surveillez également l'espace disque au niveau du système d'exploitation : ce mécanisme d'urgence ne remplace pas une politique de sauvegarde.
 
-Les identifiants d'observations traitées partagent au plus douze fichiers exacts de cinq minutes
-avec somme de contrôle par heure UTC d'événement. Une heure complète n'est récupérée que si sa fin
-précède strictement à la fois le curseur retardé durable et la limite courante imposée par l'horloge,
-par douze accès directs bornés et sans parcours d'arbre. La mémoire reste ainsi bornée et le seuil par fichier dépasse 1,2 million
-d'occupations réparties uniformément par heure. Un index compact exact, verrouillé par fichier,
-mémorise les suppressions sous pression sans un
-tombstone JSON permanent par caméra. Sauvegardez et restaurez comme une unité tout
-`videos/retained-media/v1`, notamment index, points de contrôle, files, manifestes et journaux.
-
-Ce format compact apparaît pour la première fois dans 4.0.0 et ne migre pas les prototypes
-`.deleted.json` ni les arbres de marqueurs par observation. Les systèmes de test doivent démarrer
-avec une base et un préfixe de médias 4.0.0 neufs. Pour revenir en arrière, restaurez les deux depuis
-la même sauvegarde coordonnée antérieure à 4.0.0 ; n'exécutez jamais un ancien binaire sur ce stockage.
+OSCAR suit les observations traitées et les médias purgés sous pression grâce à des index internes compacts et vérifiés par somme de contrôle dans `videos/retained-media/v1`, empêchant la réconciliation historique de recréer des médias supprimés. Sauvegardez et restaurez toujours l'ensemble du dossier `videos/retained-media/v1` avec la base de données comme une seule unité et n'exécutez jamais une version antérieure d'OSCAR sur un stockage 4.0.4.
 
 ### Codes de disposition personnalisés
 
@@ -545,8 +539,8 @@ La liste varie selon les paquets installés. Pour une voie ordinaire, choisissez
 | Démarrage automatique | Démarre la voie au chargement. Activez après vérification. |
 | Clés de vue opérationnelle | Liste facultative des clés de poste autorisées à afficher cette voie. Ajoutez chaque clé séparément ; utilisez 1 à 63 lettres ASCII minuscules (`a`–`z`), chiffres ou tirets, sans tiret initial ni final. Laissez vide si la voie ne doit appartenir à aucune vue limitée. |
 | Seuil d'occupation prolongée (min) | Durée en minutes (`1`–`1440`, défaut `1`) avant qu'une occupation active ne publie `Fault - Extended Occupancy` et n'incrémente le compteur de défauts `Ext-Occ`. Lorsqu'une occupation prolongée se termine par une alarme gamma seule (sans alarme neutron), OSCAR la masque du tableau de bord actif et l'adjuge automatiquement comme **Code 9998 : Alarme gamma d'occupation prolongée**. |
-| OCR des véhicules | Réglages facultatifs par voie (`Activer l'OCR des véhicules`, `Alarmes uniquement`, `Répertoire des modèles`, `Lire les numéros de conteneur`, `Lire les plaques d'immatriculation`, `UID des caméras`, `Images par séquence`, `Confiance minimale conteneur`, `Confiance minimale plaque`, `Fraction supérieure ignorée`, `Fraction inférieure ignorée`, `enabled = false` par défaut). Lorsqu'il est activé sur une voie, OSCAR exécute la reconnaissance PP-OCRv3 ONNX en arrière-plan selon les ressources disponibles, publie les candidats `vehicleOcr` (`PARQUET_PRIMARY`) et des vignettes partitionnées par date (`ocrCropRetentionDays = 365`, conservées avec `frame-03.jpg`, les rétentions et les adjudications opérateur), supprime immédiatement les séquences transitoires hors alarme lorsque `Alarmes uniquement = false` et préremplit l'**ID véhicule** lors de l'adjudication ; les voies désactivées n'ajoutent aucune surcharge. |
-| Feux et sirène du RPM (`webRelayConfig`) | Réglages facultatifs par voie pour ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, `enabled = false` par défaut), avec modes `AUTO`, `PASS_THROUGH` et `MUTED`, masquage configurable du `Code 9998`, hôte/port/identifiants HTTP primaires, durées d'impulsion gamma/neutron, unité auxiliaire facultative, boutons de commande en direct pour administrateurs (**Feux et son**, repérés par l’**icône mégaphone**) sur `État de santé` et `Vue de voie`, et conservation `#WEBRELAY` dans `config.csv`. |
+| OCR des véhicules | Reconnaissance facultative par voie des conteneurs et plaques (désactivée par défaut, sans surcoût lorsqu'elle est inactive). Voir la section 7.5 pour ses paramètres. |
+| Feux et sirène du RPM (`WebRelay-Quad`) | Réglages facultatifs par voie pour ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, désactivé par défaut) : modes `AUTO`, `PASS_THROUGH` et `MUTED`, masquage configurable du `Code 9998`, connexion et durées de relais primaire/auxiliaire, commandes manuelles **Feux et son** (**icône mégaphone**) dans SensorHub Admin et Viewer, et conservation dans `config.csv`. |
 | Supprimer les données avec la voie | Activé par défaut. La suppression de la voie efface ses données. Désactivez-le si l'historique doit être conservé. |
 | Informations de source de données | Métadonnées héritées facultatives, seulement si le modèle SensorML du site les exige. |
 
@@ -615,7 +609,7 @@ Les enfants FFmpeg générés utilisent TCP, demandent 24 i/s, activent HLS, dé
 
 ![RPM et caméras configurés](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/25-lane-options-filled.png)
 
-**OCR véhicule optionnel par voie :** Ouvrez l'onglet **OCR véhicule** (**Vehicle OCR**) uniquement sur les voies nécessitant une reconnaissance asynchrone des conteneurs ou des plaques (désactivé par défaut, avec zéro mémoire ONNX sur les voies inactives). Vérifiez **Alarmes uniquement** (`Alarms Only`, recommandé `true` ; s'il est décoché, les clips sans alarme sont supprimés immédiatement après l'échantillonnage OCR), **Images par clip** (`6`), **Confiance minimale conteneur** (`0.5`) et **Confiance minimale plaque** (`0.6`). Les sorties `vehicleOcr` sont archivées dans `PARQUET_PRIMARY` et `/sensorhub/buckets/ocr/crops/<YYYY-MM-DD>/` conserve les vignettes JPEG partitionnées par date avec `frame-03.jpg` (`ocrCropRetentionDays = 365`, en préservant les passages sous rétention ou adjugés par un opérateur et en libérant les plus anciennes vignettes éligibles sous pression de stockage).
+**OCR véhicule optionnel par voie :** Ouvrez l'onglet **OCR véhicule** uniquement sur les voies nécessitant une reconnaissance asynchrone des conteneurs ou des plaques (**Activer l'OCR des véhicules** est désactivé par défaut, sans aucune surcharge sur les voies inactives). Réglez **Alarmes uniquement** (recommandé `true` ; décoché, les séquences hors alarme sont analysées de manière transitoire puis supprimées immédiatement), **Images par clip** (`6`), **Confiance minimale conteneur** (`0.5`) et **Confiance minimale plaque** (`0.6`). Les résultats OCR sont archivés dans `PARQUET_PRIMARY` et les vignettes JPEG classées par date sont conservées avec `frame-03.jpg` (`365` jours par défaut, tout en protégeant les événements sous rétention ou adjugés).
 
 ![Configuration optionnelle de l'OCR véhicule par voie](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/33-lane-vehicle-ocr.png)
 
@@ -643,12 +637,12 @@ Consultez la documentation [Rapiscan](https://github.com/ORNL/osh-oakridge-modul
 
 ### 7.7 Créer un Système de détecteur mobile (sac à dos `RS-350` et `Kromek D5`)
 
-Pour superviser un **sac à dos RS-350** ou un détecteur portable **Kromek D5** sans portique fixe de véhicules, cliquez avec le bouton droit sur **Capteurs -> Ajouter un nouveau module** et sélectionnez **Système de détecteur mobile** (`http://sensorml.com/ont/swe/system/MobileDetectorLane`, présenté par `MobileDetectorConfigForm`) :
+Pour superviser un **sac à dos RS-350** ou un détecteur portable **Kromek D5** sans portique fixe de véhicules, cliquez avec le bouton droit sur **Capteurs -> Ajouter un nouveau module** et sélectionnez **Système de détecteur mobile** :
 
 1. Renseignez **Nom du module** (`12` caractères ou moins, par ex. `Walker01`), **ID unique** (par ex. `backpack-01`, converti en `urn:osh:system:lane:backpack-01`) et les **Clés de vue opérationnelle** facultatives.
-2. Sous **Connexion du détecteur**, choisissez **RS-350 Backpack** (flux XML ANSI N42.42 `STX..ETX`, par ex. `198.51.100.40` port `10110`) ou **Kromek D5** (protocole RFC 1055 SLIP interrogé à 1 Hz, par ex. `198.51.100.41` port `10111`), cliquez sur **Appliquer les modifications**, démarrez le module puis cliquez sur **Enregistrer** globalement.
-3. `MobileDetectorSystem` active automatiquement la sortie GPS `location` sur le pilote enfant tout en séparant les portiques fixes RS-350/D5 (`enableLocationOutput = false`) et en masquant caméras, OCR véhicules, Occupation prolongée (`Code 9998`) et WebRelay. Les quatre flux mobiles (`location`, `alarm`, `KromekDetectorRadiometricsV1Report`, `KromekSerialRadiometricStatusReport`) sont archivés dans `PARQUET_PRIMARY`.
-4. Dans OSCAR Viewer, **Carte** (`/map`) trace le sillage GPS à `1 Hz` et les info-bulles d'alarmes géolocalisées, **État de santé** (`/health`) maintient l'état `En ligne` en intérieur sans GPS grâce aux battements `foregroundReport` ou rapports radiométriques D5 (`Intérieur / GPS indisponible`), et **Vue de voie** (`/lane-view`) affiche les spectres en temps réel à **1 024 canaux** RS-350 (`WebID`) ou **4 096 canaux** Kromek D5 ainsi que l'adjudication des alarmes. (Pour les essais sans matériel, voir `tools/mobile-detector-mocks/rs350_mock.py` sur `:10110` et `d5_mock.py` sur `:10111`.)
+2. Sous **Connexion du détecteur**, choisissez **RS-350 Backpack** (flux XML ANSI N42.42, par ex. `198.51.100.40` port `10110`) ou **Kromek D5** (protocole SLIP interrogé à 1 Hz, par ex. `198.51.100.41` port `10111`), cliquez sur **Appliquer les modifications**, démarrez le module puis cliquez sur **Enregistrer** globalement.
+3. Le **Système de détecteur mobile** active automatiquement le suivi GPS tout en séparant les portiques fixes RS-350/D5 et en masquant caméras, OCR véhicules, Occupation prolongée (`Code 9998`) et WebRelay. Tous les flux de position, d'alarme et de radiométrie s'archivent automatiquement dans `PARQUET_PRIMARY`.
+4. Dans OSCAR Viewer, **Carte** (`/map`) trace le sillage GPS à `1 Hz` et les info-bulles d'alarmes géolocalisées, **État de santé** (`/health`) maintient l'état `En ligne` en intérieur sans GPS (`Intérieur / GPS indisponible`), et **Vue de voie** (`/lane-view`) affiche les spectres en temps réel à **1 024 canaux** RS-350 (`WebID`) ou **4 096 canaux** Kromek D5 ainsi que l'adjudication des alarmes.
 
 ![Suivi GPS sur carte, points d’alarme et spectroscopie du Système de détecteur mobile](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/57-mobile-detector-map-and-lane-view.png)
 
@@ -698,8 +692,9 @@ Chaque page et outil d’OSCAR Viewer est associé à un symbole visuel distinct
 4. Vérifiez que les nouvelles occupations arrivent et que heures, gamma, neutrons et état sont plausibles.
 5. La table d'alarmes contient les occupations en alarme non encore adjugées. Deux catégories d'adjudication automatique sont masquées de la file active du tableau de bord et des notifications navigateur :
    - **Alarme gamma d'occupation prolongée (`Code 9998`)** : Lorsqu'un véhicule occupe une voie pendant au moins son `extendedOccupancyThresholdMinutes` (`1`–`1440` min, défaut `1` min), OSCAR publie `Fault - Extended Occupancy` sur `occupancyStatus`. Si cette occupation prolongée se termine par une **alarme gamma seule** (`gammaAlarm = true`, `neutronAlarm = false`), OSCAR la masque de la file active du tableau de bord et l'adjuge automatiquement comme **Alarme gamma d'occupation prolongée** (code `9998`, `username = "AUTO"`). Toute occupation prolongée comportant une alarme neutron n'est jamais adjugée automatiquement et reste dans la file active.
-   - **Sans menace EML (`Code 9999`)** : Sur les voies Rapiscan VM250 avec **Analyse EML** activée et un module EML téléversé, les alarmes classées sans menace (`RELEASE`) par EML sont masquées du tableau de bord et des notifications navigateur et adjugées automatiquement comme **Sans menace EML** (code `9999`) avec métadonnées EML interrogeables ; les alarmes `INVESTIGATE` apparaissent normalement.
-   Sélectionnez une ligne pour ouvrir/fermer l'aperçu; l'état colore Gamma, Neutron ou Gamma et Neutron. Les alarmes non lues du tableau de bord s'affichent en gras avec un point indicateur et l'état lu est partagé par voie entre les postes (uniquement sur le Tableau de bord, sans modifier **Événements**). Les opérateurs peuvent activer le filtre temporaire **Non lues uniquement** (depuis le bandeau ou la barre d'outils) ou réduire la fenêtre active via les préréglages rapides (`15m`, `1h`, `24h`, `15j` par défaut). Ouvrir l'aperçu ou les détails, adjuger ou utiliser **Acquitter la sélection** / **Tout acquitter** (limité à la Vue opérationnelle, à la fenêtre temporelle et aux filtres actifs) marque les alarmes comme lues ; dans **Paramètres** (repéré par l’**icône d’engrenage**), les opérateurs peuvent activer **Bandeau d'alarmes non lues** (affichant le décompte complet au-delà de la première page, plafonné à `100+` au-delà de `150` avec clés individuelles) et/ou **Audio d'alarme continu** (coupé immédiatement dès l'acquittement).
+   - **Sans menace EML (`Code 9999`)** : Sur les voies Rapiscan VM250 avec **Analyse EML** activée et un module EML actif, les alarmes classées sans menace (`RELEASE`) par EML sont masquées du tableau de bord et des notifications navigateur et adjugées automatiquement comme **Sans menace EML** (code `9999`) avec métadonnées EML consultables. Les alarmes `INVESTIGATE` apparaissent normalement dans la file.
+   - **Aperçu et suivi lu/non lu** : Sélectionnez une ligne une fois pour ouvrir l'aperçu et une seconde fois pour le fermer ; l'état colore Gamma, Neutron ou Gamma et Neutron. Les alarmes non lues s'affichent en gras avec un point indicateur et l'état lu est partagé par voie entre postes (sans modifier **Événements**). Utilisez **Non lues uniquement** ou les préréglages rapides (`15m`, `1h`, `24h`, `15j` par défaut) pour filtrer la file.
+   - **Acquittement et alerte sonore** : Ouvrir l'aperçu ou les détails, adjuger ou cliquer sur **Acquitter la sélection** / **Tout acquitter** (dans la limite de la Vue opérationnelle, de la fenêtre et des filtres actifs) marque les alarmes comme lues. Dans **Paramètres** (**icône d'engrenage**), les opérateurs peuvent activer **Bandeau d'alarmes non lues** (décompte complet sur l'ensemble des pages) et **Audio d'alarme continu** (coupé dès l'acquittement).
 6. Vérifiez les onglets CPS/NSIGMA, la bande interactive de 5 images JPEG retenues (`FIRST`, `QUARTER`, `MIDDLE`, `THREE_QUARTERS`, `LAST`) et chaque vidéo; les flèches changent de média.
 7. Agrandissez ou double-cliquez la ligne pour ouvrir **Détails de l'événement**.
 
@@ -734,8 +729,8 @@ L'envoi ajoute un enregistrement sans modifier l'observation d'origine. Pour pre
 
 **Événements** (`/event-log`, repéré par l’**icône de triangle d’avertissement (`!`)** dans la navigation) est l'historique de tous les nœuds locaux et fédérés configurés, pas seulement des alarmes en attente. Il affiche voie/nœud, ID d'occupation, début/fin, maxima gamma/neutron, état et présence d'une adjudication. Les filtres, décomptes, pages et la sélection groupée s'appliquent à l'ensemble complet des résultats correspondants côté serveur, pas seulement à la page visible.
 
-- Utilisez la barre `<search>` **ID de véhicule** (`Est égal à`, `Contient` ou `Commence par`) pour rechercher des codes de conteneur ISO 6346 et plaques normalisés dans les adjudications et lectures `vehicleOcr` sur les nœuds locaux et fédérés (insensible à la casse, aux espaces et aux tirets), puis sélectionnez **Comparer les passages (`N`)** pour ouvrir la **Comparaison des passages du véhicule** avec adjudication liée et export `VEHICLE_INCIDENT`.
-- Dépliez **Co-occurrence des catégories d'alarme (UpSet)** afin d'afficher d'abord les catégories principales ayant des occupations (`Unknown`, `SNM`, `NORM`, `Medical`, `Industrial`, `Gamma`, `Neutron`), de filtrer en cliquant sur une catégorie peuplée ou une combinaison, et de regrouper les intersections `SNM` rares dans une colonne cramoisie **`Autre SNM`** sélectionnable afin que les barres verticales `SNM` totalisent toujours exactement le total `SNM` de gauche.
+- Utilisez la barre de recherche **ID de véhicule** (`Est égal à`, `Contient` ou `Commence par`) pour rechercher des codes de conteneur ISO 6346 et plaques normalisés dans les adjudications et lectures OCR sur les nœuds locaux et fédérés (insensible à la casse, aux espaces et aux tirets), puis cliquez sur **Comparer les passages (`N`)** pour ouvrir la **Comparaison des passages du véhicule** avec adjudication liée et export `VEHICLE_INCIDENT`.
+- Dépliez **Co-occurrence des catégories d'alarme (UpSet)** pour explorer et filtrer les occupations par catégorie ou combinaison exacte sur la fenêtre active. Les catégories peuplées (`Unknown`, `SNM`, `NORM`, `Medical`, `Industrial`, `Gamma`, `Neutron`) s'affichent en premier ; cliquez sur une catégorie ou une barre pour filtrer. Les intersections `SNM` rares sont regroupées dans une colonne cramoisie **`Autre SNM`** cliquable afin d'égaler exactement le total `SNM` à gauche.
 - Utilisez **Rechercher un événement par UUID** pour coller l'identifiant durable affiché dans les Détails de l'événement, un PDF ou un transfert d'alarme. OSCAR recherche exactement cette observation et ouvre l'événement sans reconstruire une suite de filtres. Il s'agit de l'ID public codé de l'observation OSCAR ; il est présenté comme UUID de l'événement aux opérateurs mais n'est pas tenu d'utiliser la ponctuation RFC-4122.
 - **Colonnes** masque/affiche les champs, **Filtres** ouvre les filtres serveur, **Requêtes enregistrées** met en favori les recherches réutilisables, **Réinitialiser la requête** efface la requête active et **Densité** règle l'espacement.
 - Créez des groupes avec **Toutes les conditions (ET)** ou **Une condition au choix (OU)** et imbriquez-les si les deux logiques sont nécessaires. Jusqu'à 20 règles et trois niveaux de groupes sont admis. Les conditions de nœud et de voie choisissent les flux ; celles d'ID d'occupation, d'heure, de maxima gamma/neutron, d'état, d'adjudication et de code d'adjudication sont envoyées au serveur pour chaque voie concernée. L'application revient à la première page.
@@ -767,7 +762,7 @@ La page peut contenir :
 - UUID de l'événement, voie, occupation, heures, alarme, vitesse et autres champs ;
 - graphiques gamma, seuil, neutrons et RS-350 pris en charge, y compris **Afficher les détecteurs individuels** (combinant les détecteurs gamma `G1`–`G4+` sur un graphique et les détecteurs neutrons `N1`–`N4+` sur un second, avec un commutateur **Graphiques séparés (Accessibilité)** pour le daltonisme) ;
 - la bande de 5 images JPEG retenues (`FIRST`, `QUARTER`, `MIDDLE`, `THREE_QUARTERS`, `LAST`) et la vidéo enregistrée pendant l'événement ;
-- les messages de **Sortie de fichier quotidien** (servis sans rupture depuis le journal en direct du jour et les CSV publiés — y compris à cheval sur minuit — via `/buckets/dailyfiles/dailyfile-slice` dans l'interface Next.js 16 SWC), les métadonnées d'**Analyse automatisée EML**, les résultats WebID et l'historique complet des **Adjudications consignées** (en ajout seul) ;
+- les messages de **Sortie de fichier quotidien** (servis sans rupture depuis le journal actif du jour et les CSV publiés, y compris à cheval sur minuit), les métadonnées d'**Analyse automatisée EML**, les résultats WebID et l'historique complet des **Adjudications consignées** (en ajout seul) ;
 - preuves téléversées ou lues par QR ;
 - analyse Web ID et choix d'isotopes facultatifs ;
 - ID véhicule, notes, inspection secondaire et code ; et
@@ -790,6 +785,39 @@ Les données disponibles dépendent du détecteur, de la caméra, de la conserva
   </video>
 </details>
 
+### 8.5 Adjudication complète et preuves
+
+![Preuves et adjudication complète](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/29-event-details-adjudication.png)
+
+- **Résultats d'analyse WebID** affiche heure, nom/type d'isotope, confiance, taux, texte/nombre d'isotopes, avertissements, khi carré, DRF, erreur et dose estimée ; **Lire plus** développe le texte.
+- **Adjudications consignées** affiche occupation, heure, utilisateur, code, commentaire, isotopes, chemins, inspection secondaire et ID véhicule. Un nouvel envoi ajoute une ligne sans réécrire les anciennes.
+- **Collecte de preuves** et le formulaire créent la nouvelle décision.
+
+#### Preuves
+
+1. **Téléverser des fichiers** ajoute un ou plusieurs fichiers. Aucun filtre de type navigateur : respectez la politique du site.
+2. Pour analyser un spectre, activez **WebID**, choisissez une DRF fournie par Sandia Full Spectrum, **Premier plan** ou **Arrière-plan**, puis éventuellement **Synthétiser l'arrière-plan** pour un premier plan. Une paire premier/arrière-plan est envoyée ensemble.
+3. **Scanner QR** utilise la caméra pour un texte spectroscopique. Autorisez-la, scannez/révisez/supprimez les codes, réglez WebID/DRF/type, puis **Terminé**. Les captures deviennent des preuves texte.
+4. **Téléverser vers WebID** traite les preuves WebID non encore envoyées (`.n42`, `.spe`, `.spc` ou `.xml`) et reste désactivé sans élément éligible. L'accès au bucket est requis ; si Sandia Full Spectrum est hors ligne ou isolé, OSCAR bascule automatiquement sur l'identification locale des nucléides par photopics.
+5. Dans **Preuve WebID**, sélectionnez des résultats puis **Utiliser le résultat sélectionné** pour appliquer leurs isotopes. L'opérateur reste responsable.
+
+Supprimer avant envoi retire seulement l'élément en attente. Après téléversement, suivez le chemin consigné et la politique de conservation ; le retrait du formulaire ne garantit pas la suppression serveur.
+
+#### Formulaire
+
+1. Saisissez l'ID véhicule si connu et exactement un code.
+2. Choisissez zéro ou plusieurs isotopes. **Inconnu** exclut les isotopes nommés : Neptunium, Plutonium, Uranium-233/235/238, Américium, Baryum, Bismuth, Californium, Césium-134/137, Cobalt-57/60, Europium-152, Iridium, Manganèse, Sélénium, Sodium, Strontium, Fluor, Gallium, Iode-123/131, Indium, Palladium, Technétium, Xénon, Potassium, Radium et Thorium.
+3. Ajoutez les notes et choisissez inspection **Aucune**, **Demandée** ou **Terminée** (présélectionnée automatiquement sur **Terminée** lorsqu'un fichier spectroscopique `.n42`/`.spe`/`.spc`/`.xml` ou une capture QR est joint, sauf modification manuelle, et comptabilisée comme inspection secondaire spectroscopique).
+4. Sélectionnez **Envoyer**, relisez la confirmation complète puis **Confirmer et envoyer**. Vérifiez le succès et la nouvelle ligne. En cas d'échec, conservez le formulaire et corrigez nœud/flux de commande/téléversement avant de réessayer.
+
+**Recherche par ID de véhicule, comparaison multi-passages et adjudication liée :** Lorsqu'un véhicule repasse dans un portique primaire ou est dirigé vers une voie spectroscopique secondaire RS-350 — sur le même nœud ou entre nœuds fédérés —, utilisez la **Comparaison des passages du véhicule**. Ouvrez-la depuis la barre **ID de véhicule** dans **Événements** (insensible à la casse, aux espaces et aux tirets sur les adjudications et lectures OCR) ou depuis la bannière **Passages associés du véhicule** dans **Détails de l'événement** :
+
+- **Graphique UpSet multi-passages :** Synthétise les intersections d'alarmes et catégories de sources sur tous les passages en alarme ; cliquez sur un sous-ensemble pour filtrer la liste.
+- **Comparaison chronologique :** Aligne les écarts temporels, pics gamma/neutrons, résultats EML et RS-350/WebID, images clés et vignettes OCR, ainsi que les profils radiologiques superposés à la demande.
+- **Adjudication liée et rapport d'incident :** Adjugez plusieurs alarmes ouvertes simultanément (avec application en 1 clic des isotopes confirmés par spectroscopie) et exportez le **Rapport d'incident véhicule (`VEHICLE_INCIDENT`)**.
+
+![Comparaison multi-passages du véhicule, profils radiologiques superposés et adjudication liée](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/35-vehicle-pass-comparison.png)
+
 #### Codes d'adjudication
 
 | Groupe | Codes |
@@ -803,35 +831,6 @@ Les données disponibles dépendent du détecteur, de la caméra, de la conserva
 | Automatisé | 9998 Alarme gamma d'occupation prolongée (généré par le système lorsqu'une occupation atteint ou dépasse le seuil d'occupation prolongée de la voie et se termine par une alarme gamma seule sans alarme neutron) ; 9999 Sans menace EML (généré par le système lorsqu'EML classe une alarme sans menace ; inclut probabilités, modèle/collimation et détail des sources dans **Détails de l'événement**) |
 
 Choisissez selon la procédure du site, jamais par commodité.
-
-### 8.5 Adjudication complète et preuves
-
-![Preuves et adjudication complète](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/29-event-details-adjudication.png)
-
-- **Résultats d'analyse WebID** affiche heure, nom/type d'isotope, confiance, taux, texte/nombre d'isotopes, avertissements, khi carré, DRF, erreur et dose estimée; **Lire plus** développe le texte.
-- **Adjudications consignées** affiche occupation, heure, utilisateur, code, commentaire, isotopes, chemins, inspection secondaire et ID véhicule. Un nouvel envoi ajoute une ligne sans réécrire les anciennes.
-- **Collecte de preuves** et le formulaire créent la nouvelle décision.
-
-#### Preuves
-
-1. **Téléverser des fichiers** ajoute un ou plusieurs fichiers. Aucun filtre de type navigateur: respectez la politique du site.
-2. Pour analyser un spectre, activez **WebID**, choisissez une DRF fournie par Sandia Full Spectrum, **Premier plan** ou **Arrière-plan**, puis éventuellement **Synthétiser l'arrière-plan** pour un premier plan. Une paire premier/arrière-plan est envoyée ensemble.
-3. **Scanner QR** utilise la caméra pour un texte spectroscopique. Autorisez-la, scannez/révisez/supprimez les codes, réglez WebID/DRF/type, puis **Terminé**. Les captures deviennent des preuves texte.
-4. **Téléverser vers WebID** traite les preuves WebID non encore envoyées (`.n42`, `.spe`, `.spc` ou `.xml`) et reste désactivé sans élément éligible. L'accès au bucket est requis ; si Sandia Full Spectrum est hors ligne ou isolé, OSCAR bascule automatiquement sur l'identification locale des nucléides par photopics.
-5. Dans **Preuve WebID**, sélectionnez des résultats puis **Utiliser le résultat sélectionné** pour appliquer leurs isotopes. L'opérateur reste responsable.
-
-Supprimer avant envoi retire seulement l'élément en attente. Après téléversement, suivez le chemin consigné et la politique de conservation; le retrait du formulaire ne garantit pas la suppression serveur.
-
-#### Formulaire
-
-1. Saisissez l'ID véhicule si connu et exactement un code.
-2. Choisissez zéro ou plusieurs isotopes. **Inconnu** exclut les isotopes nommés: Neptunium, Plutonium, Uranium-233/235/238, Américium, Baryum, Bismuth, Californium, Césium-134/137, Cobalt-57/60, Europium-152, Iridium, Manganèse, Sélénium, Sodium, Strontium, Fluor, Gallium, Iode-123/131, Indium, Palladium, Technétium, Xénon, Potassium, Radium et Thorium.
-3. Ajoutez les notes et choisissez inspection **Aucune**, **Demandée** ou **Terminée** (présélectionnée automatiquement sur **Terminée** lorsqu'un fichier spectroscopique `.n42`/`.spe`/`.spc`/`.xml` ou une capture QR est joint, sauf modification manuelle, et comptabilisée comme inspection secondaire spectroscopique).
-4. Sélectionnez **Envoyer**, relisez la confirmation complète puis **Confirmer et envoyer**. Vérifiez le succès et la nouvelle ligne. En cas d'échec, conservez le formulaire et corrigez nœud/flux de commande/téléversement avant de réessayer.
-
-**Recherche par ID de véhicule, comparaison multi-passages et adjudication liée :** Lorsqu'un même véhicule repasse dans un portique de comptage global pour confirmer une alarme ou est dirigé d'une voie Rapiscan/Aspect (avec classification Enhanced Machine Learning `EML` facultative) vers une voie spectroscopique secondaire RS350 — sur le même nœud ou entre nœuds fédérés —, utilisez la barre de recherche **ID de véhicule** sur la page **Événements** (insensible à la casse, aux espaces et aux tirets sur les adjudications et les lectures `vehicleOcr`) ou la bannière **Passages associés du véhicule** dans **Détails de l'événement** pour ouvrir la **Comparaison des passages du véhicule**. Juste au-dessus de la liste des passages, un graphique interactif **UpSet de co-occurrence multi-passages** résume les intersections d'alarmes et catégories de sources (filtrant la liste au clic), tandis que le tableau regroupe chronologiquement chaque passage avec écarts temporels, pics gamma/neutrons, résultats EML et RS350/WebID, images clés et vignettes OCR, profils radiologiques superposés à la demande, **Adjudication liée** des alarmes ouvertes et export en un clic du **Rapport d'incident véhicule (`VEHICLE_INCIDENT`)**.
-
-![Comparaison multi-passages du véhicule, profils radiologiques superposés et adjudication liée](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/35-vehicle-pass-comparison.png)
 
 ### 8.6 Transférer une alarme par code QR dans un environnement isolé
 
@@ -892,6 +891,29 @@ Après la mise à niveau, confirmez que chaque Système de voie publie `occupanc
   </video>
 </details>
 
+#### Surveillance native d’onduleur (UPS) et alertes actives de coupure secteur
+
+Lorsque la surveillance d'onduleur de l'hôte est configurée, **État de santé** (`/health`) affiche une carte en direct **Alimentation onduleur (UPS)** qui lit les instantanés électriques publiés par l'hôte via un montage sécurisé en lecture seule (sans élévation de privilèges des conteneurs). Les déploiements sans onduleur configuré restent en état `UNCONFIGURED` et **n'affichent rien** sur `/health` ni dans la barre supérieure.
+
+- **`ONLINE` (`En ligne (secteur CA)`) :** Affiche une carte discrète sur `/health` présentant le pourcentage de batterie, l'autonomie estimée, le pourcentage de charge et la section dépliable **Détails de télémétrie et de politique d’arrêt de l’onduleur** (modèle, nom de l'onduleur, pilote, tension d'entrée, arrêt automatique, seuils batterie/autonomie, extinction de l'hôte et dernier signal).
+- **États d'alerte active (`ON_BATTERY`, `LOW_BATTERY`, `SHUTTING_DOWN`, `COMMS_LOST`, `STALE`) :** Déclenchent une bannière globale compacte **Alerte alimentation onduleur** en haut de chaque page d'OSCAR Viewer et mettent en évidence la carte **Alimentation onduleur (UPS)** sur `/health` (avec les indicateurs **Surcharge** ou **Remplacer la batterie** lorsqu'ils sont signalés par l'onduleur). Si la télémétrie de l'hôte cesse de se mettre à jour pendant plus de `90 s`, OSCAR passe automatiquement à l'état `STALE` (`Télémétrie obsolète`), tout en conservant un avis `SHUTTING_DOWN` actif.
+- **CLI hôte et arrêt contrôlé sûr pour la base de données :** Configurez et testez la surveillance depuis le répertoire de déploiement avec `sudo bash oscar.sh ups configure|status|shutdown --dry-run|simulate` (Ubuntu/Linux) ou `.\oscar.bat ups configure|status|shutdown -DryRun|simulate` (Windows 11). Les commandes `shutdown --dry-run` / `-DryRun` et `simulate` sont sans risque et n'arrêtent jamais les conteneurs ni le serveur. Lors d'un arrêt réel sur batterie faible, l'agent publie `SHUTTING_DOWN`, arrête les services auxiliaires et la passerelle, vide proprement OSCAR pendant que PostgreSQL reste disponible, exécute `CHECKPOINT;` sur PostgreSQL, arrête PostgreSQL, synchronise les disques et éteint facultativement l'hôte. L'état expurgé de l'onduleur est également inclus automatiquement dans les archives d'assistance.
+
+![Panneau d’état Alimentation onduleur (UPS) et détails de télémétrie dans État de santé](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/60-ups-health-status-panel.png)
+
+![Bannière globale Alerte alimentation onduleur lors d’un passage sur batterie](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/61-ups-power-loss-alert-banner.png)
+
+<details class="oscar-video-guide">
+  <summary>Guide vidéo (#36) : Configurer la surveillance native d’onduleur (UPS), les alertes de coupure et l’arrêt contrôlé</summary>
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français" default>
+    <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
+  </video>
+</details>
+
 ### 8.8 Utiliser un poste avec vue opérationnelle
 
 Ouvrez `https://<hote-oscar>/?view=<cle>` ou `https://<hote-oscar>/view/<cle>`. OSCAR conserve la clé pendant la navigation et limite les voies, événements, cartes, notifications, rapports, transferts d'alarme et l'État de santé aux voies affectées. L'URL racine non limitée charge toutes les voies. Les clés invalides et les vues sans voie échouent en mode fermé sans charger de données.
@@ -935,8 +957,8 @@ Si la récupération automatique limitée est épuisée, le panneau affiche **La
 Sélectionnez **Tableaux personnalisés** (`/dashboards`, repéré par l’**icône de mosaïque personnalisable (`+` en grille)** dans le tiroir de navigation gauche) pour composer un espace multi-widgets optionnel tout en laissant intactes les routes canoniques d’OSCAR (`/`, `/event-log`, `/event-details`, `/lane-view`, `/health`, `/map`, `/national-view`, `/report`) :
 
 1. **Modèles de départ et édition de la grille :** Créez une page à partir de **Mur multi-voies**, **Vue alarmes et carte**, **Vue d’ensemble statistique**, **Tableau de bord** ou **Tableau vierge** (ou cliquez sur **Ajouter un tableau**), puis activez **Modifier la disposition** pour déplacer, redimensionner, configurer et verrouiller les widgets sur une grille adaptative de `12`/`8`/`4` colonnes.
-2. **Isolation par portée et portabilité JSON :** Les dispositions sont isolées par opérateur connecté et par **Vue opérationnelle** active (`(username, activeViewKey)`). Utilisez **Importer / Exporter** pour exporter des configurations JSON ou importer des fichiers JSON validés de `<= 512 KiB` (**Fusionner** ou **Remplacer tous**).
-3. **Garde-fous d’échelle pour 50 voies :** Chaque tableau limite les flux en direct à `<= 4` widgets vidéo et `<= 6` graphiques de comptage ; les widgets **Statistiques d’alarmes** imposent un rafraîchissement manuel (`0 s`) ou automatique `>= 60 s` (`300 s` par défaut) via compteurs de résumé `phenomenonTime` PostgreSQL à `POOL <= 2` ; les tables d’alarmes/événements personnalisées isolent leur état de lecture du filigrane non lu partagé sur `/` ; et la surveillance sonore globale reste active sur `/dashboards` comme sur toutes les routes.
+2. **Isolation par portée et portabilité JSON :** Les dispositions sont enregistrées séparément pour chaque opérateur connecté et chaque **Vue opérationnelle** active. Utilisez **Importer / Exporter** pour exporter des configurations JSON ou importer des fichiers JSON validés de `<= 512 KiB` (**Fusionner** ou **Remplacer tous**).
+3. **Garde-fous d’échelle pour 50 voies :** Chaque tableau limite les flux en direct à `<= 4` widgets vidéo et `<= 6` graphiques de comptage. Les widgets **Statistiques d’alarmes** proposent un rafraîchissement manuel (`0 s`) ou automatique `>= 60 s` (`300 s` par défaut), les tables d’alarmes/événements personnalisées isolent leur état de lecture du Tableau de bord principal et la surveillance sonore globale reste active sur `/dashboards` et sur toutes les routes.
 
 ![Espace de travail et modèles de départ des Tableaux personnalisés à widgets](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/56-custom-dashboards-workspace.png)
 
@@ -974,13 +996,19 @@ Le **Générateur de rapports** (`/report`, repéré par l’**icône de graphiq
 2. Choisissez le **Type de rapport** :
    - **RDS Site (`RDS_SITE`)** : synthèse exécutive du site, taux d'occupation et d'alarmes, répartition des dispositions automatiques (`EML Suppressed (9999)`, `Extended Occupancy Gamma Alarm (9998)` et `Operator Review Required`), répartition des défauts, capacité de stockage et tableau récapitulatif par voie (sans tableaux redondants).
    - **Lane (`LANE`)** : indicateurs opérationnels par voie, taux d'alarmes et de dispositions automatiques (`9998`/`9999`), répartition des défauts et série temporelle quotidienne pour la portée choisie.
-   - **Event (`EVENT`)** : choisissez **Alarmes et occupations**, **Alarmes** ou **État de santé** (`Gamma High`, `Gamma Low`, `Neutron High`, `Tamper`) pour produire les graphiques, tableaux quotidiens et matrices **UpSet** (plaçant d'abord les catégories peuplées et regroupant les intersections `SNM Present` rares dans une colonne cramoisie **`Other SNM`** afin d'égaler le total `SNM` exact).
+   - **Event (`EVENT`)** : choisissez **Alarmes et occupations**, **Alarmes** ou **État de santé** (`Gamma High`, `Gamma Low`, `Neutron High`, `Tamper`) pour produire les graphiques, tableaux temporels et matrices **UpSet**. Les catégories peuplées apparaissent en premier et les intersections `SNM Present` rares sont regroupées dans une colonne cramoisie **`Other SNM`** afin d'égaler exactement le total `SNM`.
    - **Adjudication (`ADJUDICATION`)** : commence par les tableaux cumulés **Toutes les voies sélectionnées (`ALL_LANES`)** (**Disposition** et **Résultats isotopiques**) pour l'ensemble des voies sélectionnées, suivis des sections **Disposition** et **Résultats isotopiques** propres à chaque voie.
    - **Adjudication Details Extract (`ADJUDICATION_DETAILS`)** : extraction d'audit ligne par ligne des décisions soumises (`Heure de soumission`, `Voie`, `Utilisateur`, `Compteur d'occupation`, `Code d'adjudication`, `Commentaires`, `Inspection secondaire`, `Isotopes`, `ID de véhicule`, `Chemins de fichiers` et `ID d'occupation`).
-   - **Vehicle Incident Report (`VEHICLE_INCIDENT`)** : dossier consolidé multi-passages pour un ID de véhicule normalisé (conteneur ISO 6346 ou plaque dans les adjudications et les lectures `vehicleOcr`, y compris les passages facultatifs sur nœuds distants fédérés), réunissant indicateurs clés, comparaison chronologique entre comptage global et contrôle spectroscopique RS350, courbes superposées gamma/neutrons, résultats EML et WebID, images clés/vignettes OCR et historique complet des adjudications.
+   - **Vehicle Incident Report (`VEHICLE_INCIDENT`)** : dossier consolidé multi-passages pour un ID de véhicule normalisé (conteneur ISO 6346 ou plaque dans les adjudications et lectures OCR, y compris les passages facultatifs sur nœuds distants fédérés). Réunit indicateurs clés, comparaison chronologique entre comptage global et contrôle spectroscopique RS-350, courbes superposées gamma/neutrons, résultats EML et WebID, images clés/vignettes OCR et historique complet des adjudications.
 3. Choisissez le **Format d'exportation** : **PDF**, **CSV**, **JSON** ou **Excel (`.xlsx`)**.
 4. Choisissez **24 heures**, **7 jours**, **30 jours**, **Ce mois** ou **Plage personnalisée** avec deux dates valides.
-5. Cliquez sur **Générer** et gardez la page ouverte jusqu'à la fin. Consultez le PDF intégré ou l'aperçu tabulaire interactif (`CSV`, `JSON`, `Excel (.xlsx)`) et utilisez le bouton de téléchargement si nécessaire.
+5. Cliquez sur **Générer** et gardez la page ouverte jusqu'à la fin. Consultez le PDF intégré ou l'aperçu tabulaire interactif (`CSV`, `JSON`, `Excel (.xlsx)`) et utilisez **Télécharger** (pour les exports pluriannuels volumineux, un avis de taille s'affiche sur l'aperçu tandis que **Télécharger** fournit toujours le fichier complet).
+
+### Limites pluriannuelles et comportement par format
+
+- **Exports complets pluriannuels (`CSV`, `JSON` et `Excel (.xlsx)`) :** Diffusent en continu toutes les lignes correspondantes sur plusieurs années (y compris des extractions sur 10 ans `ADJUDICATION` et `ADJUDICATION_DETAILS`) avec **zéro troncature**.
+- **Plafond imprimable des tableaux détaillés `PDF` (`10 000` lignes) :** Pour préserver la lisibilité et l'impression des fichiers PDF, les tableaux détaillés en PDF sont plafonnés à **`10 000` lignes**. Au-delà de ce seuil, le PDF affiche un encadré d'avertissement invitant l'opérateur à exporter en **`CSV`**, **`JSON`** ou **`Excel (.xlsx)`** pour obtenir l'ensemble complet.
+- **Regroupement mensuel automatique des `PDF` pluriannuels `Event` (`EVENT`) :** Lorsqu'un rapport `EVENT` en PDF couvre plusieurs années, OSCAR agrège automatiquement les séries quotidiennes en **synthèses mensuelles** afin de garder graphiques et tableaux concis et lisibles.
 
 Chaque demande génère un nouveau fichier et remplace tout rapport antérieur portant les mêmes paramètres afin d'inclure immédiatement les dernières occupations ou adjudications. Seules les données conservées sont rapportées.
 
@@ -999,18 +1027,29 @@ Chaque demande génère un nouveau fichier et remplace tout rapport antérieur p
 
 ![Fédération de nœuds](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/32-node-federation.png)
 
-**Serveurs / Nœuds** (`/servers`, repéré par l’**icône de nuage**) interroge plusieurs serveurs. Le nœud local dérivé du navigateur est par défaut et non supprimable; les distants peuvent être ajoutés, modifiés ou retirés.
+**Serveurs / Nœuds** (`/servers`, repéré par l’**icône de nuage**) interroge plusieurs serveurs. Le nœud local dérivé du navigateur est par défaut et non supprimable ; les distants peuvent être ajoutés, modifiés ou retirés.
 
-1. Saisissez un **Nom** unique et une **Adresse** sans schéma.
-2. Indiquez le **Port** (initial `8282`) et l'**Endpoint Connected Systems API** (défaut `/api`, ajouté à `/sensorhub`).
-3. Saisissez utilisateur/mot de passe de lecture.
-4. Activez **Connexion sécurisée** pour HTTPS/WSS/MQTTS avec certificat/nom valides.
-5. Choisissez la **Méthode d'authentification** (ou cliquez sur **Utiliser un jeton de fédération (`oscar_fed_...`)**, ou ouvrez `/servers?auth=bearer` depuis **Utilisateurs et accès -> Jetons de fédération**) : **Session navigateur interactive** (par défaut, crée un cookie `HttpOnly` opaque), **Jeton de service de fédération (`oscar_fed_...`)** (port `443` HTTPS, créé dans **Utilisateurs et accès -> Jetons de fédération** sur le nœud distant pour authentifier HTTP `Bearer` et MQTT `svc-fed-<shortId>` sans mot de passe humain) ou **Nœud Basic uniquement** (secrets en mémoire jusqu'au rechargement/fermeture).
-6. **Ajouter/Enregistrer** teste d'abord l'endpoint complet; inaccessible/non autorisé n'est pas sauvegardé. **Annuler** abandonne.
+### 11.1 Ajouter ou modifier un nœud
 
-Nom, réseau, TLS/mode et carte sont enregistrés, jamais utilisateur/mot de passe; les anciennes entrées sont nettoyées. Les noms et couples adresse/port en doublon sont refusés. **Supprimer** retire seulement la configuration de ce navigateur, pas le serveur ni ses données.
+1. Saisissez un **Nom** unique et l'**Adresse** du nœud (nom d'hôte ou IP, sans `http://` ni `https://`).
+2. Indiquez le **Port** (`443` via la passerelle HTTPS standard ou en mode Jeton de fédération ; `8282` pour une connexion directe à un écouteur HTTP sans proxy).
+3. Indiquez l'**Endpoint Connected Systems API** (par défaut `/api`, ajouté à `/sensorhub`).
+4. Activez **Connexion sécurisée** pour HTTPS/WSS/MQTTS dès que la cible prend en charge TLS ; le certificat doit correspondre à l'adresse.
+5. Choisissez la **Méthode d'authentification** (ou cliquez sur **Utiliser un jeton de fédération (`oscar_fed_...`)**, ou ouvrez `/servers?auth=bearer` depuis **Utilisateurs et accès -> Jetons de fédération**) :
+   - **Session navigateur interactive (Cookie / Passkey / SSO)** (par défaut) : saisissez utilisateur et mot de passe une fois pour établir un cookie `HttpOnly` opaque ; le mot de passe est aussitôt effacé après authentification.
+   - **Jeton de service de fédération (`oscar_fed_...`)** (recommandé pour la Vue nationale et la recherche multi-passages sans intervention) : créez un jeton `Viewer` ou `Operator` sur le nœud distant et collez-le ici. Coller un jeton `oscar_fed_...` bascule automatiquement le formulaire en mode Jeton + HTTPS `443` et authentifie les requêtes HTTP comme les flux MQTT sans partager de mots de passe personnels.
+   - **Nœud Basic uniquement** : réservé aux anciens serveurs OpenSensorHub sans sessions ni jetons ; les identifiants restent en mémoire jusqu'au rechargement.
+6. Cliquez sur **Ajouter un nœud** ou **Enregistrer**. OSCAR teste d'abord l'endpoint complet ; un nœud inaccessible ou non autorisé n'est pas sauvegardé. **Annuler** abandonne les modifications.
 
-Vérifiez voies/événements distants, ligne Nationale, rapport et événement avec média pour tester API, commandes, bucket et médias. Après rechargement, vérifiez la session et ressaisissez les secrets Basic. Le distant doit autoriser origine/CORS, chemins, WebSocket/MQTT, droits et confiance TLS.
+Nom, réseau, TLS/mode et carte sont enregistrés, jamais utilisateur ni mot de passe ; les anciennes entrées sont nettoyées au chargement. Les noms et couples adresse/port en doublon sont refusés. **Supprimer** retire seulement la configuration de ce navigateur, pas le serveur ni ses données.
+
+### 11.2 Vérifier la fédération
+
+1. Vérifiez que le nœud apparaît dans **Nœuds** sans erreur.
+2. Ouvrez Tableau de bord/Événements et confirmez que les voies et occupations affichent le nom du nœud distant.
+3. Ouvrez National et actualisez les statistiques ; chaque nœud joignable doit disposer de sa ligne.
+4. Générez un rapport du nœud et ouvrez un événement avec médias pour valider API, commandes, bucket et médias.
+5. Après rechargement du navigateur, confirmez la reconnexion des nœuds à session ; ressaisissez les identifiants uniquement pour les nœuds Basic. Le nœud distant doit autoriser origine, CORS, chemins, WebSocket/MQTT, droits et confiance TLS.
 
 <details class="oscar-video-guide">
   <summary>Guide vidéo (#08, 16.9s) : Se connecter à OSCAR Viewer, changer la langue et gérer les nœuds</summary>
@@ -1025,7 +1064,8 @@ Vérifiez voies/événements distants, ligne Nationale, rapport et événement a
 
 ### 11.3 Recherche multi-nœuds de véhicules, rapports consolidés et révocation SSO
 
-Une fois les portails distants connectés via des jetons `oscar_fed_...`, **Événements -> Comparer les passages** corrèle les conteneurs ISO 6346 et plaques sur tous les nœuds, et le **Générateur de rapports -> Rapport d'incident véhicule (`VEHICLE_INCIDENT`)** produit un rapport unifié (`PDF`, `CSV`, `JSON`, `XLSX`) indiquant le nœud et la voie de chaque passage. Pour révoquer complètement un utilisateur sur `ORNL/oscar-federation-hub` (Headscale + Caddy + Authentik sous Docker Compose), désactivez ou supprimez le compte dans Authentik (**Directory -> Users**) ; l'accès distant est révoqué immédiatement au niveau de Caddy sans délai de synchronisation, et vous pouvez supprimer toute ligne mise en cache dans **Utilisateurs et accès -> Utilisateurs et rôles** (les Passkeys locales hors ligne restent 100 % indépendantes sur le LAN).
+- **Recherche et rapports multi-sites :** Une fois les portails distants connectés via des jetons `oscar_fed_...`, **Événements -> Comparer les passages** corrèle les conteneurs ISO 6346 et plaques sur tous les nœuds joignables. Dans **Générateur de rapports**, cocher **Inclure les passages corrélés des nœuds fédérés** sur **Rapport d'incident véhicule (`VEHICLE_INCIDENT`)** produit un dossier unique (`PDF`, `CSV`, `JSON` ou `Excel (.xlsx)`) mentionnant le nœud et la voie de chaque passage.
+- **Révocation centralisée immédiate :** Sur un déploiement utilisant [`ORNL/oscar-federation-hub`](https://github.com/ORNL/oscar-federation-hub), désactivez ou supprimez le compte dans Authentik (**Directory -> Users**). L'accès distant est bloqué immédiatement au niveau de la passerelle sans délai de synchronisation, et vous pouvez retirer toute ligne en cache dans **Utilisateurs et accès -> Utilisateurs et rôles** (les Passkeys locales restent indépendantes sur le LAN).
 
 ![Recherche et comparaison multi-nœuds de véhicules](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/41-multi-node-vehicle-search.png)
 
@@ -1057,110 +1097,15 @@ Une fois les portails distants connectés via des jetons `oscar_fed_...`, **Év�
 
 ## 12. Conservation des données et stockage
 
-Le profil standard OSCAR 4.0.3 utilise l'architecture à plusieurs niveaux sur PostgreSQL 19.0 optimisé +
-PostGIS 3.7.0 et Apache Parquet V2 en mode `PARQUET_PRIMARY` (`OSCAR_TIER_STORAGE_MODE=PARQUET_PRIMARY`),
-unique mode de stockage dans OSCAR 4.0 (le bac à sable de formation fonctionne également en
-`PARQUET_PRIMARY` avec `archive.enabled = false`). Les flux de configuration statiques (`sensorLocation`,
-`adjudicationCodes`, `siteInfo`) restent dans PostgreSQL `ONLY oscar.obs`, tandis que les 25 sorties
-persistées opérationnelles, probantes et mobiles autorisées (`gammaCounts`, `gammaThreshold`, `neutronCounts`,
-`setupGamma`, `setupNeutron`, `speed`, `backgroundReport`, `foregroundReport`, `status`, `emlContextual`,
-`emlScanContextual`, `emlAnalysis`, `connectionStatus`, `occupancyStatus`, `tamper`, `occupancy`,
-`adjudication`, `report`, `siteStatistics`, `nationalSummary`, `vehicleOcr`, `location`, `alarm`,
-`KromekDetectorRadiometricsV1Report`, `KromekSerialRadiometricStatusReport`) sont écrites dans des
-partitions de transit de 30 minutes (`osg_*`). Parallèlement, **`dailyFile`** est acheminé via
-**`liveOnlyOutputNames: ["dailyFile"]`** afin que la diffusion en direct ConSys MQTT et l'enregistrement
-synchrone dans le journal CRC32C fonctionnent sans triple stockage redondant dans PostgreSQL, WAL ou
-Parquet (`~35%` de lignes de télémétrie persistées en moins sur 50 voies), tout en conservant la lecture
-transparente des archives Parquet `dailyFile` antérieures à 4.0. Cinq minutes après la clôture de chaque
-fenêtre de 30 minutes, des tâches d'archivage sans débordement scindent directement la partition à l'export
-en deux profils complémentaires Apache Parquet V2 compressés ZSTD (`archive/datasets/observations/`) :
-**`RAW_EVENTS`** (les 9 flux d'événements consultables avec colonnes scalaires projetées et filtres Bloom,
-compactés en arrière-plan en `DAILY_EVENTS` puis `MONTHLY_EVENTS` avec plafonds de rotation de
-`1 000 000` lignes / `192 Mio`, fusion des surcouches stabilisées et nettoyage automatique des `.partial`
-obsolètes `>= 2h`) et **`RAW_TELEMETRY`** en écriture unique (les 16 flux restants de télémétrie 1 Hz et
-d'état, écrits une seule fois sans jamais être réécrits). Chaque export alimente `oscar_obs_latest`, les
-compteurs de résumé de `oscar_archive_schema` (avec `ocr_bloom` sélectif uniquement sur les événements) et
-`oscar_event_locator`, vérifie la parité exacte des lignes/empreintes et supprime la partition de transit
-afin de garder PostgreSQL compact (et au démarrage, OSCAR réconcilie les routes existantes et exporte
-rétroactivement vers Parquet toute ligne historique non archivée de la table parente pour ces 25 sorties).
-Les décisions et ré-adjudications portant sur des occupations archivées sont enregistrées dans
-`oscar_obs_overlay` + `oscar_obs_latest` sans réécrire Parquet (jusqu'à leur fusion lors de la compaction
-des événements), et chaque heure OSCAR purge les commandes opérationnelles transitoires dans
-`cmd_commands`/`cmd_status` de plus de 24 heures (tout en conservant définitivement les commandes d'audit
-`%adjudicate%`). La propriété de l'archive, l'intégrité des objets, la parité et les conservations actives
-sont revérifiées avant toute suppression et échouent de façon sûre.
+OSCAR 4.0.4 repose sur une architecture de stockage à niveaux sur PostgreSQL 19.0 + PostGIS 3.7.0 et Apache Parquet V2 conçue pour 10 ans d'exploitation continue sur 50 voies :
 
-Chaque pilote RPM exige le journal direct des fichiers quotidiens. Il capture de façon synchrone
-l'enregistrement source dans des segments binaires CRC32C avant analyse lorsque c'est possible, puis publie
-la journée terminée sous forme de CSV historique immuable et de manifeste SHA-256. La conservation de la base
-ne doit jamais remplacer ce journal. Parce qu'OSCAR 4.0 maintient `dailyFile` en direct uniquement
-(`liveOnlyOutputNames: ["dailyFile"]`), le point d'accès authentifié en lecture seule
-`GET /sensorhub/buckets/dailyfiles/dailyfile-slice` sert à la fois les segments en direct non scellés du jour
-(`~11 ms` de latence typique) et les CSV publiés des journées clôturées (y compris les tranches à cheval sur
-minuit), alimentant **Détails de l'événement** et **Vue de voie** dans l'interface Next.js 16 SWC plus rapide
-(associée à l'unique pile cartographique Leaflet + `.pmtiles` hors ligne). En mode `PARQUET_PRIMARY`,
-`DatabasePurger` court-circuite les passes héritées de purge SQL lorsqu'il ne reste plus de lignes `dailyFile`
-antérieures à 4.0, tandis que la maintenance des états de connexion et le nettoyage, contrôlé par manifeste,
-d'éventuelles observations `dailyFile` migrées se poursuivent indépendamment.
-Les segments privés scellés du journal sont conservés pendant 30 jours à compter du moment le plus
-tardif entre la fermeture du jour et la publication réelle. Avec la valeur par défaut
-`requireBackupBeforeSealedJournalDeletion=false`, la suppression exige aussi la validation du CSV
-immuable, du manifeste et du registre, ainsi qu'une correspondance exacte entre la relecture des
-segments scellés actuels et le CSV publié. Le site peut activer ce paramètre afin d'exiger en plus la
-confirmation d'une sauvegarde vérifiée correspondante.
+- **Stockage hiérarchisé PostgreSQL et Parquet (`PARQUET_PRIMARY`) :** `PARQUET_PRIMARY` est l'unique mode de stockage d'OSCAR 4.0.4 (le bac à sable éphémère fonctionne également en `PARQUET_PRIMARY` avec archivage froid désactivé). Les sorties opérationnelles, probantes et de détecteurs mobiles arrivent dans des fenêtres actives PostgreSQL de 30 minutes puis sont archivées automatiquement en fichiers Apache Parquet V2 compressés cinq minutes après la clôture de chaque fenêtre — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Après vérification exacte des lignes et de l'intégrité, les partitions temporaires sont supprimées automatiquement pour garder la base compacte. Les adjudications et ré-adjudications d'événements archivés s'appliquent sans réécrire les archives Parquet historiques, et chaque suppression vérifie au préalable la propriété, l'intégrité et les gels légaux actifs en mode fermé.
+- **Journal direct des fichiers quotidiens :** Chaque pilote RPM enregistre les messages bruts de façon synchrone dans un journal binaire récupérable après incident et publie chaque journée clôturée en CSV immuable avec manifeste SHA-256. Le fichier quotidien alimente directement le journal sans triple stockage dans PostgreSQL ni Parquet, et **Détails de l'événement** comme **Vue de voie** affichent sans rupture l'activité du jour et les journées clôturées (y compris à cheval sur minuit). Les segments scellés sont conservés 30 jours après publication vérifiée, avec contrôle facultatif de confirmation de sauvegarde (`requireBackupBeforeSealedJournalDeletion`). La conservation en base ne remplace jamais ce journal.
+- **Vidéos d'alarme et médias conservés à 5 images :** Chaque enregistrement est lié à sa voie, sa caméra, son horodatage et sa génération exacts ; les enregistrements en échec, hors alarme ou partiels sont supprimés proprement au lieu d'être réutilisés. Les clips d'alarme éligibles sont convertis en arrière-plan en cinq JPEG vérifiés (voir sections 4.3 et 4.4 pour les délais et seuils de pression), conservent le MP4 source pendant 24 heures de grâce et suppriment les images secondaires après 30 jours tout en préservant l'image centrale (`frame-03.jpg`). La purge sous pression ne retire que des ensembles complets éligibles et ne supprime jamais les fichiers quotidiens, rapports, adjudications, gels légaux ni archives Parquet.
+- **Sauvegardes, mises à niveau et arrêt contrôlé :** Les sauvegardes gérées par OSCAR sont désactivées par défaut ; les sites souhaitant un instantané géré peuvent activer le mode `single` sur un chemin absolu dédié (en protégeant la clé de chiffrement séparément). Utilisez uniquement le lanceur de la version (`archive status`, `archive verify`, gels, export portable, purge avec jeton et `backup`/`backup-verify` en mode `single`) ; ne supprimez jamais manuellement les fichiers catalogués. Les sites pilotes antérieurs à 4.0 effectuent une installation propre avec `oscar init`, tandis que toutes les versions `4.0.x -> 4.x -> 5.x` se mettent à niveau sur place avec retour arrière automatique. Utilisez toujours le lanceur pour `stop` et `restart` (jamais `docker compose stop`/`restart` global) afin d'arrêter d'abord la passerelle, de laisser OSCAR se vider pendant que PostgreSQL reste actif, puis d'arrêter PostgreSQL en dernier ; l'arrêt contrôlé par onduleur suit la même séquence plus un `CHECKPOINT;` PostgreSQL explicite.
+- **Listages de compartiments sûrs à grande échelle :** Le Service de compartiments applique une pagination bornée par curseur et expose les en-têtes de taille et de troncature (`X-OSCAR-Truncated`, `X-OSCAR-Object-Size`), rejetant par HTTP `400` les listages complets sans préfixe sur les compartiments à forte cardinalité (`videos`, `dailyfiles`, `ocr`) afin d'éviter toute saturation mémoire.
 
-Chaque nouvel enregistrement d'occupation est lié à la voie, la caméra, l'horodatage d'occupation
-et la génération immuable exacts. Les commandes caméra s'exécutent dans l'ordre, le nom source
-porte un suffixe de génération et seul le chemin validé d'une fermeture réussie est joint à
-l'alarme. Les enregistrements hors alarme, périmés, en échec, expirés ou tardifs non publiés, ainsi
-que les fichiers partiels masqués, sont supprimés au lieu d'être réutilisés par un événement
-ultérieur. Un chemin vide, dupliqué ou associé au mauvais événement ou à la mauvaise caméra, ou un
-nouveau fichier orphelin, est un défaut d'intégrité bloquant la version ; ne corrigez pas la base en
-devinant un nom de fichier.
-
-Les vidéos d'alarme éligibles sont mises en file pour être converties de manière asynchrone en
-exactement cinq JPEG décodables séparément (première image, quart, milieu, trois quarts et dernière
-image) dès leur découverte. Après une publication réussie, la source est conservée pendant 24 heures
-supplémentaires de délai de retour arrière ; sa suppression normale ne peut donc pas survenir avant
-cette échéance relative à la publication. Tout échec de conversion et toute conservation applicable
-préservent la source. Après 30 jours (`retainedSecondaryFramesDays = 30`), les images secondaires
-(`frame-01.jpg`, `frame-02.jpg`, `frame-04.jpg`, `frame-05.jpg`) sont purgées tandis que l'image clé
-centrale (`frame-03.jpg`) est conservée pendant toute la durée de rétention des médias. Les événements anciens ou non
-convertis gardent la lecture historique. Le nettoyage sous pression ne peut enlever que des
-ensembles de médias retenus complets et éligibles. Il ne supprime ni fichiers quotidiens, rapports,
-décisions, vidéos historiques non cataloguées, ni archives Parquet.
-
-La sauvegarde gérée par OSCAR est désactivée par défaut. Dans ce mode, `backup`, `backup-verify`
-et `restore` sont refusées avant toute mutation. PostgreSQL 19.0 + PostGIS 3.7.0 s'exécute avec
-`PGDATA` versionné natif (`/var/lib/postgresql/19/docker`), `archive_mode=off`, sans commande
-d'archivage externe ni montage WAL de l'hôte. Un site qui a besoin d'un point de reprise géré peut
-utiliser la mise à niveau validée pour choisir le mode `single` sur un chemin de sauvegarde absolu
-sûr, choisi par l'opérateur et distinct des racines de la version et de l'archive. Un disque physique
-séparé est recommandé pour isoler les défaillances, mais n'est pas obligatoire. Chaque sauvegarde
-manuelle est un instantané autonome dont les WAL nécessaires sont transférés dans la sauvegarde de
-base ; le nouvel instantané doit être vérifié avant le changement de `CURRENT` et le remplacement
-automatique de l'ancien instantané géré.
-
-Utilisez les commandes `archive status`, `archive verify`, de conservation, d'export portable et de
-suppression avec simulation/jeton du lanceur, ainsi que `backup` et `backup-verify` uniquement en mode
-`single`. Protégez séparément la clé de chiffrement et conservez une copie hors hôte si la politique
-du site exige un autre domaine de défaillance. Ne supprimez jamais à la main les fichiers catalogués.
-OSCAR 4.0.3 établit la base globale de démarrage propre : les déploiements pilotes antérieurs à 4.0
-(`3.5`–`3.12`) effectuent une installation propre avec `oscar init`, et toutes les versions futures
-`4.0.0 -> 4.x -> 5.x` — y compris les futures versions majeures de PostgreSQL — se mettent à niveau
-sur place avec retour arrière automatique instantané en cas d'échec. Les guides de stockage de
-`documentation/` sont les procédures de référence.
-
-Utilisez le lanceur de la version pour arrêter ou redémarrer tout le déploiement. Il arrête d'abord
-la passerelle, laisse ensuite OSCAR vider ses files et enregistrer pendant que PostgreSQL reste
-disponible, puis arrête PostgreSQL en dernier. N'exécutez pas
-`docker compose stop` ou `docker compose restart` sans limiter les services : des signaux
-simultanés peuvent retirer la base de données alors qu'OSCAR termine encore les écritures en file
-et l'arrêt de ses modules.
-
-Avant de modifier conservation, base, chemins, mode de sauvegarde ou **Supprimer
-les données avec la voie**, confirmez les exigences de preuve, confidentialité, gel juridique,
-reprise et destruction des documents.
+Avant de modifier conservation, base, chemins, mode de sauvegarde ou **Supprimer les données avec la voie**, confirmez les exigences de preuve, confidentialité, gel juridique, reprise et destruction des documents. Les guides de stockage de `documentation/` constituent les procédures de référence.
 
 <details class="oscar-video-guide">
   <summary>Guide vidéo (#01, 11.2s) : Initialiser le déploiement OSCAR, les identifiants administrateur et TLS</summary>
@@ -1238,9 +1183,14 @@ Ouvrez **Sauvegardes USB** (`/usb-backups`, repéré par l’**icône de trident
 
 ### Inspection non intrusive du fret (OMD UFF 2.0 et 3.0) et radiographie 16 bits
 
-L’intégration du partage UFF fret est **désactivée par défaut** (`enabled = false`) afin de ne présenter aucun bouton superflu, aucun thread d’arrière-plan ni aucune requête réseau sur les portiques RPM autonomes. Les opérateurs peuvent à tout moment inspecter des fichiers `.uff` locaux (`jusqu’à 200 Mo`) via **Téléverser des fichiers** dans **Inspection secondaire** (avec extraction automatique du spectre `.n42` vers WebID).
+L'intégration du partage UFF fret est **désactivée par défaut** (`enabled = false`) afin de ne présenter aucun bouton superflu, aucune tâche d'arrière-plan ni aucune requête réseau sur les portiques RPM autonomes. Même lorsque l'intégration est désactivée, les opérateurs peuvent inspecter des fichiers `.uff` locaux (`jusqu'à 200 Mo`) via **Téléverser des fichiers** dans **Inspection secondaire** (avec extraction automatique du spectre `.n42` vers WebID et remplissage des champs véhicule vides).
 
-Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`), un administrateur peut ouvrir **Extensions d’exécution** (`/extensions`, **icône de pièce de puzzle**) **-> Fret NII (OMD UFF)**, connecter un partage SMBv2/SMBv3 en lecture seule (chiffré au repos en AES-256-GCM et masqué dans les archives d’assistance), tester la connexion et appliquer. Les opérateurs peuvent alors corréler automatiquement les conteneurs (avec tolérance OCR à 1 caractère `OCR ±1`), parcourir par scanner et fenêtre horaire (`Parcourir UFF fret`), rechercher un scan non étiqueté par UUID ou chemin `.uff` dans **Événements** (`/event-log`, **icône de triangle d’avertissement (`!`)**), inspecter les radiographies TIFF 16 bits avec bandes atomiques **HEMD** (`Z_eff`) alignées au profil RPM et lier le dossier sans télécharger l’archive complète depuis le NAS.
+Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`) :
+
+- **Configuration du partage SMB en lecture seule :** Ouvrez **Extensions d'exécution** (`/extensions`, **icône de pièce de puzzle**) **-> Fret NII (OMD UFF)**, connectez un partage SMBv2/SMBv3 en lecture seule (identifiants chiffrés au repos et masqués dans les archives d'assistance), cliquez sur **Tester la connexion**, puis sur **Enregistrer et appliquer**.
+- **Indexation fragmentée asynchrone du plus récent au plus ancien :** La découverte et l'actualisation s'exécutent en arrière-plan sans bloquer l'interface, en parcourant les dossiers **du plus récent au plus ancien** sur de volumineux NAS portuaires (plafond par défaut de `500 000` fichiers via `OSCAR_UFF_MAX_INDEXED_FILES`, configurable de `1` à `2 000 000`, avec jusqu'à `50 000` résumés récents conservés en mémoire). OSCAR conserve des fichiers d'index mensuels fragmentés avec filtrage par ID de conteneur afin de garantir des recherches rapides sur plusieurs années.
+- **Bannière d'avertissement de troncature :** Si le partage contient davantage d'archives `.uff` que la limite configurée, OSCAR affiche une bannière d'avertissement claire dans **Extensions d'exécution -> Fret NII (OMD UFF)** et dans l'**Explorateur UFF fret**, indiquant le nombre de fichiers indexés par rapport au total découvert afin que les opérateurs sachent que les scans plus anciens sont exclus.
+- **Corrélation, radiographies 16 bits et liaison sans téléchargement :** Les opérateurs peuvent corréler les scans automatiquement par conteneur ou plaque (avec **tolérance OCR à 1 caractère** `OCR ±1`), parcourir par scanner et fenêtre horaire (**Parcourir UFF fret**) ou rechercher un scan non étiqueté par UUID ou chemin `.uff` dans **Événements** (`/event-log`). La visionneuse intégrée affiche les radiographies TIFF 16 bits avec bandes de matériaux **HEMD** (`Z_eff`) alignées sur le profil gamma/neutrons du RPM et lie les scans aux adjudications sans télécharger d'archives volumineuses depuis le NAS.
 
 ![Configuration du partage SMB en lecture seule Fret NII dans Extensions d’exécution](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/48-cargo-uff-smb-share-extension.png)
 
@@ -1271,7 +1221,7 @@ Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`), un 
 
 - [ ] ID de nœud unique ; base, Web ID, statistiques et démarrage automatique vérifiés.
 - [ ] Conservation vidéo et pression examinées avant toute purge.
-- [ ] Une base/configuration 4.0.0 neuve ou une migration approuvée est utilisée ; l'état et l'intégrité de l'archive sont valides.
+- [ ] Une base/configuration OSCAR 4.0.4 neuve ou une mise à niveau sur place 4.0.x approuvée est utilisée ; l'état et l'intégrité de l'archive sont valides.
 - [ ] Le mode de sauvegarde est consigné. Le mode désactivé ne crée aucune sauvegarde gérée par OSCAR ; si `single` est activé, son instantané courant est vérifié, sa clé externe est séquestrée séparément et un exercice de restauration isolé a réussi.
 - [ ] Une voie témoin publie CSV/manifeste depuis le journal ; les événements retenus montrent cinq JPEG et les anciens restent lisibles.
 - [ ] Services de compartiments et OSCAR démarrés.
@@ -1306,14 +1256,12 @@ Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`), un 
 
 ### Parcours guidé de révision (`:443`) et bac à sable éphémère de formation pratique (`:8444`)
 
-Tout utilisateur connecté peut cliquer à tout moment sur **Parcours guidé** (**icône de toque universitaire** dans la barre supérieure, ou dans **Aide (`?`)**, **icône de point d’interrogation cerclé (`?`)**) sur la console opérationnelle (`:443`) pour ouvrir le **Mode révision en lecture seule** — parcourant les **22 ateliers par rôle** intégralement traduits en 4 langues (avec glossaire de termes clés, points d’attention, guide des rôles et suivi d’avancement), les **33 guides vidéo hors ligne `1080p` à `30 i/s`** (dotés de sous-titres natifs en anglais `en`, espagnol `es`, français `fr` et grec `el` basculant automatiquement selon la langue sélectionnée), les captures annotées et les boutons en 1 clic **Mettre l’icône en évidence** pour cibler **État de santé** (icône de moniteur de pouls cardiaque) ou toute autre page ou commande à l’écran sans injecter de fausses alarmes ni modifier les données réelles.
-
-Pour s’entraîner à injecter des alarmes simulées, téléverser des échantillons ou configurer des voies sans toucher aux capteurs réels, lancez le **Bac à sable de formation pratique (`oscar-sandbox`)** isolé sur le port HTTPS `8444` (en 1 clic depuis **Parcours guidé** / **Aide (`?`)** lorsque `sudo bash oscar.sh sandbox enable-ui-bridge` est activé sous Ubuntu, ou via CLI ; le démarrage idempotent `start` est ouvert à tout utilisateur connecté, tandis que `stop`/`reset` anticipé est réservé aux **Administrateurs**) :
-
-- **Ubuntu Server 24.04 :** `sudo bash oscar.sh sandbox start` (arrêt et purge avec `sudo bash oscar.sh sandbox stop`).
-- **Windows 11 + WSL 2 :** `.\oscar.bat sandbox start` (arrêt et purge avec `.\oscar.bat sandbox stop`).
-
-Le bac à sable réutilise les images OSCAR installées avec des volumes jetables (`oscar_sandbox_state`, `oscar_sandbox_pg`), une copie unidirectionnelle en lecture seule des identifiants/Passkeys (connectez-vous sur `https://<hôte>:8444` avec vos identifiants habituels sans écriture vers `:443`), un contrôle préalable de `>= 3.5 GiB` de RAM libre, le mode `PARQUET_PRIMARY` avec `archive.enabled = false` (`0` fichier `.parquet`), une extinction automatique après `120 min` (2 heures) avec compte à rebours en direct purgeant toutes les données d’exercice à l’expiration (`< 2 s`), le filigrane `TRAINING SANDBOX — NON-OPERATIONAL` sur chaque export et des micro-émulateurs locaux Rapiscan (`127.0.0.1:10099`), sac à dos mobile RS-350 (`127.0.0.1:10110`), caméra RTSP (`127.0.0.1:8554/tutorial-cam`) et `WebRelay-Quad` (`127.0.0.1:10180`) à travers **22 ateliers guidés** (`8` Opérateur/Observateur, `5` Superviseur et `9` Administrateur — dont Prise en main `1.1`, Tableaux personnalisés `1.8`, Audit & gels `2.2`, Fédération `2.4`, EML/OCR/Proxy `3.3`, WebRelay `3.6`, Détecteur mobile RS-350 `3.7`, Sauvegardes USB/DR `3.8` et Mises à jour/Canaux & Stockage 10 ans `3.9`, ouvrant automatiquement `/event-log` pour `Code 9999`/`9998`/passages propres, `/health` pour défauts et WebRelay, et offrant la **vue scindée `/sensorhub/admin`**) ainsi qu'une attestation PDF d'achèvement (à télécharger avant la fin du minuteur).
+- **Mode révision en lecture seule (`:443`) :** Tout utilisateur connecté peut cliquer sur **Parcours guidé** (**icône de toque universitaire** dans la barre supérieure, ou dans **Aide (`?`)**, **icône de point d'interrogation cerclé (`?`)**) sur la console opérationnelle sans créer de fausses alarmes ni modifier les données réelles. Il propose les **22 ateliers par rôle** en `en`, `es`, `fr` et `el` (avec glossaire, points d'attention, guide des rôles et suivi d'avancement), les **36 guides vidéo hors ligne `1080p` à `30 i/s`** avec sous-titres automatiques, des captures annotées et des boutons **Mettre l'icône en évidence** pour repérer **État de santé** ou tout contrôle à l'écran.
+- **Lancer le Bac à sable de formation pratique (`oscar-sandbox`, `:8444`) :** Entraînez-vous à injecter des alarmes, téléverser des échantillons ou configurer des voies sans toucher aux capteurs réels. Lancez-le en 1 clic depuis **Parcours guidé** / **Aide (`?`)** (lorsque `sudo bash oscar.sh sandbox enable-ui-bridge` est activé sous Ubuntu) ou via CLI (tout utilisateur connecté peut le démarrer ; `stop`/`reset` anticipé est réservé aux **Administrateurs**) :
+  - **Ubuntu Server 24.04 / 26.04 LTS :** `sudo bash oscar.sh sandbox start` (arrêt et purge avec `sudo bash oscar.sh sandbox stop`).
+  - **Windows 11 + WSL 2 :** `.\oscar.bat sandbox start` (arrêt et purge avec `.\oscar.bat sandbox stop`).
+- **Isolation et simulateurs intégrés :** Le bac à sable réutilise les images OSCAR installées sur `https://<hôte>:8444` avec volumes jetables, copie unidirectionnelle des identifiants/Passkeys (aucune écriture vers `:443`), contrôle préalable de `>= 3,5 Gio` de RAM libre, mode `PARQUET_PRIMARY` sans archivage froid, extinction automatique après `120 min` (2 heures) avec effacement total à l'expiration et filigrane `TRAINING SANDBOX — NON-OPERATIONAL` sur chaque export.
+- **22 ateliers guidés et attestation PDF :** Des simulateurs intégrés de RPM Rapiscan, sac à dos RS-350, caméra RTSP et `WebRelay-Quad` alimentent les **22 ateliers** (`8` Opérateur/Lecteur, `5` Superviseur et `9` Administrateur : alarmes, `Code 9999`/`9998`, Tableaux personnalisés, EML/OCR/Proxy, WebRelay, Détecteur mobile, Sauvegardes USB, canaux de mise à jour et vue scindée `/sensorhub/admin`). Téléchargez l'attestation PDF d'une page avant la fin du minuteur.
 
 ![Coach de formation et atelier opérateur dans le bac à sable isolé](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
@@ -1330,9 +1278,13 @@ Le bac à sable réutilise les images OSCAR installées avec des volumes jetable
   </video>
 </details>
 
-### 13.3 Mise à jour système sans compte GitHub et créateur USB d’installation automatique
+### Mise à jour système sans compte GitHub et créateur USB d'installation automatique
 
-Les administrateurs peuvent mettre à niveau OSCAR directement depuis **OSCAR Viewer -> Utilisateurs et accès (`/users?tab=update`) -> Mise à jour système** (ou via `sudo bash oscar.sh update check|apply` sous Ubuntu 24.04/26.04 LTS et `.\oscar.bat update check|apply` sous Windows 11) **sans compte ni jeton GitHub**. Par défaut, OSCAR suit le canal **`Production (Stable — Officielle)`** (`releases/latest`), tandis que les portails d’évaluation peuvent activer volontairement **`Développement (Pré-version — Optionnel)`** dans le même panneau (ou via `--channel dev` / `update channel dev`) pour découvrir les pré-versions Dev anonymement via `releases.atom` et repasser sur Production à tout moment. OSCAR vérifie l’empreinte SHA-256 avant l’extraction dans un répertoire propre parallèle, préserve `.env`, `secrets/`, `tls/` et les volumes Docker, et effectue un repli automatique si `/healthz` échoue. Sur les portails isolés hors ligne, l’archive `oscar-<version>.zip` peut être téléversée directement depuis le même panneau.
+Les administrateurs peuvent mettre à niveau OSCAR directement depuis **OSCAR Viewer -> Utilisateurs et accès (`/users?tab=update`) -> Mise à jour système** (ou via `sudo bash oscar.sh update check|apply` sous Ubuntu 24.04 / 26.04 LTS et `.\oscar.bat update check|apply` sous Windows 11) **sans compte ni jeton GitHub** :
+
+- **Canaux de diffusion :** OSCAR suit **`Production (Stable — Officielle)`** par défaut. Les sites d'évaluation peuvent activer volontairement **`Développement (Pré-version — Optionnel)`** dans le même panneau (ou via `--channel dev` / `update channel dev`) puis repasser proprement sur Production dès la sortie stable.
+- **Vérification et retour arrière automatique :** OSCAR vérifie la signature et l'empreinte SHA-256 avant l'extraction dans un répertoire propre parallèle, préserve `.env`, `secrets/`, `tls/` et les volumes de données, et effectue un retour arrière automatique si les contrôles de démarrage échouent.
+- **Mises à jour hors ligne :** Les portails isolés sans internet peuvent téléverser `oscar-<version>.zip` directement dans le même panneau **Mise à jour système**.
 
 ![Mise à jour système GitHub sans compte et hors ligne](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/54-zero-login-github-system-update.png)
 
@@ -1347,7 +1299,11 @@ Les administrateurs peuvent mettre à niveau OSCAR directement depuis **OSCAR Vi
   </video>
 </details>
 
-Pour les nouveaux serveurs physiques Ubuntu Server 24.04 LTS, téléchargez l’archive autonome **`oscar-4.0.3-autoinstall-usb-creator.zip`** (`~73 KiB`) avec `ubuntu-24.04.x-live-server-amd64.iso` et `oscar-4.0.3-ubuntu-x86_64-offline-full.zip` sans décompresser au préalable l’archive hors ligne. Lancez l’**interface graphique (GUI)** (`create-autoinstall-usb.bat` sous Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` sous Ubuntu), le **TUI interactif** (`-Tui` / `--tui`) ou la **CLI** pour préparer une clé USB UEFI Secure-Boot avec hachage SHA-512 (`$6$`), chiffrement LUKS2 facultatif, `--require-sudo-password`, `--ssh-keys-only` et **préconfiguration clé en main du site** (mot de passe web initial `admin` haché en PBKDF2 sans texte clair sur la clé, `lanes.csv` / `config.json` et initialisation automatique au premier démarrage via `-AutoInitOscar` / `--auto-init-oscar` afin qu’il ne reste sur site qu’à inscrire les opérateurs et téléverser `.pmtiles` ou le schéma du site), tout en protégeant les disques internes et `OSCAR_BACKUP`. Une fois la clé créée, les utilitaires Windows 11 et Ubuntu enregistrent automatiquement une **fiche technique PDF imprimable d’une page** uniquement sur le poste local (`0600` sous Linux, ACL NTFS restreinte sous Windows — jamais écrite sur la clé USB) regroupant identifiants, mots de passe, phrases secrètes LUKS2/sauvegarde, résumé réseau (`site-network.env`), empreinte SHA-256 vérifiée, fichiers `seed/` et liste de contrôle post-installation.
+Pour les nouveaux déploiements en production, l'**installation automatique sur serveur physique Ubuntu Server par clé USB (Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 ou 26.04 LTS) est la **méthode de déploiement privilégiée et recommandée** (avec l'installation manuelle Docker sur Ubuntu Server via `oscar.sh` et Windows 11 + WSL 2 via `oscar.bat` comme alternatives prises en charge). Téléchargez **`oscar-4.0.4-autoinstall-usb-creator.zip`** (`~73 KiB`) avec l'image ISO d'Ubuntu Server et `oscar-4.0.4-ubuntu-x86_64-offline-full.zip` (sans décompresser le paquet hors ligne au préalable) :
+
+- **Trois modes de création :** Lancez l'**interface graphique (GUI)** (`create-autoinstall-usb.bat` sous Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` sous Ubuntu), le **TUI interactif** (`-Tui` / `--tui`) ou la **CLI** pour préparer une clé USB d'installation UEFI Secure-Boot tout en protégeant les disques internes du système et `OSCAR_BACKUP`.
+- **Sécurité et préconfiguration clé en main :** Configurez un hachage salé robuste du mot de passe Linux, un chiffrement complet LUKS2 facultatif de 12+ caractères, `--require-sudo-password` et `--ssh-keys-only`. Vous pouvez également préconfigurer le mot de passe initial `admin` d'OSCAR sous forme hachée (`14+` caractères, aucun texte en clair sur la clé), `lanes.csv` ou `config.json` et l'initialisation automatique au premier démarrage (`-AutoInitOscar` / `--auto-init-oscar`) afin qu'il ne reste sur site qu'à ouvrir `https://<hostname>/`, inscrire les opérateurs et téléverser `.pmtiles` ou le plan du site.
+- **Fiche technique PDF locale pour le technicien :** Une fois la clé créée, les utilitaires Windows 11 et Ubuntu enregistrent automatiquement une fiche PDF imprimable d'une page uniquement sur le poste local avec droits restreints au propriétaire (jamais écrite sur la clé USB). Elle récapitule comptes, mots de passe, phrases secrètes LUKS2/sauvegarde, paramètres réseau statiques, empreintes SHA-256 vérifiées, fichiers préparés et liste de vérification post-installation.
 
 ![Créateur de clé USB d’installation automatique Ubuntu 24.04 hors ligne](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/55-bare-metal-autoinstall-usb-creator.png)
 
@@ -1374,20 +1330,22 @@ Pour les nouveaux serveurs physiques Ubuntu Server 24.04 LTS, téléchargez l’
 | Tuiles OSM 403/bloquées | N'utilisez pas directement des serveurs bénévoles contrairement à leur politique. Configurez un fournisseur/proxy OSM approuvé ou utilisez Esri pendant la correction. |
 | CSV refusé | Vérifiez en-tête/ordre, groupes de six, index continus, nombre de cellules, nombres, cellules vides non citées et absence de virgules internes. |
 | Voie manquante après CSV | Cherchez un UniqueID déjà chargé, un nom trop long, des erreurs d'enfants et attendez le chargement asynchrone. |
-| **Capteurs** est vide après un redémarrage suivant le téléversement du CSV | Le téléversement a créé des modules en mémoire, mais la configuration complète n'a pas été persistée. Téléversez de nouveau si nécessaire, attendez toutes les voies et tous les enfants, utilisez l'action globale **Enregistrer**, redémarrez OSCAR et vérifiez encore **Capteurs**. Si un nœud 4.0.0 perd toujours les voies, consultez les journaux OSCAR et vérifiez que le propriétaire peut écrire dans `/var/lib/oscar/config.json`. |
+| **Capteurs** est vide après un redémarrage suivant le téléversement du CSV | Le téléversement a créé des modules en mémoire, mais la configuration complète n'a pas été persistée. Téléversez de nouveau si nécessaire, attendez toutes les voies et tous les enfants, utilisez l'action globale **Enregistrer**, redémarrez OSCAR et vérifiez encore **Capteurs**. Si un nœud OSCAR 4.0.4 perd toujours les voies, consultez les journaux OSCAR et vérifiez que le propriétaire peut écrire dans `/var/lib/oscar/config.json`. |
 | Vue opérationnelle vide ou clé rejetée | Vérifiez que les **Clés de vue opérationnelle** de la voie contiennent exactement la clé en minuscules, appliquez et enregistrez globalement, redémarrez la voie si nécessaire, puis utilisez `?view=<clé>` ou `/view/<clé>`. Une affectation vide ne correspond jamais à une vue limitée. |
 | RPM ne démarre pas | Testez hôte, port, pare-feu, plage Aspect et disponibilité ; consultez l'erreur du pilote enfant. |
 | Caméra ne démarre pas | Testez RTSP/identifiants, retirez `rtsp://` de l'hôte, évitez un port en double, vérifiez codec Axis ou chemin Custom depuis l'hôte OSCAR. |
 | Vidéo perdue après actualisation | Vérifiez que la caméra et HLS restent démarrés et consultez les journaux. Actualiser ne doit pas imposer de recréer la voie. |
 | Événement sans média | Vérifiez voie disponible, flux sur l'intervalle, conservation et droits. |
 | Voie/appareil absent dans État de santé, ou connexion En attente ou Hors ligne | Vérifiez que la voie appartient à la vue actuelle, que la voie et l'appareil enfant sont démarrés, et que le RPM ou la caméra FFmpeg publie son état de connexion. En attente s'applique à la télémétrie de connexion et signifie qu'aucune valeur de connexion exploitable n'est encore arrivée ; testez la connexion et examinez les journaux de l'enfant. |
+| Alerte alimentation onduleur affiche Télémétrie obsolète ou Communication perdue | Sur l'hôte OSCAR, exécutez `sudo bash oscar.sh ups status` (Ubuntu/Linux) ou `.\oscar.bat ups status` (Windows 11) pour vérifier le câble/pilote de l'onduleur (NUT, `apcupsd`, sysfs ou agent batterie Windows) et confirmer que la télémétrie de l'hôte se met à jour en moins de `90 s`. Utilisez `ups shutdown --dry-run` / `-DryRun` ou `ups simulate` pour tester les alertes sans éteindre le serveur. |
 | Un défaut ou l'état de sabotage est Inconnu | Vérifiez que son flux de données existe et que sa dernière observation est lisible. Un pilote Rapiscan actuel publie une valeur initiale Normal à chaque connexion ; confirmez que le pilote enfant s'est reconnecté et que l'observation est lisible. Un `TT` ultérieur du matériel doit toujours faire passer l'état à Défaut. |
 | L'occupation prolongée n'apparaît pas | Vérifiez que le Système de voie publie `occupancyStatus`, que l'entrée fichier quotidien/état du RPM signale l'entrée et la sortie, vérifiez le **Seuil d'occupation prolongée (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 min) de la voie dans SensorHub Admin ainsi que le seuil de 1 à 1440 minutes dans ce navigateur, et attendez que la durée stable le dépasse. |
 | L'adjudication groupée échoue partiellement | Gardez les lignes en échec sélectionnées, vérifiez la connexion voie/nœud et le flux de commande d'adjudication, puis choisissez **Réessayer les échecs**. Les succès ne sont pas renvoyés. |
 | Échec d'adjudication | Choisissez un code; vérifiez nœud/voie, flux de commande et téléversement. Ne renvoyez pas avant de connaître le premier résultat. |
 | WebID sans DRF/résultat | Vérifiez Full Spectrum, DRF, premier/arrière-plan et colonnes avertissement/erreur. La décision reste humaine. |
 | Nationale vide/zéro | Actualisez la plage et vérifiez commande statistique, données conservées et authentification du nœud. |
-| Rapport absent | Complétez nœud, portée, type de rapport, format (`PDF`, `CSV`, `JSON` ou `XLSX`), plage et voie/type d'événement ; vérifiez dates, commande et bucket `reports`. Chaque demande génère un nouveau fichier et remplace tout fichier antérieur équivalent. |
+| Rapport absent ou PDF plafonné sur les lignes détaillées | Complétez nœud, portée, type de rapport, format (`PDF`, `CSV`, `JSON` ou `XLSX`), plage et voie/type d'événement ; vérifiez dates, commande et bucket `reports`. Si un `PDF` affiche l'avertissement de plafond de `10 000` lignes, réexportez en `CSV`, `JSON` ou `Excel (.xlsx)` pour obtenir toutes les lignes sans troncature. |
+| Fret UFF affiche une bannière de troncature d'index | Le partage connecté contient davantage d'archives `.uff` que la limite configurée (par défaut `500 000`, du plus récent au plus ancien). Restreignez le sous-dossier configuré, archivez les anciens scans hors du partage actif ou augmentez `OSCAR_UFF_MAX_INDEXED_FILES` (`1`–`2 000 000`) puis actualisez. |
 | Nœud distant refusé après rechargement | La session exige un cookie valide; Basic exige de ressaisir les secrets. Vérifiez TLS, CORS, chemins, port et droits. |
 | QR d'alarme impossible à générer | Vérifiez la voie et les observations gamma/neutron conservées sur l'intervalle. Si un seul QR ne suffit pas, utilisez le fichier d'alarme téléchargeable. |
 | QR impossible à scanner/importer | Augmentez la luminosité ou utilisez le PNG à sa taille d'origine; sinon importez `.oscar-alarm.json`. Un échec d'intégrité impose un nouvel export, jamais le contournement du contrôle. |
@@ -1424,6 +1382,7 @@ Pour l'assistance technique, exportez une archive de diagnostic expurgée (`.zip
 - [Guide des vues opérationnelles et des tableaux personnalisés à widgets (`/dashboards`)](https://github.com/ORNL/oscar/blob/main/docs/OPERATIONAL_VIEWS.md)
 - [Guide des pilotes de détecteurs de rayonnement et du Système de détecteur mobile](https://github.com/ORNL/oscar/blob/main/docs/RADIATION_DETECTOR_DRIVER_GUIDE.md)
 - [Guide des feux et de la sirène physiques du RPM par voie (`WebRelay-Quad`)](https://github.com/ORNL/oscar/blob/main/docs/LANE_WEBRELAY_GUIDE.md)
+- [Guide de surveillance native d'onduleur (UPS) et d'arrêt contrôlé](https://github.com/ORNL/oscar/blob/main/docs/UPS_MONITORING_GUIDE.md)
 - [Guide du proxy de périphérie RPM Rapiscan en parallèle d’une CAS (`oscar-rpm-proxy`)](https://github.com/ORNL/oscar/blob/main/docs/RPM_EDGE_PROXY_GUIDE.md)
 - [Guide du système de traduction](https://github.com/ORNL/oscar/blob/main/docs/TRANSLATION_SYSTEM.md)
 - [Module Système de voie](https://github.com/ORNL/osh-oakridge-modules/tree/main/sensors/sensorhub-system-lane)
@@ -1431,4 +1390,4 @@ Pour l'assistance technique, exportez une archive de diagnostic expurgée (`.zip
 
 ---
 
-Référence du document : comportement du code OSCAR 4.0.3, revu le 2026-10-18. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.
+Référence du document : comportement du code OSCAR 4.0.4, revu le 2026-12-02. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.

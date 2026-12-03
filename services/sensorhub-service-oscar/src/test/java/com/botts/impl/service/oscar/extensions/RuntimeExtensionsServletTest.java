@@ -235,6 +235,41 @@ public class RuntimeExtensionsServletTest {
         );
         assertEquals(200, resetMap.status);
         assertEquals(Boolean.FALSE, manager.getOfflineMapManager().getPublicActiveMapInfo("/sensorhub/oscar/extensions").get("active"));
+
+        // 8. Cargo UFF save-config and refresh return HTTP 200 immediately with async indexing flags
+        Path uffDir = Files.createDirectories(tempRoot.resolve("uff-local-share"));
+        String saveUffJson = "{\"action\":\"save-config\",\"enabled\":true,\"sourceType\":\"local\",\"localPath\":\""
+                + uffDir.toString().replace("\\", "\\\\") + "\"}";
+        MockResp saveUff = invoke(
+                servlet,
+                "POST",
+                "/uff/action",
+                "admin",
+                Map.of(),
+                saveUffJson.getBytes(StandardCharsets.UTF_8),
+                Map.of("X-Requested-With", "OSCAR-Viewer")
+        );
+        assertEquals(200, saveUff.status);
+        JsonObject saveUffObj = JsonParser.parseString(saveUff.bodyString()).getAsJsonObject().getAsJsonObject("uff");
+        assertTrue(saveUffObj.get("enabled").getAsBoolean());
+        assertTrue(saveUffObj.get("indexing").getAsBoolean());
+        assertTrue(saveUffObj.get("refreshInProgress").getAsBoolean());
+
+        MockResp refreshUff = invoke(
+                servlet,
+                "POST",
+                "/uff/action",
+                "admin",
+                Map.of(),
+                "{\"action\":\"refresh\"}".getBytes(StandardCharsets.UTF_8),
+                Map.of("X-Requested-With", "OSCAR-Viewer")
+        );
+        assertEquals(200, refreshUff.status);
+        JsonObject refreshUffObj = JsonParser.parseString(refreshUff.bodyString()).getAsJsonObject().getAsJsonObject("uff");
+        assertTrue(refreshUffObj.get("indexing").getAsBoolean());
+
+        manager.shutdown();
+        upgradedManager.shutdown();
     }
 
     static byte[] buildSyntheticPmTilesV3(

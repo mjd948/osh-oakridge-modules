@@ -92,6 +92,9 @@ public class PdfDocumentBuilder implements Closeable {
     public static final Color ACCENT_TEAL = new Color(13, 148, 136);     // #0D9488
     public static final Color ACCENT_GREEN = new Color(22, 163, 74);     // #16A34A
     public static final Color ACCENT_AMBER = new Color(217, 119, 6);     // #D97706
+    public static final Color AMBER_BG = new Color(255, 251, 235);       // #FFFBEB
+    public static final Color AMBER_TITLE = new Color(146, 64, 14);      // #92400E
+    public static final Color AMBER_BODY = new Color(120, 53, 15);       // #78350F
 
     private static final String REGULAR_FONT_RESOURCE = "/com/botts/impl/service/oscar/reports/fonts/NotoSans-Regular.ttf";
     private static final String BOLD_FONT_RESOURCE = "/com/botts/impl/service/oscar/reports/fonts/NotoSans-Bold.ttf";
@@ -448,6 +451,64 @@ public class PdfDocumentBuilder implements Closeable {
         for (String line : lines) {
             drawText(regularFont, 8.5f, SLATE_600, MARGIN_X + 12f, textY, line);
             textY -= lineStep;
+        }
+
+        cursorY = bottomY - 10f;
+    }
+
+    /**
+     * Renders a warm-amber warning callout box ({@code #FFFBEB} fill, {@code #D97706} border
+     * and {@code 4.5pt} left accent bar, {@code #92400E} bold title, wrapped {@code #78350F}
+     * body) for honest truncation, match-limit, or multi-year PDF rollup disclosure.
+     */
+    public void drawWarningCalloutBox(String title, String message) throws IOException {
+        float width = getContentWidth();
+        float textX = MARGIN_X + 13.5f;
+        float innerWidth = width - 25.5f;
+
+        boolean hasTitle = title != null && !title.isBlank();
+        List<String> titleLines = hasTitle
+                ? wrapText(boldFont, 8.8f, title.trim(), innerWidth)
+                : List.of();
+        List<String> bodyLines = (message != null && !message.isBlank())
+                ? wrapText(regularFont, 8.2f, message.trim(), innerWidth)
+                : List.of();
+
+        float titleStep = 11.5f;
+        float bodyStep = 11.2f;
+        float topPad = 8f;
+        float bottomPad = 7f;
+        float titleBodyGap = (hasTitle && !bodyLines.isEmpty()) ? 3.5f : 0f;
+        float boxHeight = Math.max(
+                30f,
+                topPad + titleLines.size() * titleStep + titleBodyGap + bodyLines.size() * bodyStep + bottomPad
+        );
+
+        ensureSpace(boxHeight + 10f);
+        float topY = cursorY;
+        float bottomY = topY - boxHeight;
+
+        contentStream.setNonStrokingColor(AMBER_BG);
+        contentStream.setStrokingColor(ACCENT_AMBER);
+        contentStream.setLineWidth(0.8f);
+        contentStream.addRect(MARGIN_X, bottomY, width, boxHeight);
+        contentStream.fillAndStroke();
+
+        contentStream.setNonStrokingColor(ACCENT_AMBER);
+        contentStream.addRect(MARGIN_X, bottomY, 4.5f, boxHeight);
+        contentStream.fill();
+
+        float textY = topY - topPad - 8.5f;
+        for (String line : titleLines) {
+            drawText(boldFont, 8.8f, AMBER_TITLE, textX, textY, line);
+            textY -= titleStep;
+        }
+        if (hasTitle && !bodyLines.isEmpty()) {
+            textY -= titleBodyGap;
+        }
+        for (String line : bodyLines) {
+            drawText(regularFont, 8.2f, AMBER_BODY, textX, textY, line);
+            textY -= bodyStep;
         }
 
         cursorY = bottomY - 10f;

@@ -142,7 +142,13 @@
   wirePasswordToggle('toggle-password', 'current-password');
   wirePasswordToggle('toggle-new-password', 'new-password');
 
-  if (!window.PublicKeyCredential || !navigator.credentials) {
+  function isIpLiteralHostname(host) {
+    if (!host) return false;
+    var clean = host.replace(/^\[|\]$/g, '');
+    return /^(\d{1,3}\.){3}\d{1,3}$/.test(clean) || clean.indexOf(':') !== -1;
+  }
+
+  if (!window.PublicKeyCredential || !navigator.credentials || isIpLiteralHostname(window.location.hostname)) {
     return;
   }
 

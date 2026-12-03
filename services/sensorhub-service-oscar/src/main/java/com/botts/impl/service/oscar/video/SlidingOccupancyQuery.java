@@ -32,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -49,6 +50,9 @@ public final class SlidingOccupancyQuery {
     private static final Instant RETENTION_EPOCH = Instant.EPOCH;
     private static final long DEFAULT_STOP_TIMEOUT_MILLIS = 5_000L;
     private static final Duration MINIMUM_COLD_SWEEP_WINDOW = Duration.ofMinutes(30);
+    public static final Duration DEFAULT_BOOTSTRAP_LOOKBACK = Duration.ofDays(30);
+    public static final Duration DEFAULT_RECONCILIATION_LOOKBACK = Duration.ofDays(30);
+    static final Duration LIVE_CLIP_SAFETY_MARGIN = Duration.ofHours(24);
 
     private final Duration batchWindowLength;
     private final Duration retentionOffset;
@@ -59,6 +63,9 @@ public final class SlidingOccupancyQuery {
     private final Duration reconciliationCatchUp;
     private final Duration reconciliationPeriod;
     private final Duration occupancyStreamRefreshPeriod;
+    private final Duration initialBootstrapLookback;
+    private final Duration reconciliationLookback;
+    private final Supplier<Optional<Instant>> oldestLiveClipBound;
     private final QueryAction afterQueryAction;
     private final CycleAction beforeQueryAction;
     private final ISensorHub hub;
@@ -104,6 +111,27 @@ public final class SlidingOccupancyQuery {
                                  TemporalAmount reconciliationCatchUp,
                                  TemporalAmount reconciliationPeriod,
                                  TemporalAmount occupancyStreamRefreshPeriod) {
+        this(hub, batchWindowLength, afterQueryAction, retentionOffset, maximumCatchUp,
+                mediaStore, beforeQueryAction, lateArrivalOverlap, lateArrivalScanPeriod,
+                lateArrivalCatchUp, reconciliationCatchUp, reconciliationPeriod,
+                occupancyStreamRefreshPeriod, DEFAULT_BOOTSTRAP_LOOKBACK,
+                DEFAULT_RECONCILIATION_LOOKBACK,
+                mediaStore != null ? mediaStore::findOldestLiveClipTimestamp : Optional::empty);
+    }
+
+    public SlidingOccupancyQuery(ISensorHub hub, TemporalAmount batchWindowLength,
+                                 QueryAction afterQueryAction, TemporalAmount retentionOffset,
+                                 TemporalAmount maximumCatchUp, MediaSetStore mediaStore,
+                                 CycleAction beforeQueryAction,
+                                 TemporalAmount lateArrivalOverlap,
+                                 TemporalAmount lateArrivalScanPeriod,
+                                 TemporalAmount lateArrivalCatchUp,
+                                 TemporalAmount reconciliationCatchUp,
+                                 TemporalAmount reconciliationPeriod,
+                                 TemporalAmount occupancyStreamRefreshPeriod,
+                                 TemporalAmount initialBootstrapLookback,
+                                 TemporalAmount reconciliationLookback,
+                                 Supplier<Optional<Instant>> oldestLiveClipBound) {
         this(hub, duration(batchWindowLength, "video query period"), afterQueryAction,
                 duration(retentionOffset, "video retention offset"),
                 duration(maximumCatchUp, "maximum retention catch-up"),
@@ -113,7 +141,10 @@ public final class SlidingOccupancyQuery {
                 duration(lateArrivalCatchUp, "late-arrival catch-up"),
                 duration(reconciliationCatchUp, "reconciliation catch-up"),
                 duration(reconciliationPeriod, "reconciliation period"),
-                duration(occupancyStreamRefreshPeriod, "occupancy stream refresh period"));
+                duration(occupancyStreamRefreshPeriod, "occupancy stream refresh period"),
+                optionalDuration(initialBootstrapLookback, "initial bootstrap lookback"),
+                optionalDuration(reconciliationLookback, "reconciliation lookback"),
+                oldestLiveClipBound);
     }
 
     SlidingOccupancyQuery(ISensorHub hub, Duration batchWindowLength,
@@ -124,7 +155,7 @@ public final class SlidingOccupancyQuery {
         this(hub, batchWindowLength, afterQueryAction, retentionOffset, maximumCatchUp,
                 cursorStore, beforeQueryAction, clock, lateArrivalOverlap, Duration.ofHours(6),
                 Duration.ofHours(2), reconciliationCatchUp, Duration.ofHours(24),
-                Duration.ofMinutes(15));
+                Duration.ofMinutes(15), null, null, Optional::empty);
     }
 
     SlidingOccupancyQuery(ISensorHub hub, Duration batchWindowLength,
@@ -135,6 +166,23 @@ public final class SlidingOccupancyQuery {
                           Duration lateArrivalCatchUp, Duration reconciliationCatchUp,
                           Duration reconciliationPeriod,
                           Duration occupancyStreamRefreshPeriod) {
+        this(hub, batchWindowLength, afterQueryAction, retentionOffset, maximumCatchUp,
+                cursorStore, beforeQueryAction, clock, lateArrivalOverlap, lateArrivalScanPeriod,
+                lateArrivalCatchUp, reconciliationCatchUp, reconciliationPeriod,
+                occupancyStreamRefreshPeriod, null, null, Optional::empty);
+    }
+
+    SlidingOccupancyQuery(ISensorHub hub, Duration batchWindowLength,
+                          QueryAction afterQueryAction, Duration retentionOffset,
+                          Duration maximumCatchUp, CursorStore cursorStore,
+                          CycleAction beforeQueryAction, Clock clock,
+                          Duration lateArrivalOverlap, Duration lateArrivalScanPeriod,
+                          Duration lateArrivalCatchUp, Duration reconciliationCatchUp,
+                          Duration reconciliationPeriod,
+                          Duration occupancyStreamRefreshPeriod,
+                          Duration initialBootstrapLookback,
+                          Duration reconciliationLookback,
+                          Supplier<Optional<Instant>> oldestLiveClipBound) {
         if (batchWindowLength.isZero() || batchWindowLength.isNegative())
             throw new IllegalArgumentException("Video query period must be positive");
         if (retentionOffset.isNegative())
@@ -155,6 +203,12 @@ public final class SlidingOccupancyQuery {
                 || occupancyStreamRefreshPeriod.isNegative())
             throw new IllegalArgumentException(
                     "Occupancy stream refresh period must be positive");
+        if (initialBootstrapLookback != null
+                && (initialBootstrapLookback.isZero() || initialBootstrapLookback.isNegative()))
+            throw new IllegalArgumentException("Initial bootstrap lookback must be positive");
+        if (reconciliationLookback != null
+                && (reconciliationLookback.isZero() || reconciliationLookback.isNegative()))
+            throw new IllegalArgumentException("Reconciliation lookback must be positive");
         this.hub = java.util.Objects.requireNonNull(hub, "hub");
         this.batchWindowLength = batchWindowLength;
         this.afterQueryAction = java.util.Objects.requireNonNull(afterQueryAction, "afterQueryAction");
@@ -166,6 +220,9 @@ public final class SlidingOccupancyQuery {
         this.reconciliationCatchUp = reconciliationCatchUp;
         this.reconciliationPeriod = reconciliationPeriod;
         this.occupancyStreamRefreshPeriod = occupancyStreamRefreshPeriod;
+        this.initialBootstrapLookback = initialBootstrapLookback;
+        this.reconciliationLookback = reconciliationLookback;
+        this.oldestLiveClipBound = oldestLiveClipBound == null ? Optional::empty : oldestLiveClipBound;
         this.cursorStore = java.util.Objects.requireNonNull(cursorStore, "cursorStore");
         this.beforeQueryAction = beforeQueryAction == null ? () -> { } : beforeQueryAction;
         this.clock = java.util.Objects.requireNonNull(clock, "clock");
@@ -334,31 +391,37 @@ public final class SlidingOccupancyQuery {
         try {
             IObsStore observationStore = hub.getDatabaseRegistry().getFederatedDatabase()
                     .getObservationStore();
+            Instant lookbackFloor = computeLookbackFloor(eligibleThrough, initialBootstrapLookback);
             Optional<Instant> earliest = findEarliestEligibleTime(
-                    observationStore, eligibleThrough, occupancyStreamIds);
+                    observationStore, lookbackFloor, eligibleThrough, occupancyStreamIds);
             Instant seed;
             if (earliest.isPresent()) {
-                Instant first = maximum(RETENTION_EPOCH, earliest.get());
+                Instant first = maximum(lookbackFloor, earliest.get());
                 seed = first.equals(RETENTION_EPOCH) ? RETENTION_EPOCH : first.minusNanos(1);
             } else if (hasEligibleOccupancy(
-                    observationStore, eligibleThrough, occupancyStreamIds)) {
-                // Some custom stores cannot expose dynamic datastream ranges. Epoch is safe, and
-                // maximumCatchUp still strictly bounds every cycle. Persist before doing any scan
+                    observationStore, lookbackFloor, eligibleThrough, occupancyStreamIds)) {
+                // Some custom stores cannot expose dynamic datastream ranges. Use the bounded
+                // lookback floor (or Unix epoch when unbounded), and persist before doing any scan
                 // so a restart never repeats initialization work or resets progress.
-                seed = RETENTION_EPOCH;
-                logger.warn("Occupancy datastream ranges are unavailable; bounded retention " +
-                        "backfill will begin at the Unix epoch");
+                seed = lookbackFloor;
+                if (lookbackFloor.equals(RETENTION_EPOCH)) {
+                    logger.warn("Occupancy datastream ranges are unavailable; bounded retention " +
+                            "backfill will begin at the Unix epoch");
+                } else {
+                    logger.info("Occupancy datastream ranges are unavailable; bounded retention " +
+                            "backfill will begin at lookback floor {}", lookbackFloor);
+                }
             } else {
                 // A fresh/empty install checks one normal query window before the current cutoff.
                 // This closes the initialization race with a concurrent first observation without
                 // creating an unbounded historical scan.
-                seed = maximum(RETENTION_EPOCH,
+                seed = maximum(lookbackFloor,
                         subtractClamped(eligibleThrough, batchWindowLength));
             }
             RetentionScanCheckpoint initialized = RetentionScanCheckpoint.at(seed, now);
             cursorStore.write(initialized);
-            logger.info("Initialized retained-media scan cursor at {} (eligible through {})",
-                    seed, eligibleThrough);
+            logger.info("Initialized retained-media scan cursor at {} (eligible through {}, floor {})",
+                    seed, eligibleThrough, lookbackFloor);
             return initialized;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to durably initialize retention scan cursor", e);
@@ -366,6 +429,7 @@ public final class SlidingOccupancyQuery {
     }
 
     private Optional<Instant> findEarliestEligibleTime(IObsStore observationStore,
+                                                        Instant lowerBoundFloor,
                                                         Instant eligibleThrough,
                                                         Set<BigId> occupancyStreamIds) {
         if (occupancyStreamIds.isEmpty())
@@ -397,25 +461,48 @@ public final class SlidingOccupancyQuery {
             }
         }
         // A range-less stream can still contain eligible rows in a custom or partially migrated
-        // store. Probe only those streams, with a limit of one, and use epoch only when the probe
-        // proves that an unknown range really contains historical work.
-        if (hasEligibleOccupancy(observationStore, eligibleThrough, streamsNeedingProbe))
-            return Optional.of(RETENTION_EPOCH);
+        // store. Probe only those streams within [lowerBoundFloor, eligibleThrough], with a limit
+        // of one, and fall back to lowerBoundFloor only when the probe proves eligible work exists.
+        if (hasEligibleOccupancy(observationStore, lowerBoundFloor, eligibleThrough, streamsNeedingProbe))
+            return Optional.of(lowerBoundFloor);
         return Optional.ofNullable(earliest);
     }
 
-    private boolean hasEligibleOccupancy(IObsStore observationStore, Instant eligibleThrough,
+    private boolean hasEligibleOccupancy(IObsStore observationStore,
+                                         Instant lowerBoundFloor,
+                                         Instant eligibleThrough,
                                          Set<BigId> occupancyStreamIds) {
-        if (occupancyStreamIds.isEmpty() || eligibleThrough.isBefore(RETENTION_EPOCH))
+        if (occupancyStreamIds.isEmpty() || eligibleThrough.isBefore(lowerBoundFloor))
             return false;
         ObsFilter filter = new ObsFilter.Builder()
                 .withDataStreams(occupancyStreamIds)
-                .withResultTimeDuring(RETENTION_EPOCH, eligibleThrough)
+                .withResultTimeDuring(lowerBoundFloor, eligibleThrough)
                 .withLimit(1)
                 .build();
         try (Stream<Map.Entry<BigId, IObsData>> entries = observationStore.selectEntries(filter)) {
             return entries.findAny().isPresent();
         }
+    }
+
+    Instant computeLookbackFloor(Instant upperBound, Duration lookback) {
+        if (lookback == null) {
+            return RETENTION_EPOCH;
+        }
+        Instant floor = maximum(RETENTION_EPOCH, subtractClamped(upperBound, lookback));
+        if (oldestLiveClipBound != null) {
+            try {
+                Optional<Instant> oldestClip = oldestLiveClipBound.get();
+                if (oldestClip != null && oldestClip.isPresent()) {
+                    Instant clipFloor = maximum(
+                            RETENTION_EPOCH,
+                            subtractClamped(oldestClip.get(), LIVE_CLIP_SAFETY_MARGIN));
+                    floor = minimum(floor, clipFloor);
+                }
+            } catch (RuntimeException e) {
+                logger.debug("Unable to inspect oldest live clip timestamp; using configured lookback floor", e);
+            }
+        }
+        return minimum(floor, upperBound);
     }
 
     private boolean processWindow(Instant startInclusive, Instant endInclusive,
@@ -574,13 +661,27 @@ public final class SlidingOccupancyQuery {
         // Preserve an active sweep's frozen end across clock rollback, while clamping this cycle
         // to the current eligibility boundary. This applies when overlap is zero as well.
         Instant allowedEnd = minimum(checkpoint.windowEnd(), reconcileBefore);
-        Instant cycleEnd = minimum(addClamped(checkpoint.processedThrough(),
+        Instant cursor = checkpoint.processedThrough();
+        if (reconciliationLookback != null) {
+            Instant activeFloor = computeLookbackFloor(eligibleThrough, reconciliationLookback);
+            Instant activeFloorSeed = activeFloor.equals(RETENTION_EPOCH)
+                    ? RETENTION_EPOCH : activeFloor.minusNanos(1);
+            if (cursor.isBefore(activeFloorSeed)) {
+                cursor = activeFloorSeed;
+                if (!cursor.isBefore(checkpoint.windowEnd())) {
+                    cursorStore.writeReconciliation(checkpoint.complete(now));
+                    return;
+                }
+                checkpoint = checkpoint.advance(cursor, now);
+                cursorStore.writeReconciliation(checkpoint);
+            }
+        }
+        Instant cycleEnd = minimum(addClamped(cursor,
                 reconciliationCatchUp), allowedEnd);
         Duration reconciliationStepWindow = minimum(reconciliationCatchUp,
                 maximum(batchWindowLength, MINIMUM_COLD_SWEEP_WINDOW));
         // Reconciliation deliberately revalidates even a previously processed observation. This
         // slowly repairs media whose ledger/catalog was lost, without an unbounded restart scan.
-        Instant cursor = checkpoint.processedThrough();
         Instant lastForwardCheck = now;
         while (!shouldStop() && cursor.isBefore(cycleEnd)) {
             Instant windowEnd = minimum(addClamped(cursor, reconciliationStepWindow), cycleEnd);
@@ -651,15 +752,19 @@ public final class SlidingOccupancyQuery {
     private Instant reconciliationSeed(IObsStore observationStore, Instant eligibleThrough,
                                        Instant reconcileBefore,
                                        Set<BigId> occupancyStreamIds) {
+        Instant upper = minimum(eligibleThrough, reconcileBefore);
+        Instant lookbackFloor = computeLookbackFloor(eligibleThrough, reconciliationLookback);
+        if (!lookbackFloor.isBefore(reconcileBefore)) {
+            return reconcileBefore;
+        }
         Optional<Instant> earliest = findEarliestEligibleTime(observationStore,
-                minimum(eligibleThrough, reconcileBefore), occupancyStreamIds);
+                lookbackFloor, upper, occupancyStreamIds);
         if (earliest.isPresent()) {
-            Instant first = maximum(RETENTION_EPOCH, earliest.get());
+            Instant first = maximum(lookbackFloor, earliest.get());
             return first.equals(RETENTION_EPOCH) ? RETENTION_EPOCH : first.minusNanos(1);
         }
-        if (hasEligibleOccupancy(observationStore,
-                minimum(eligibleThrough, reconcileBefore), occupancyStreamIds))
-            return RETENTION_EPOCH;
+        if (hasEligibleOccupancy(observationStore, lookbackFloor, upper, occupancyStreamIds))
+            return lookbackFloor;
         return reconcileBefore;
     }
 
@@ -862,6 +967,13 @@ public final class SlidingOccupancyQuery {
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(field + " must be a fixed duration", e);
         }
+    }
+
+    private static Duration optionalDuration(TemporalAmount amount, String field) {
+        if (amount == null) {
+            return null;
+        }
+        return duration(amount, field);
     }
 
     private static Instant addClamped(Instant instant, Duration duration) {

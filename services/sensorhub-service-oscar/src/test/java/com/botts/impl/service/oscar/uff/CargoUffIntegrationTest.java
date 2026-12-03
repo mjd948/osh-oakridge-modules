@@ -47,6 +47,11 @@ public class CargoUffIntegrationTest {
 
         Map<String, Object> initial = manager.getPublicActiveInfo();
         assertEquals(Boolean.FALSE, initial.get("enabled"));
+        assertFalse("Disabled CargoUffManager must create zero directories or files",
+                Files.exists(uffStateDir));
+        assertFalse("Disabled CargoUffManager must spawn zero OSCAR-uff-indexer threads",
+                Thread.getAllStackTraces().keySet().stream()
+                        .anyMatch(t -> "OSCAR-uff-indexer".equals(t.getName()) && t.isAlive()));
 
         // Build synthetic commercial NAS folder layout: 2026/11/20/<ScannerID>/<uuid>.uff
         Path nasRoot = tempDir.resolve("nas-share/2026/11/20");
@@ -120,10 +125,154 @@ public class CargoUffIntegrationTest {
         assertEquals("6802.93", viaRef.declaration().hsCode());
         assertEquals(1, viaRef.xrayFiles().size());
 
-        // 4. Reset returns cleanly to disabled with zero indexed state
+        // 4. Reset returns cleanly to disabled with zero indexed state and removes sharded index dir
         Map<String, Object> afterReset = manager.resetToDisabled();
         assertEquals(Boolean.FALSE, afterReset.get("enabled"));
         assertEquals(0, afterReset.get("indexedCount"));
+        assertFalse("resetToDisabled must delete sharded index directory",
+                Files.exists(uffStateDir.resolve("index")));
+    }
+
+    @Test
+    public void newestFirstDiscoveryConfigurableCapShardedCacheTelemetryAndLazyReloadWorkCleanly() throws Exception {
+        // 1. Cap resolution default (500,000) + clamping [1, 2_000_000]
+        String prevProp = System.getProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES);
+        try {
+            System.clearProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES);
+            assertEquals(500_000, UffSmbConnector.resolveMaxDiscoveredFiles());
+            assertEquals(UffSmbConnector.DEFAULT_MAX_DISCOVERED_FILES, UffSmbConnector.resolveMaxDiscoveredFiles());
+            System.setProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES, "0");
+            assertEquals(UffSmbConnector.MIN_DISCOVERED_FILES, UffSmbConnector.resolveMaxDiscoveredFiles());
+            System.setProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES, "50");
+            assertEquals(50, UffSmbConnector.resolveMaxDiscoveredFiles());
+            System.setProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES, "9999999");
+            assertEquals(UffSmbConnector.MAX_DISCOVERED_FILES_UPPER, UffSmbConnector.resolveMaxDiscoveredFiles());
+            System.setProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES, "75000");
+            assertEquals(75_000, UffSmbConnector.resolveMaxDiscoveredFiles());
+        } finally {
+            if (prevProp == null) {
+                System.clearProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES);
+            } else {
+                System.setProperty(UffSmbConnector.PROP_MAX_INDEXED_FILES, prevProp);
+            }
+        }
+
+        // 2. Newest-first directory traversal (2026/12 before 2022/01) + honest truncation & discoveredTotal
+        Path tempDir = tempFolder.getRoot().toPath();
+        Path nasRoot = tempDir.resolve("newest-first-nas");
+        Path dir2022 = Files.createDirectories(nasRoot.resolve("2022/01/SCAN-A"));
+        Path dir2025 = Files.createDirectories(nasRoot.resolve("2025/06/SCAN-A"));
+        Path dir2026 = Files.createDirectories(nasRoot.resolve("2026/12/SCAN-A"));
+
+        String u1 = "11111111-1111-4111-8111-111111111111";
+        String u2 = "22222222-2222-4222-8222-222222222222";
+        String u3 = "33333333-3333-4333-8333-333333333333";
+        String u4 = "44444444-4444-4444-8444-444444444444";
+        writeSampleUff2Sparse(dir2022.resolve(u1 + ".uff"), u1, "2022-01-15T10:00:00Z");
+        writeSampleUff3Full(dir2025.resolve(u2 + ".uff"), u2, "MSMU648419B", "2025-06-15T10:00:00Z");
+        writeSampleUff2Sparse(dir2026.resolve(u3 + ".uff"), u3, "2026-12-01T10:00:00Z");
+        writeSampleUff2Sparse(dir2026.resolve(u4 + ".uff"), u4, "2026-12-01T11:00:00Z");
+
+        UffSmbConnector.UffDiscoveryResult capped = UffSmbConnector.discoverLocalUffFiles(nasRoot, 3);
+        assertTrue("Cap of 3 across 4 archives must report truncated=true", capped.truncated());
+        assertEquals(3, capped.entries().size());
+        assertEquals(3, capped.maxFilesLimit());
+        assertTrue("discoveredTotal must be >= maxFilesLimit + 1 when truncated",
+                capped.discoveredTotal() >= capped.maxFilesLimit() + 1);
+        assertTrue("2026/12 archives must be discovered before older 2022/01 archives",
+                capped.entries().get(0).relativePath().startsWith("2026/12/"));
+        assertTrue(capped.entries().get(1).relativePath().startsWith("2026/12/"));
+        assertTrue(capped.entries().get(2).relativePath().startsWith("2025/06/"));
+        assertFalse("Oldest 2022 archive must be excluded when capped at 3",
+                capped.entries().stream().anyMatch(e -> e.relativePath().startsWith("2022/")));
+
+        UffSmbConnector.UffDiscoveryResult exactCap = UffSmbConnector.discoverLocalUffFiles(nasRoot, 4);
+        assertFalse("Exact cap of 4 across 4 archives must NOT report truncated", exactCap.truncated());
+        assertEquals(4, exactCap.discoveredTotal());
+
+        // 3. Sharded persistence (index/manifest.json.gz + shards/*.ndjson.gz), telemetry, and lazy LRU reload
+        Path uffStateDir = tempDir.resolve("sharded-uff-state");
+        CargoUffManager manager = new CargoUffManager(
+                uffStateDir,
+                LoggerFactory.getLogger(CargoUffIntegrationTest.class),
+                () -> null,
+                2 // only newest 2 summaries stay in hot RAM; 2025-06 and 2022-01 live on cold disk shards!
+        );
+        try {
+            Map<String, Object> syncStatus = manager.updateConfig(
+                    true, "local", "", "", nasRoot.toString(), "", "", null, false, 60, true);
+            assertEquals(4, syncStatus.get("indexedCount"));
+            assertEquals(2, syncStatus.get("hotIndexedCount"));
+            assertEquals(3, syncStatus.get("shardCount"));
+            assertEquals(Boolean.FALSE, syncStatus.get("truncated"));
+            assertEquals(4, syncStatus.get("discoveredTotal"));
+            assertTrue("Sharded manifest must be persisted at index/manifest.json.gz",
+                    Files.isRegularFile(uffStateDir.resolve("index/manifest.json.gz")));
+            assertTrue(Files.isRegularFile(uffStateDir.resolve("index/shards/2026-12.ndjson.gz")));
+            assertTrue(Files.isRegularFile(uffStateDir.resolve("index/shards/2025-06.ndjson.gz")));
+            assertTrue(Files.isRegularFile(uffStateDir.resolve("index/shards/2022-01.ndjson.gz")));
+
+            // Verify search() telemetry: totalMatches, resultsLimit, resultsTruncated, lastRefreshAt, etc.
+            Map<String, Object> limitedSearch = manager.search(null, null, null, null, null, null, 2);
+            @SuppressWarnings("unchecked")
+            List<UffSearchMatch> pageMatches = (List<UffSearchMatch>) limitedSearch.get("matches");
+            assertEquals(2, pageMatches.size());
+            assertEquals(4, limitedSearch.get("totalMatches"));
+            assertEquals(2, limitedSearch.get("resultsLimit"));
+            assertEquals(Boolean.TRUE, limitedSearch.get("resultsTruncated"));
+            assertEquals(4, limitedSearch.get("totalIndexed"));
+            assertEquals(Boolean.FALSE, limitedSearch.get("truncated"));
+            assertEquals(4, limitedSearch.get("discoveredTotal"));
+            assertEquals(UffSmbConnector.resolveMaxDiscoveredFiles(), limitedSearch.get("maxIndexedFiles"));
+            assertNotNull(limitedSearch.get("indexing"));
+            assertFalse(((String) limitedSearch.get("lastRefreshAt")).isEmpty());
+            assertEquals("", limitedSearch.get("lastError"));
+
+            // Verify testConnection() includes truncated, discoveredTotal, maxIndexedFiles
+            Map<String, Object> connRes = manager.testConnection("local", "", "", nasRoot.toString(), "", "", null);
+            assertEquals(Boolean.TRUE, connRes.get("ok"));
+            assertEquals(Boolean.FALSE, connRes.get("truncated"));
+            assertEquals(4, connRes.get("discoveredTotal"));
+            assertEquals(UffSmbConnector.resolveMaxDiscoveredFiles(), connRes.get("maxIndexedFiles"));
+
+            // Verify lazy getCaseMetadata reload from cold disk shard after LRU clear
+            manager.clearMetadataLruForTest();
+            assertEquals(0, manager.metadataLruSize());
+            UffCaseMetadata lazyLoaded = manager.getCaseMetadata(u2, null);
+            assertEquals(u2, lazyLoaded.uffUuid());
+            assertEquals("6802.93", lazyLoaded.declaration().hsCode());
+            assertEquals(1, lazyLoaded.xrayFiles().size());
+            assertEquals(1, lazyLoaded.annotations().size());
+            assertEquals("Lazy load must populate 256-entry metadata LRU", 1, manager.metadataLruSize());
+
+            // Reload from sharded index on fresh manager without touching NAS
+            CargoUffManager reloaded = new CargoUffManager(
+                    uffStateDir,
+                    LoggerFactory.getLogger(CargoUffIntegrationTest.class),
+                    () -> null,
+                    2
+            );
+            reloaded.restoreOnStartup();
+            assertEquals(4, reloaded.getAdminStatus().get("indexedCount"));
+            assertEquals(2, reloaded.getAdminStatus().get("hotIndexedCount"));
+
+            // Async config update returns immediately and completes on background daemon thread
+            Map<String, Object> asyncStatus = reloaded.updateConfigAsync(
+                    true, "local", "", "", nasRoot.toString(), "", "", null, false, 60, true);
+            assertEquals(Boolean.TRUE, asyncStatus.get("enabled"));
+            assertEquals(Boolean.TRUE, asyncStatus.get("indexing"));
+            assertEquals(Boolean.TRUE, asyncStatus.get("refreshInProgress"));
+
+            long deadline = System.currentTimeMillis() + 5_000L;
+            while (reloaded.isIndexingInProgress() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20L);
+            }
+            assertFalse("Background async UFF refresh should finish promptly", reloaded.isIndexingInProgress());
+            assertEquals(4, reloaded.getAdminStatus().get("indexedCount"));
+            reloaded.shutdown();
+        } finally {
+            manager.shutdown();
+        }
     }
 
     @Test
@@ -166,6 +315,10 @@ public class CargoUffIntegrationTest {
     }
 
     private static void writeSampleUff2Sparse(Path dest, String uffUuid) throws IOException {
+        writeSampleUff2Sparse(dest, uffUuid, "2026-11-20T13:47:46Z");
+    }
+
+    private static void writeSampleUff2Sparse(Path dest, String uffUuid, String scanTimestamp) throws IOException {
         String scanEv = "763a3f4d-8da3-4f21-9f7b-a8db6594e75b";
         String xml = """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,7 +330,7 @@ public class CargoUffIntegrationTest {
                       <Manufacturer>Rapiscan</Manufacturer>
                       <ModelName>Eagle P60</ModelName>
                     </InspectionSystem>
-                    <TimeStamp>2026-11-20T13:47:01Z</TimeStamp>
+                    <TimeStamp>%s</TimeStamp>
                     <Vehicle>
                       <Container><Position>0</Position><ContainerNum/></Container>
                       <FrontPlateNum/>
@@ -185,7 +338,7 @@ public class CargoUffIntegrationTest {
                   </Target>
                   <Scan>
                     <EventId>%s</EventId>
-                    <TimeStamp>2026-11-20T13:47:46Z</TimeStamp>
+                    <TimeStamp>%s</TimeStamp>
                     <XRayFile>
                       <URI>xray1.tif</URI>
                       <Type>X-ray</Type>
@@ -196,7 +349,7 @@ public class CargoUffIntegrationTest {
                     </XRayFile>
                   </Scan>
                 </UFF>
-                """.formatted(scanEv);
+                """.formatted(scanTimestamp, scanEv, scanTimestamp);
 
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(bos)) {
@@ -210,6 +363,10 @@ public class CargoUffIntegrationTest {
     }
 
     private static void writeSampleUff3Full(Path dest, String uffUuid, String ocrContainer) throws IOException {
+        writeSampleUff3Full(dest, uffUuid, ocrContainer, "2026-11-20T14:12:00Z");
+    }
+
+    private static void writeSampleUff3Full(Path dest, String uffUuid, String ocrContainer, String scanTimestamp) throws IOException {
         String targetEv = "ebd115b0-dcce-4a71-b23e-8f0f51cbb854";
         String scanEv = "8d31a0b4-423a-45e0-bb29-b7456215cea3";
         String targetDir = "event" + targetEv.replace("-", "");
@@ -225,7 +382,7 @@ public class CargoUffIntegrationTest {
                       <Manufacturer>Leidos</Manufacturer>
                       <ModelName>VACIS M6500</ModelName>
                     </InspectionSystem>
-                    <TimeStamp>2026-11-20T14:10:00Z</TimeStamp>
+                    <TimeStamp>%s</TimeStamp>
                     <Vehicle>
                       <Container>
                         <Position>0</Position>
@@ -249,7 +406,7 @@ public class CargoUffIntegrationTest {
                   </Target>
                   <Scan>
                     <EventId>%s</EventId>
-                    <TimeStamp>2026-11-20T14:12:00Z</TimeStamp>
+                    <TimeStamp>%s</TimeStamp>
                     <OcrResult>
                       <OcrType>CCR</OcrType>
                       <Value>%s</Value>
@@ -291,7 +448,7 @@ public class CargoUffIntegrationTest {
                     </Annotation>
                   </Analysis>
                 </UFF>
-                """.formatted(uffUuid, targetEv, scanEv, ocrContainer);
+                """.formatted(uffUuid, targetEv, scanTimestamp, scanEv, scanTimestamp, ocrContainer);
 
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(bos)) {

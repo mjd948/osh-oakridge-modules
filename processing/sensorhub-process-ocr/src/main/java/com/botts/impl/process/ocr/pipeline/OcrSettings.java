@@ -4,6 +4,7 @@
  *******************************************************************************/
 package com.botts.impl.process.ocr.pipeline;
 
+import com.botts.impl.process.ocr.engine.OcrEngine;
 import java.nio.file.Path;
 
 /**
@@ -17,7 +18,8 @@ public record OcrSettings(
         double containerMinConfidence,
         double plateMinConfidence,
         double ignoreTopFraction,
-        double ignoreBottomFraction
+        double ignoreBottomFraction,
+        double uprightContainerConfidence
 ) {
     public OcrSettings {
         framesPerVideo = Math.max(1, Math.min(12, framesPerVideo));
@@ -25,6 +27,15 @@ public record OcrSettings(
         plateMinConfidence = clampUnit(plateMinConfidence, 0.60);
         ignoreTopFraction = clampBand(ignoreTopFraction);
         ignoreBottomFraction = clampBand(ignoreBottomFraction);
+        uprightContainerConfidence = clampUnit(uprightContainerConfidence, OcrEngine.DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE);
+    }
+
+    public OcrSettings(Path modelDir, boolean readContainerIds, boolean readPlates, int framesPerVideo,
+                       double containerMinConfidence, double plateMinConfidence,
+                       double ignoreTopFraction, double ignoreBottomFraction) {
+        this(modelDir, readContainerIds, readPlates, framesPerVideo, containerMinConfidence,
+                plateMinConfidence, ignoreTopFraction, ignoreBottomFraction,
+                OcrEngine.DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE);
     }
 
     public OcrSettings(Path modelDir, int framesPerVideo, double minConfidence,

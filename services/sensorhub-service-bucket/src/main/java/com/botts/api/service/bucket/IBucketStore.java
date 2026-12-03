@@ -6,8 +6,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 public interface IBucketStore {
+
+    record ObjectListingPage(List<String> keys, boolean truncated, String nextCursor) {}
 
     String BUCKET_NOT_FOUND = "Bucket not found";
     String FAILED_CREATE_BUCKET = "Failed to create bucket ";
@@ -92,6 +95,66 @@ public interface IBucketStore {
                 .filter(key -> key.replace('\\', '/').endsWith(normalizedSuffix))
                 .limit(limit)
                 .toList();
+    }
+
+    /**
+     * Lists a deterministic, lexicographically ordered page of up to {@code limit} object keys
+     * starting strictly after {@code afterCursor} and matching {@code keyPrefix}.
+     */
+    default ObjectListingPage listObjectsPage(String bucketName, String keyPrefix,
+                                              String afterCursor, int limit) throws DataStoreException {
+        return listObjectsPage(bucketName, keyPrefix, "", afterCursor, limit);
+    }
+
+    /**
+     * Lists a deterministic, lexicographically ordered page of up to {@code limit} object keys
+     * starting strictly after {@code afterCursor} and matching both {@code keyPrefix} and
+     * {@code keySuffix}. Stores should override this to avoid materializing entire buckets.
+     */
+    default ObjectListingPage listObjectsPage(String bucketName, String keyPrefix, String keySuffix,
+                                              String afterCursor, int limit) throws DataStoreException {
+        if (limit < 1)
+            throw new IllegalArgumentException("Object listing limit must be positive");
+        String normalizedPrefix = keyPrefix == null ? "" : keyPrefix.replace('\\', '/');
+        String normalizedSuffix = keySuffix == null ? "" : keySuffix.replace('\\', '/');
+        String normalizedCursor = afterCursor == null ? "" : afterCursor.replace('\\', '/');
+        long cap = limit == Integer.MAX_VALUE ? Long.MAX_VALUE : (long) limit + 1L;
+        List<String> matching = listObjects(bucketName, normalizedPrefix).stream()
+                .map(key -> key.replace('\\', '/'))
+                .filter(key -> normalizedPrefix.isEmpty() || key.startsWith(normalizedPrefix))
+                .filter(key -> normalizedSuffix.isEmpty() || key.endsWith(normalizedSuffix))
+                .filter(key -> normalizedCursor.isEmpty() || key.compareTo(normalizedCursor) > 0)
+                .sorted()
+                .limit(cap)
+                .toList();
+        boolean truncated = matching.size() > limit;
+        List<String> pageKeys = truncated ? List.copyOf(matching.subList(0, limit)) : List.copyOf(matching);
+        String nextCursor = truncated && !pageKeys.isEmpty() ? pageKeys.get(pageKeys.size() - 1) : null;
+        return new ObjectListingPage(pageKeys, truncated, nextCursor);
+    }
+
+    /**
+     * Lists immediate child directory prefixes (with trailing {@code '/'}) directly under
+     * {@code keyPrefix}, sorted lexicographically ascending. Filesystem stores should override
+     * this with a single-level directory listing so callers can walk date-partitioned subtrees
+     * without listing an entire bucket.
+     */
+    default List<String> listSubPrefixes(String bucketName, String keyPrefix) throws DataStoreException {
+        String normalizedPrefix = keyPrefix == null ? "" : keyPrefix.replace('\\', '/');
+        if (!normalizedPrefix.isEmpty() && !normalizedPrefix.endsWith("/")) {
+            normalizedPrefix = normalizedPrefix + "/";
+        }
+        TreeSet<String> prefixes = new TreeSet<>();
+        for (String key : listObjects(bucketName, normalizedPrefix)) {
+            String norm = key.replace('\\', '/');
+            if (!norm.startsWith(normalizedPrefix))
+                continue;
+            int slash = norm.indexOf('/', normalizedPrefix.length());
+            if (slash > normalizedPrefix.length()) {
+                prefixes.add(norm.substring(0, slash + 1));
+            }
+        }
+        return List.copyOf(prefixes);
     }
 
     long getNumObjects(String bucketName);

@@ -422,7 +422,11 @@ public class DailyFileJournalStoreTest {
     @Test
     public void rejectsSymlinkedJournalDirectories() throws Exception {
         Path actual = Files.createDirectory(root.resolve("journal-outside"));
-        Files.createSymbolicLink(root.resolve(config.journalDirectory), actual);
+        try {
+            Files.createSymbolicLink(root.resolve(config.journalDirectory), actual);
+        } catch (UnsupportedOperationException | IOException e) {
+            org.junit.Assume.assumeNoException("Symbolic links are unavailable", e);
+        }
 
         IOException failure = assertThrows(IOException.class, this::newStore);
         assertTrue(failure.getMessage().contains("linked or non-directory"));

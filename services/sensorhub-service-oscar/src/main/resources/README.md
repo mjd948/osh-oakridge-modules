@@ -2,17 +2,17 @@
 
 ## Administrator and operator manual
 
-The detailed OSCAR 4.0.3 manual is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
+The detailed OSCAR 4.0.4 manual is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
 
 - [English](com/botts/impl/service/oscar/i18n/README.md)
 - [Español](com/botts/impl/service/oscar/i18n/README_es.md)
 - [Français](com/botts/impl/service/oscar/i18n/README_fr.md)
 - [Ελληνικά](com/botts/impl/service/oscar/i18n/README_el.md)
 
-Keep those four files synchronized whenever configuration or operator workflows change. All 34 bundled offline `1080p` `30 fps` workflow video guides with native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
+Keep those four files synchronized whenever configuration or operator workflows change. All 36 bundled offline `1080p` `30 fps` workflow video guides with native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
 
 ## Purpose
-The purpose of this module is to handle the following aspects of OSCAR (3.0+)
+This module provides core OSCAR 4.0.4 site configuration, reporting, retained media, Cargo UFF indexing, and diagnostics services.
 
 ### Configuration/UI
 - Spreadsheet (CSV) for lanes config
@@ -23,27 +23,28 @@ The purpose of this module is to handle the following aspects of OSCAR (3.0+)
   - Query period
   - Delete the clip or retain a configurable number of frames
 - Storage-pressure video cleanup parameters
-  - Early secondary-frame prune usage (`75%`, preserving primary `frame-3.jpg`), trigger (`85%`), and target (`80%`) filesystem usage
+  - Early secondary-frame prune usage (`75%`, preserving primary `frame-03.jpg`), trigger (`85%`), and target (`80%`) filesystem usage
   - Check period, minimum object age, and monitored storage path (paired with cold-archive `RAW_TELEMETRY`/`DAILY_TELEMETRY` pressure protection that preserves `100%` of events, adjudications, and legal holds)
 
-OSCAR 4.0.3 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
-legacy video playback for events without the new retained-media representation. High-volume
-detector observations are owned by the tiered database lifecycle, while the required direct
-daily-file journal publishes immutable legacy CSVs independently of database retention. Use the
-release's `documentation/STORAGE_OPERATIONS.md` for archive verification, holds, portable export,
-coordinated backup/restore, and tokenized deletion; do not delete cataloged files or rows manually.
+OSCAR 4.0.4 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
+legacy video playback for events without the retained-media representation. High-volume
+detector observations are owned by the tiered PostgreSQL/Parquet (`PARQUET_PRIMARY`) lifecycle,
+while the required direct daily-file journal publishes immutable legacy CSVs independently of
+database retention. Use the release's `documentation/STORAGE_OPERATIONS.md` for archive
+verification, holds, portable export, coordinated backup/restore, and tokenized deletion; do not
+delete cataloged files or rows manually.
 
-Retained-media housekeeping is bounded as well: processed-observation IDs share at most twelve
-checksummed five-minute index files per UTC event hour, and a complete hour is reclaimed only after
-it is strictly behind the durable late-arrival overlap. This moves the in-memory single-file
-threshold above 1.2 million evenly distributed occupancies/hour while retaining fixed memory and
-inode bounds. Pressure-deletion state uses an exact, file-locked compact
-index rather than one permanent JSON tombstone per camera set. Back up the complete
-`videos/retained-media/v1` prefix; its indexes and checkpoints prevent intentionally deleted media
-from being reconstructed during reconciliation. The 4.0.0 compact layout requires fresh state for
-pre-release/test deployments; do not reuse prototype `.deleted.json` or per-observation marker
-trees. Downgrade only by restoring the database and this complete prefix from the same coordinated
-pre-3.11.0 backup.
+Retained-media housekeeping keeps memory and inode bounds fixed via compact, checksummed internal
+indexes under `videos/retained-media/v1` (processed-observation hour buckets reclaimed strictly
+behind the durable late-arrival cutoff, and a file-locked compact pressure-deletion index). Back up
+and restore the complete `videos/retained-media/v1` prefix together with the database as one unit
+so reconciliation never reconstructs intentionally deleted media; never run an older binary against
+a 4.0.4 storage prefix.
+
+### Multi-Year Reporting, Cargo UFF & Native UPS Diagnostics
+- **Streaming Reports (`CSV`, `JSON`, `XLSX`) & Bounded `PDF`:** All six report types stream full matching rows across multi-year spans in `CSV`, `JSON`, and `Excel (.xlsx)` with zero truncation. `PDF` detail tables cap at `10,000` rows with a clear warning callout directing operators to `CSV`/`JSON`/`Excel` for the full set, and multi-year `EVENT` PDFs automatically roll up to monthly summaries.
+- **Cargo NII (WCO UFF 2.0 & 3.0.0):** Disabled by default (`enabled = false`). When enabled in Runtime Extensions, background newest-first sharded indexing scans tens of thousands of `.uff` archives without blocking HTTP requests and surfaces an operator truncation banner whenever the configured file limit is reached.
+- **Native UPS Monitoring:** Reads host-published status snapshots over a read-only mount (`GET /sensorhub/oscar/diagnostics/ups-status`) to power `/health` telemetry, active power-loss alert banners, and redacted support-bundle diagnostics.
 
 ### Systems/DataStreams/ControlStreams
 - OSCAR client config (urn:ornl:oscar:client:config)

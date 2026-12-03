@@ -28,6 +28,7 @@ public interface OcrEngine extends AutoCloseable {
 
     int DEFAULT_DET_MAX_SIDE = 960;
     int HIGH_RES_DET_MAX_SIDE = 1600;
+    double DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE = 0.85;
 
     /**
      * Optional one-time initialization hook invoked when an uploaded {@link OcrEngine} plugin
@@ -56,6 +57,14 @@ public interface OcrEngine extends AutoCloseable {
      */
     default List<OcrRead> recognize(BufferedImage frame, int detMaxSide) {
         return recognize(frame);
+    }
+
+    /**
+     * Per-call upright confidence required to skip the built-in 180-degree container retry.
+     * Existing custom engines remain compatible and may override this to support the setting.
+     */
+    default List<OcrRead> recognize(BufferedImage frame, int detMaxSide, double uprightContainerConfidence) {
+        return recognize(frame, detMaxSide);
     }
 
     /** Returns {@code true} when fast oriented container/plate ROI + PARSeq models are loaded. */

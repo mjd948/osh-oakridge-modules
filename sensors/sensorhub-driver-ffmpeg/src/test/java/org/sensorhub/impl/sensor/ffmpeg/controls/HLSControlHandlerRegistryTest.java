@@ -85,24 +85,39 @@ public class HLSControlHandlerRegistryTest {
     @Test
     public void listMatchingHlsObjectsScopesCleanupToStreamDirectoryWithoutFullBucketWalk() throws Exception {
         AtomicInteger fullBucketCalls = new AtomicInteger();
-        AtomicInteger scopedCalls = new AtomicInteger();
+        AtomicInteger pagedCalls = new AtomicInteger();
         IBucketStore scopedStore = (IBucketStore) Proxy.newProxyInstance(
                 IBucketStore.class.getClassLoader(),
                 new Class<?>[]{IBucketStore.class},
                 (proxy, method, args) -> {
-                    if ("listObjects".equals(method.getName()) && args != null && args.length == 1) {
+                    if ("listObjects".equals(method.getName())) {
                         fullBucketCalls.incrementAndGet();
-                        throw new AssertionError("Full-bucket listObjects(bucket) must not be called for scoped HLS paths");
+                        throw new AssertionError("Unbounded listObjects must not be called for HLS cleanup");
                     }
-                    if ("listObjects".equals(method.getName()) && args != null && args.length == 2) {
-                        scopedCalls.incrementAndGet();
+                    if ("listObjectsPage".equals(method.getName()) && args != null && args.length == 4) {
+                        int call = pagedCalls.incrementAndGet();
                         assertEquals("videos", args[0]);
-                        assertEquals("streams/urn-osh-sensor-ffmpeg-lane-01-0", args[1]);
-                        return java.util.List.of(
-                                "streams/urn-osh-sensor-ffmpeg-lane-01-0/live.m3u8",
-                                "streams/urn-osh-sensor-ffmpeg-lane-01-0/live0.ts",
-                                "streams/urn-osh-sensor-ffmpeg-lane-01-0/live1.ts",
-                                "streams/urn-osh-sensor-ffmpeg-lane-01-0/unrelated.mp4"
+                        assertEquals("streams/urn-osh-sensor-ffmpeg-lane-01-0/live", args[1]);
+                        assertEquals(500, args[3]);
+                        if (call == 1) {
+                            assertEquals("", args[2]);
+                            return new IBucketStore.ObjectListingPage(
+                                    java.util.List.of(
+                                            "streams/urn-osh-sensor-ffmpeg-lane-01-0/live.m3u8",
+                                            "streams/urn-osh-sensor-ffmpeg-lane-01-0/live0.ts"
+                                    ),
+                                    true,
+                                    "streams/urn-osh-sensor-ffmpeg-lane-01-0/live0.ts"
+                            );
+                        }
+                        assertEquals("streams/urn-osh-sensor-ffmpeg-lane-01-0/live0.ts", args[2]);
+                        return new IBucketStore.ObjectListingPage(
+                                java.util.List.of(
+                                        "streams/urn-osh-sensor-ffmpeg-lane-01-0/live1.ts",
+                                        "streams/urn-osh-sensor-ffmpeg-lane-01-0/unrelated.mp4"
+                                ),
+                                false,
+                                null
                         );
                     }
                     return defaultValue(method.getReturnType());
@@ -111,12 +126,40 @@ public class HLSControlHandlerRegistryTest {
         var matched = HLSControl.listMatchingHlsObjects(
                 scopedStore, "videos", "streams/urn-osh-sensor-ffmpeg-lane-01-0/live.m3u8");
         assertEquals(0, fullBucketCalls.get());
-        assertEquals(1, scopedCalls.get());
+        assertEquals(2, pagedCalls.get());
         assertEquals(java.util.List.of(
                 "streams/urn-osh-sensor-ffmpeg-lane-01-0/live.m3u8",
                 "streams/urn-osh-sensor-ffmpeg-lane-01-0/live0.ts",
                 "streams/urn-osh-sensor-ffmpeg-lane-01-0/live1.ts"
         ), matched);
+
+        // Also verify top-level streamName (streamParent == null) uses prefix-scoped listObjectsPage, NEVER listObjects(bucket)!
+        AtomicInteger topLevelPagedCalls = new AtomicInteger();
+        IBucketStore topLevelStore = (IBucketStore) Proxy.newProxyInstance(
+                IBucketStore.class.getClassLoader(),
+                new Class<?>[]{IBucketStore.class},
+                (proxy, method, args) -> {
+                    if ("listObjects".equals(method.getName())) {
+                        throw new AssertionError("Unbounded listObjects must NEVER be called even when streamParent is null");
+                    }
+                    if ("listObjectsPage".equals(method.getName()) && args != null && args.length == 4) {
+                        topLevelPagedCalls.incrementAndGet();
+                        assertEquals("videos", args[0]);
+                        assertEquals("live", args[1]);
+                        assertEquals("", args[2]);
+                        assertEquals(500, args[3]);
+                        return new IBucketStore.ObjectListingPage(
+                                java.util.List.of("live.m3u8", "live0.ts"),
+                                false,
+                                null
+                        );
+                    }
+                    return defaultValue(method.getReturnType());
+                });
+
+        var topMatched = HLSControl.listMatchingHlsObjects(topLevelStore, "videos", "live.m3u8");
+        assertEquals(1, topLevelPagedCalls.get());
+        assertEquals(java.util.List.of("live.m3u8", "live0.ts"), topMatched);
     }
 
     private static final class TestBucketService implements IBucketService {

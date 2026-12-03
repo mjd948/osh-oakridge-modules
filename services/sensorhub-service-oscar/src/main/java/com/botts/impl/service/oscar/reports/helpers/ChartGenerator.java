@@ -427,8 +427,14 @@ public class ChartGenerator {
                 cs.stroke();
 
                 for (int i = 0; i < nPts; i++) {
-                    long val = Math.max(0L, lineSeries.values().get(i));
-                    if (nPts <= 35 || val > 0L || i == 0 || i == nPts - 1) {
+                    boolean drawMarker;
+                    if (nPts > 45) {
+                        drawMarker = (i == 0 || i == nPts - 1);
+                    } else {
+                        long val = Math.max(0L, lineSeries.values().get(i));
+                        drawMarker = (nPts <= 35 || val > 0L || i == 0 || i == nPts - 1);
+                    }
+                    if (drawMarker) {
                         float rOuter = nPts <= 20 ? 3.2f : 2.3f;
                         float rInner = nPts <= 20 ? 1.8f : 1.3f;
                         pdf.drawFilledCircle(px[i], py[i], rOuter, Color.WHITE, lineSeries.color(), 1.1f);

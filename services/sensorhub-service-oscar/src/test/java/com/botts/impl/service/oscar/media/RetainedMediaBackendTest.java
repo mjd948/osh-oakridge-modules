@@ -145,7 +145,11 @@ public class RetainedMediaBackendTest {
         Path target = temporaryFolder.newFile("jpeg-target.jpg").toPath();
         Files.write(target, new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xd9});
         Path link = target.resolveSibling("jpeg-link.jpg");
-        Files.createSymbolicLink(link, target);
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException e) {
+            org.junit.Assume.assumeNoException("Symbolic links are unavailable", e);
+        }
 
         IOException failure = assertThrows(IOException.class,
                 () -> JpegFrameExtractor.verifyBaselineSrgbJpeg(link));

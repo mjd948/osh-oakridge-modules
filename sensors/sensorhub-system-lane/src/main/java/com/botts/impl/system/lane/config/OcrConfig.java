@@ -54,6 +54,9 @@ public class OcrConfig {
     @DisplayInfo(label = "Plate Min Confidence", desc = "License plate reads below this confidence (0.0-1.0) are dropped.")
     public double plateMinConfidence = 0.60;
 
+    @DisplayInfo(label = "Upright Confidence Before Rotation Retry", desc = "Built-in DBNet upright container confidence (0.0-1.0, default 0.85) required to skip the 180-degree retry. Higher values retry more uncertain reads. Does not change candidate acceptance or fast-model/early-stop thresholds. Custom engine plugins may ignore this setting.")
+    public double uprightContainerConfidence = 0.85;
+
     @DisplayInfo(label = "Ignore Top Band Fraction", desc = "Fraction of frame height (0.0-0.45) at the top edge to ignore so burned-in camera timestamps/OSD are excluded.")
     public double ignoreTopFraction = 0.0;
 

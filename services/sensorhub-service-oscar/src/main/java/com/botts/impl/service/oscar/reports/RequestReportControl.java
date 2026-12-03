@@ -16,6 +16,7 @@
 package com.botts.impl.service.oscar.reports;
 
 import com.botts.api.service.bucket.IBucketService;
+import com.botts.api.service.bucket.IBucketStore;
 import com.botts.impl.service.oscar.OSCARServiceModule;
 import com.botts.impl.service.oscar.OSCARSystem;
 import com.botts.impl.service.oscar.reports.helpers.EventReportType;
@@ -43,10 +44,19 @@ import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.impl.command.AbstractControlInterface;
 import org.vast.swe.SWEHelper;
 
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -56,8 +66,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -75,6 +87,10 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
 
     public static final int RETRY_COUNT = 3;
     private static final int REPORT_WORKER_THREADS = 2;
+    private static final int FILE_LOCK_STRIPES = 64;
+    private static final int STREAM_BUFFER_BYTES = 64 * 1024;
+    private static final Set<PosixFilePermission> REPORT_FILE_PERMISSIONS =
+            PosixFilePermissions.fromString("rw-------");
 
     DataRecord commandStructure;
     DataComponent resultStructure;
@@ -86,7 +102,7 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
     DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 
     private final ExecutorService reportExecutor;
-    private final ConcurrentHashMap<String, Object> fileWriteLocks = new ConcurrentHashMap<>();
+    private final Object[] fileWriteLocks = createLockStripes(FILE_LOCK_STRIPES);
 
     public RequestReportControl(OSCARSystem parent, OSCARServiceModule module) {
         super(NAME, parent);
@@ -280,48 +296,233 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
         if (reportHandler == null || filePath == null || filePath.isBlank()) {
             return null;
         }
-        ByteArrayOutputStream rendered = new ByteArrayOutputStream(65536);
-        Report report = reportHandler.createReport(rendered);
-        report.generate();
-        byte[] finalBytes = applySandboxTextWatermarkIfNeeded(filePath, rendered.toByteArray());
-
-        Object fileLock = fileWriteLocks.computeIfAbsent(filePath, k -> new Object());
-        synchronized (fileLock) {
-            try (OutputStream out = bucketService.getBucketStore().putObject(REPORT_BUCKET, filePath, Collections.emptyMap())) {
-                if (out == null) {
-                    return null;
+        IBucketStore bucketStore = bucketService.getBucketStore();
+        Path targetPath = resolveLocalWritablePath(bucketStore, filePath);
+        if (targetPath != null && targetPath.getParent() != null && targetPath.getFileName() != null) {
+            Path partialPath = targetPath.getParent().resolve(
+                    targetPath.getFileName().toString() + ".partial-" + UUID.randomUUID());
+            boolean moved = false;
+            try {
+                try (OutputStream rawOut = Files.newOutputStream(
+                             partialPath,
+                             StandardOpenOption.CREATE_NEW,
+                             StandardOpenOption.WRITE);
+                     OutputStream buffered = new BufferedOutputStream(rawOut, STREAM_BUFFER_BYTES);
+                     OutputStream targetOut = wrapWithSandboxWatermarkIfNeeded(filePath, buffered)) {
+                    Report report = reportHandler.createReport(targetOut);
+                    report.generate();
                 }
-                out.write(finalBytes);
+                applyReportFilePermissions(partialPath);
+                synchronized (lockForFilePath(filePath)) {
+                    moveAtomicallyWithFallback(partialPath, targetPath);
+                    moved = true;
+                }
+            } finally {
+                if (!moved) {
+                    try {
+                        Files.deleteIfExists(partialPath);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        } else {
+            synchronized (lockForFilePath(filePath)) {
+                try (OutputStream rawOut = bucketStore.putObject(REPORT_BUCKET, filePath, Collections.emptyMap())) {
+                    if (rawOut == null) {
+                        return null;
+                    }
+                    try (OutputStream buffered = new BufferedOutputStream(rawOut, STREAM_BUFFER_BYTES);
+                         OutputStream targetOut = wrapWithSandboxWatermarkIfNeeded(filePath, buffered)) {
+                        Report report = reportHandler.createReport(targetOut);
+                        report.generate();
+                    }
+                }
             }
         }
-        return bucketService.getBucketStore().getRelativeResourceURI(REPORT_BUCKET, filePath);
+        return bucketStore.getRelativeResourceURI(REPORT_BUCKET, filePath);
     }
 
-    private static byte[] applySandboxTextWatermarkIfNeeded(String filePath, byte[] rawBytes) {
-        if (!TrainingSandboxEnvironment.isSandboxMode() || filePath == null || rawBytes == null || rawBytes.length == 0) {
-            return rawBytes;
+    private static Object[] createLockStripes(int count) {
+        Object[] locks = new Object[count];
+        for (int i = 0; i < count; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
+    }
+
+    private Object lockForFilePath(String filePath) {
+        int h = filePath != null ? filePath.hashCode() : 0;
+        h ^= (h >>> 16);
+        return fileWriteLocks[h & (fileWriteLocks.length - 1)];
+    }
+
+    private static Path resolveLocalWritablePath(IBucketStore bucketStore, String filePath) {
+        if (bucketStore == null || filePath == null || filePath.isBlank()) {
+            return null;
+        }
+        try {
+            String uri = bucketStore.getWritableResourceURI(REPORT_BUCKET, filePath);
+            if (uri == null || uri.isBlank()) {
+                return null;
+            }
+            String trimmed = uri.trim();
+            if (trimmed.regionMatches(true, 0, "file:", 0, 5)) {
+                return Path.of(URI.create(trimmed));
+            }
+            if (trimmed.contains("://")) {
+                return null;
+            }
+            return Path.of(trimmed);
+        } catch (DataStoreException | IllegalArgumentException | UnsupportedOperationException e) {
+            return null;
+        }
+    }
+
+    private static void applyReportFilePermissions(Path path) throws IOException {
+        try {
+            if (Files.getFileStore(path).supportsFileAttributeView("posix")) {
+                Files.setPosixFilePermissions(path, REPORT_FILE_PERMISSIONS);
+            } else {
+                path.toFile().setExecutable(false, false);
+            }
+        } catch (UnsupportedOperationException ignored) {
+            path.toFile().setExecutable(false, false);
+        }
+    }
+
+    private static void moveAtomicallyWithFallback(Path partialPath, Path targetPath) throws IOException {
+        try {
+            Files.move(partialPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(partialPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static OutputStream wrapWithSandboxWatermarkIfNeeded(String filePath, OutputStream delegate) {
+        if (!TrainingSandboxEnvironment.isSandboxMode() || filePath == null || delegate == null) {
+            return delegate;
         }
         String lower = filePath.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".csv")) {
             byte[] banner = ("# " + TrainingSandboxEnvironment.WATERMARK_BANNER + "\n")
                     .getBytes(StandardCharsets.UTF_8);
-            byte[] merged = new byte[banner.length + rawBytes.length];
-            System.arraycopy(banner, 0, merged, 0, banner.length);
-            System.arraycopy(rawBytes, 0, merged, banner.length, rawBytes.length);
-            return merged;
+            return new SandboxWatermarkOutputStream(delegate, SandboxWatermarkOutputStream.Mode.CSV_PREFIX, banner);
         }
         if (lower.endsWith(".json")) {
-            String json = new String(rawBytes, StandardCharsets.UTF_8);
-            int brace = json.indexOf('{');
-            if (brace >= 0) {
-                String injected = json.substring(0, brace + 1)
-                        + "\"sandboxMode\":true,\"sandboxWatermark\":\""
-                        + TrainingSandboxEnvironment.WATERMARK_TEXT + "\","
-                        + json.substring(brace + 1);
-                return injected.getBytes(StandardCharsets.UTF_8);
+            byte[] injection = ("\"sandboxMode\":true,\"sandboxWatermark\":\""
+                    + escapeJsonString(TrainingSandboxEnvironment.WATERMARK_TEXT) + "\",")
+                    .getBytes(StandardCharsets.UTF_8);
+            return new SandboxWatermarkOutputStream(
+                    delegate, SandboxWatermarkOutputStream.Mode.JSON_AFTER_FIRST_BRACE, injection);
+        }
+        return delegate;
+    }
+
+    private static String escapeJsonString(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\\' || c == '"') {
+                sb.append('\\').append(c);
+            } else if (c == '\n') {
+                sb.append("\\n");
+            } else if (c == '\r') {
+                sb.append("\\r");
+            } else if (c == '\t') {
+                sb.append("\\t");
+            } else {
+                sb.append(c);
             }
         }
-        return rawBytes;
+        return sb.toString();
+    }
+
+    /**
+     * {@code O(1)}-memory streaming {@link FilterOutputStream} that injects the Training Sandbox
+     * watermark into CSV (comment banner before the first byte) or JSON (fields immediately after
+     * the opening {@code '{'}) without buffering report payloads in heap memory.
+     */
+    static final class SandboxWatermarkOutputStream extends FilterOutputStream {
+
+        enum Mode {
+            CSV_PREFIX,
+            JSON_AFTER_FIRST_BRACE
+        }
+
+        private final Mode mode;
+        private final byte[] injectionBytes;
+        private boolean injected;
+        private boolean closed;
+
+        SandboxWatermarkOutputStream(OutputStream out, Mode mode, byte[] injectionBytes) {
+            super(Objects.requireNonNull(out, "delegate OutputStream must not be null"));
+            this.mode = Objects.requireNonNull(mode, "mode must not be null");
+            this.injectionBytes = Objects.requireNonNull(injectionBytes, "injectionBytes must not be null");
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            if (!injected) {
+                if (mode == Mode.CSV_PREFIX) {
+                    out.write(injectionBytes);
+                    injected = true;
+                    out.write(b);
+                    return;
+                }
+                if ((b & 0xFF) == '{') {
+                    out.write(b);
+                    out.write(injectionBytes);
+                    injected = true;
+                    return;
+                }
+            }
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            Objects.checkFromIndexSize(off, len, b.length);
+            if (len == 0) {
+                return;
+            }
+            if (injected) {
+                out.write(b, off, len);
+                return;
+            }
+            if (mode == Mode.CSV_PREFIX) {
+                out.write(injectionBytes);
+                injected = true;
+                out.write(b, off, len);
+                return;
+            }
+            int end = off + len;
+            for (int i = off; i < end; i++) {
+                if (b[i] == '{') {
+                    int upToBrace = (i - off) + 1;
+                    out.write(b, off, upToBrace);
+                    out.write(injectionBytes);
+                    injected = true;
+                    int remaining = end - (i + 1);
+                    if (remaining > 0) {
+                        out.write(b, i + 1, remaining);
+                    }
+                    return;
+                }
+            }
+            out.write(b, off, len);
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            super.close();
+        }
     }
 
     String buildPath(ReportCmdType type, Instant start, Instant end, String laneUIDs, EventReportType eventType) {

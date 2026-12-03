@@ -1123,6 +1123,63 @@ public class BasicSessionAuthenticatorTest
     }
 
 
+    @Test
+    public void coalescesLoginPersistenceIntoSingleAtomicCompactJsonWrite() throws Exception
+    {
+        Path storePath = tempFolder.newFile("oscar-coalesce-login.json").toPath();
+        Files.deleteIfExists(storePath);
+
+        InMemoryUserRegistry registry = new InMemoryUserRegistry();
+        registry.addAdmin("operator1", "StrongOperatorPass!42");
+        ISecurityManager secMgr = (ISecurityManager) Proxy.newProxyInstance(
+            ISecurityManager.class.getClassLoader(),
+            new Class<?>[] {ISecurityManager.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getUserRegistry" -> registry;
+                case "getUserInfo" -> registry.get(args[0]);
+                case "isAccessControlEnabled" -> true;
+                default -> null;
+            });
+
+        OscarIdentityStore store = new OscarIdentityStore(
+            null, secMgr, storePath, true, LoggerFactory.getLogger(BasicSessionAuthenticatorTest.class));
+
+        // Seed an auth failure + an older session token to prove both are handled in the coalesced call
+        store.recordAuthFailure("10.0.0.5", "operator1");
+        String oldToken = store.createSession(null, "operator1", false);
+        long writesBefore = store.getDiskWriteCountForTesting();
+
+        String newToken = store.recordAuthSuccessAndCreateSession("10.0.0.5", oldToken, "operator1", true);
+
+        assertNotNull(newToken);
+        assertEquals("Coalesced login must perform exactly 1 atomic disk write",
+            writesBefore + 1L, store.getDiskWriteCountForTesting());
+        assertFalse("Rate limit bucket for user must be cleared", store.isRateLimited("10.0.0.99", "operator1"));
+        assertTrue("Profile lastLoginAt must be recorded",
+            store.getProfile("operator1").lastLoginAt > 0L);
+        assertEquals("Old session token must be rotated out",
+            1, store.countActiveSessionsForUser("operator1", 0L, 0L));
+        assertNotNull("New session must be valid",
+            store.validateAndTouchSession(newToken, 0L, 0L));
+        assertEquals("Old session must be invalidated",
+            null, store.validateAndTouchSession(oldToken, 0L, 0L));
+
+        // Verify compact JSON (single line + trailing newline, no pretty-print indentation)
+        String diskJson = Files.readString(storePath, StandardCharsets.UTF_8);
+        assertFalse("Identity store must persist compact JSON without pretty-print indentation",
+            diskJson.contains("\n  "));
+        String trimmed = diskJson.endsWith("\n") ? diskJson.substring(0, diskJson.length() - 1) : diskJson;
+        assertFalse("Compact JSON must occupy a single line", trimmed.contains("\n"));
+
+        // Verify round-trip reload from compact JSON
+        OscarIdentityStore reloaded = new OscarIdentityStore(
+            null, secMgr, storePath, true, LoggerFactory.getLogger(BasicSessionAuthenticatorTest.class));
+        assertNotNull("Reloaded store must validate persisted session",
+            reloaded.validateAndTouchSession(newToken, 0L, 0L));
+        assertTrue("Reloaded store must preserve lastLoginAt", reloaded.getProfile("operator1").lastLoginAt > 0L);
+    }
+
+
     private static BasicSessionAuthenticator createAuthenticator(Path storePath, InMemoryUserRegistry registry)
     {
         return createAuthenticator(new BasicSessionConfig(), storePath, registry);

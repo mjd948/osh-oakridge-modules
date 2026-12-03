@@ -11,11 +11,15 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
@@ -300,8 +304,8 @@ public class FileSystemBucketStore implements IBucketStore {
 
     @Override
     public List<String> listBuckets() throws DataStoreException {
-        try {
-            return Files.list(rootDirectory)
+        try (Stream<Path> stream = Files.list(rootDirectory)) {
+            return stream
                     .filter(Files::isDirectory)
                     .map(p -> p.getFileName().toString())
                     .toList();
@@ -312,8 +316,8 @@ public class FileSystemBucketStore implements IBucketStore {
 
     @Override
     public long getNumBuckets() {
-        try {
-            return Files.list(rootDirectory)
+        try (Stream<Path> stream = Files.list(rootDirectory)) {
+            return stream
                     .filter(Files::isDirectory)
                     .count();
         } catch (IOException e) {
@@ -510,11 +514,13 @@ public class FileSystemBucketStore implements IBucketStore {
     public List<String> listObjects(String bucketName) throws DataStoreException {
         try {
             Path path = getBucketPath(bucketName);
-            if (!Files.exists(path))
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
                 throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
-            try (Stream<Path> stream = Files.walk(path)) {
-                return stream.filter(Files::isRegularFile)
-                        .map(p -> path.relativize(p).toString().replace('\\', '/'))
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+            try (Stream<Path> stream = Files.walk(realBucketPath)) {
+                return stream.filter(candidate -> !Files.isSymbolicLink(candidate))
+                        .filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS))
+                        .map(p -> realBucketPath.relativize(p).toString().replace('\\', '/'))
                         .filter(key -> !isPartialObjectKey(key))
                         .toList();
             }
@@ -584,8 +590,8 @@ public class FileSystemBucketStore implements IBucketStore {
             // Filtering precedes limit, and the stream short-circuits Files.walk traversal as soon
             // as enough matching objects are found. No whole-prefix list is materialized.
             try (Stream<Path> stream = Files.walk(prefixPath)) {
-                return stream.filter(Files::isRegularFile)
-                        .filter(candidate -> !Files.isSymbolicLink(candidate))
+                return stream.filter(candidate -> !Files.isSymbolicLink(candidate))
+                        .filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS))
                         .map(candidate -> realBucketPath.relativize(candidate).toString())
                         .map(key -> key.replace('\\', '/'))
                         .filter(key -> !isPartialObjectKey(key))
@@ -595,6 +601,281 @@ public class FileSystemBucketStore implements IBucketStore {
             }
         } catch (IOException e) {
             throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
+        }
+    }
+
+    private record WalkEntry(Path path, String relKey, String sortKey, boolean directory) {}
+
+    @Override
+    public ObjectListingPage listObjectsPage(String bucketName, String keyPrefix, String keySuffix,
+                                             String afterCursor, int limit) throws DataStoreException {
+        if (limit < 1)
+            throw new IllegalArgumentException("Object listing limit must be positive");
+        try {
+            Path bucketPath = getBucketPath(bucketName);
+            if (!Files.exists(bucketPath, LinkOption.NOFOLLOW_LINKS))
+                throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+
+            String normalizedPrefix = normalizeListingPrefix(keyPrefix);
+            String normalizedSuffix = keySuffix == null ? "" : keySuffix.replace('\\', '/');
+            String normalizedCursor = afterCursor == null ? "" : afterCursor.replace('\\', '/');
+
+            String startDirRel = "";
+            int lastSlash = normalizedPrefix.lastIndexOf('/');
+            if (lastSlash > 0) {
+                startDirRel = normalizedPrefix.substring(0, lastSlash);
+            }
+            Path startDir = resolveConfinedListingDirectory(realBucketPath, startDirRel);
+            if (startDir == null) {
+                return new ObjectListingPage(List.of(), false, null);
+            }
+
+            int collectCap = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : limit + 1;
+            List<String> collected = new ArrayList<>(Math.min(collectCap, 1024));
+            walkLexicographicalPage(
+                    startDir, startDirRel, normalizedPrefix, normalizedSuffix, normalizedCursor, collectCap, collected);
+
+            boolean truncated = collected.size() > limit;
+            List<String> pageKeys = truncated
+                    ? List.copyOf(collected.subList(0, limit))
+                    : List.copyOf(collected);
+            String nextCursor = truncated && !pageKeys.isEmpty()
+                    ? pageKeys.get(pageKeys.size() - 1)
+                    : null;
+            return new ObjectListingPage(pageKeys, truncated, nextCursor);
+        } catch (IllegalArgumentException e) {
+            throw new DataStoreException("Invalid listing prefix: " + keyPrefix, e);
+        } catch (IOException e) {
+            throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
+        }
+    }
+
+    @Override
+    public List<String> listSubPrefixes(String bucketName, String keyPrefix) throws DataStoreException {
+        try {
+            Path bucketPath = getBucketPath(bucketName);
+            if (!Files.exists(bucketPath, LinkOption.NOFOLLOW_LINKS))
+                throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+
+            String normalizedPrefix = normalizeListingPrefix(keyPrefix);
+            while (normalizedPrefix.endsWith("/")) {
+                normalizedPrefix = normalizedPrefix.substring(0, normalizedPrefix.length() - 1);
+            }
+            Path dir = resolveConfinedListingDirectory(realBucketPath, normalizedPrefix);
+            if (dir == null) {
+                return List.of();
+            }
+
+            List<String> subPrefixes = new ArrayList<>();
+            try (Stream<Path> children = Files.list(dir)) {
+                for (Path child : (Iterable<Path>) children::iterator) {
+                    if (Files.isSymbolicLink(child) || !Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
+                    String name = child.getFileName().toString();
+                    String rel = normalizedPrefix.isEmpty() ? name : (normalizedPrefix + "/" + name);
+                    subPrefixes.add(rel + "/");
+                }
+            }
+            subPrefixes.sort(Comparator.naturalOrder());
+            return List.copyOf(subPrefixes);
+        } catch (IllegalArgumentException e) {
+            throw new DataStoreException("Invalid listing prefix: " + keyPrefix, e);
+        } catch (IOException e) {
+            throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
+        }
+    }
+
+    private static String normalizeListingPrefix(String rawPrefix) {
+        if (rawPrefix == null || rawPrefix.isEmpty()) {
+            return "";
+        }
+        if (rawPrefix.indexOf('\0') >= 0 || rawPrefix.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Listing prefix contains illegal control characters");
+        }
+        String norm = rawPrefix.replace('\\', '/');
+        if (norm.startsWith("/")) {
+            throw new IllegalArgumentException("Listing prefix must be relative to the bucket root");
+        }
+        for (String seg : norm.split("/")) {
+            if ("..".equals(seg) || ".".equals(seg)) {
+                throw new IllegalArgumentException("Listing prefix must not contain path traversal segments");
+            }
+        }
+        return norm;
+    }
+
+    private static Path resolveConfinedListingDirectory(Path realBucketPath, String relativeDir) throws IOException {
+        if (relativeDir == null || relativeDir.isEmpty()) {
+            return realBucketPath;
+        }
+        Path current = realBucketPath;
+        for (String segment : relativeDir.split("/")) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+            current = current.resolve(segment);
+            if (!current.normalize().startsWith(realBucketPath)) {
+                throw new IllegalArgumentException("Listing directory escapes bucket root");
+            }
+            if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                return null;
+            }
+        }
+        return current;
+    }
+
+    private static void walkLexicographicalPage(
+            Path dir,
+            String dirRel,
+            String prefix,
+            String suffix,
+            String cursor,
+            int collectCap,
+            List<String> collected
+    ) throws IOException {
+        if (collected.size() >= collectCap) {
+            return;
+        }
+        if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+
+        // Enumerate raw entry names via DirectoryStream without invoking per-entry lstat()
+        // across potentially hundreds of thousands of sibling directories (e.g. Year-10
+        // retained-media/v1/events/<eventId>/). Only lstat() the entries we actually visit
+        // after lexicographical sorting and cursor/prefix pruning.
+        List<String> names = new ArrayList<>();
+        try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path child : stream) {
+                String name = child.getFileName().toString();
+                String childRel = dirRel.isEmpty() ? name : (dirRel + "/" + name);
+                String dirKey = childRel + "/";
+                if (!prefix.isEmpty()
+                        && !childRel.startsWith(prefix)
+                        && !dirKey.startsWith(prefix)
+                        && !prefix.startsWith(dirKey)) {
+                    continue;
+                }
+                if (!cursor.isEmpty()
+                        && !cursor.startsWith(dirKey)
+                        && dirKey.compareTo(cursor) <= 0
+                        && childRel.compareTo(cursor) <= 0) {
+                    continue;
+                }
+                names.add(name);
+            }
+        } catch (NoSuchFileException vanishedDir) {
+            return;
+        }
+
+        names.sort(Comparator.naturalOrder());
+
+        int i = 0;
+        int n = names.size();
+        while (i < n && collected.size() < collectCap) {
+            // Preserve exact sortKey ordering ("foo.txt" < "foo/" because '.' (46) < '/' (47)):
+            // whenever subsequent names share names[i] as a prefix followed by a character < '/',
+            // resolve attributes for just that tiny prefix cluster and sort by exact sortKey.
+            String baseName = names.get(i);
+            int clusterEnd = i + 1;
+            while (clusterEnd < n) {
+                String candidate = names.get(clusterEnd);
+                if (candidate.startsWith(baseName)
+                        && candidate.length() > baseName.length()
+                        && candidate.charAt(baseName.length()) < '/') {
+                    clusterEnd++;
+                } else {
+                    break;
+                }
+            }
+
+            if (clusterEnd == i + 1) {
+                WalkEntry entry = resolveWalkEntry(dir, dirRel, baseName, prefix, suffix, cursor);
+                if (entry != null) {
+                    visitWalkEntry(entry, prefix, suffix, cursor, collectCap, collected);
+                }
+            } else {
+                List<WalkEntry> cluster = new ArrayList<>(clusterEnd - i);
+                for (int k = i; k < clusterEnd; k++) {
+                    WalkEntry entry = resolveWalkEntry(dir, dirRel, names.get(k), prefix, suffix, cursor);
+                    if (entry != null) {
+                        cluster.add(entry);
+                    }
+                }
+                cluster.sort(Comparator.comparing(WalkEntry::sortKey));
+                for (WalkEntry entry : cluster) {
+                    if (collected.size() >= collectCap) {
+                        return;
+                    }
+                    visitWalkEntry(entry, prefix, suffix, cursor, collectCap, collected);
+                }
+            }
+            i = clusterEnd;
+        }
+    }
+
+    private static WalkEntry resolveWalkEntry(
+            Path dir,
+            String dirRel,
+            String name,
+            String prefix,
+            String suffix,
+            String cursor
+    ) throws IOException {
+        Path child = dir.resolve(name);
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException vanished) {
+            return null;
+        }
+        if (attrs.isSymbolicLink()) {
+            return null;
+        }
+        String childRel = dirRel.isEmpty() ? name : (dirRel + "/" + name);
+        if (attrs.isDirectory()) {
+            String dirKey = childRel + "/";
+            if (!prefix.isEmpty() && !dirKey.startsWith(prefix) && !prefix.startsWith(dirKey)) {
+                return null;
+            }
+            if (!cursor.isEmpty() && !cursor.startsWith(dirKey) && dirKey.compareTo(cursor) <= 0) {
+                return null;
+            }
+            return new WalkEntry(child, childRel, dirKey, true);
+        }
+        if (attrs.isRegularFile()) {
+            if (isPartialObjectKey(childRel)) {
+                return null;
+            }
+            if (!prefix.isEmpty() && !childRel.startsWith(prefix)) {
+                return null;
+            }
+            if (!suffix.isEmpty() && !childRel.endsWith(suffix)) {
+                return null;
+            }
+            if (!cursor.isEmpty() && childRel.compareTo(cursor) <= 0) {
+                return null;
+            }
+            return new WalkEntry(child, childRel, childRel, false);
+        }
+        return null;
+    }
+
+    private static void visitWalkEntry(
+            WalkEntry entry,
+            String prefix,
+            String suffix,
+            String cursor,
+            int collectCap,
+            List<String> collected
+    ) throws IOException {
+        if (entry.directory()) {
+            walkLexicographicalPage(entry.path(), entry.relKey(), prefix, suffix, cursor, collectCap, collected);
+        } else {
+            collected.add(entry.relKey());
         }
     }
 

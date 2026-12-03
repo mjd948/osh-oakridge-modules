@@ -222,6 +222,11 @@ public class OnnxOcrEngine implements OcrEngine {
         }
 
         @Override
+        public List<OcrRead> recognize(BufferedImage frame, int detMaxSide, double uprightContainerConfidence) {
+            return delegate.recognize(frame, detMaxSide, uprightContainerConfidence);
+        }
+
+        @Override
         public boolean supportsFastRoiPass() {
             return delegate.supportsFastRoiPass();
         }
@@ -458,6 +463,11 @@ public class OnnxOcrEngine implements OcrEngine {
 
     @Override
     public List<OcrRead> recognize(BufferedImage image, int detMaxSide) {
+        return recognize(image, detMaxSide, DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE);
+    }
+
+    @Override
+    public List<OcrRead> recognize(BufferedImage image, int detMaxSide, double uprightContainerConfidence) {
         if (image == null)
             return List.of();
         int w = image.getWidth();
@@ -466,6 +476,9 @@ public class OnnxOcrEngine implements OcrEngine {
             throw new OcrEngineException("Invalid frame dimensions for OCR: " + w + "x" + h);
 
         int effectiveMaxSide = Math.max(MIN_DET_MAX_SIDE, Math.min(MAX_DET_MAX_SIDE, detMaxSide));
+        double rotationThreshold = Double.isFinite(uprightContainerConfidence)
+                ? Math.max(0.0, Math.min(1.0, uprightContainerConfidence))
+                : DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE;
 
         synchronized (inferenceLock) {
             if (closed || detSession == null || recSession == null)
@@ -492,20 +505,22 @@ public class OnnxOcrEngine implements OcrEngine {
                     }
                 }
                 CtcGreedyDecoder.Decoded decoded = recognizeCrop(crop);
-                boolean opticalContainer = false;
+                boolean confidentOpticalContainer = false;
                 if (decoded.text() != null && !decoded.text().isBlank()) {
                     reads.add(new OcrRead(decoded.text(), decoded.confidence(), box));
                     var cm = com.botts.impl.process.ocr.domain.Iso6346.extractBest(decoded.text());
-                    opticalContainer = cm.isPresent() && cm.get().checksumValid() && !cm.get().checkDigitRepaired();
+                    confidentOpticalContainer = decoded.confidence() >= rotationThreshold
+                            && cm.isPresent() && cm.get().checksumValid() && !cm.get().checkDigitRepaired();
                 }
                 // Inverted (180-deg) overhead roof stencil fallback in DBNet: only triggered on
-                // container-proportioned horizontal boxes that did not already decode cleanly upright,
-                // committing strictly on optically verified Modulo-11 container matches.
-                if (!opticalContainer
+                // container-proportioned horizontal boxes that did not already decode confidently upright.
+                // Low-confidence noise can coerce into a checksum-valid code and must not suppress rotation.
+                // Rotated reads are committed only on optically verified Modulo-11 container matches.
+                if (!confidentOpticalContainer
                         && box.width >= box.height * 2.4
                         && box.height >= 10
                         && box.width >= 48
-                        && (decoded.text() == null || decoded.confidence() < 0.85f
+                        && (decoded.text() == null || decoded.confidence() < rotationThreshold
                         || com.botts.impl.process.ocr.domain.PlateHeuristics.normalizePlate(decoded.text()).isEmpty())) {
                     BufferedImage rot180 = rotate180(crop);
                     try {

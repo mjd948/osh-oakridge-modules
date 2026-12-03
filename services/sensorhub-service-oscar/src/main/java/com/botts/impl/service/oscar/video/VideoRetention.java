@@ -51,6 +51,7 @@ public class VideoRetention {
     private static final int FFMPEG_EAGAIN = -11;
     private static final int MAX_EMPTY_MAINTENANCE_SHARDS_PER_SWEEP = 16;
     private static final Duration HELD_MEDIA_RECHECK_DELAY = Duration.ofHours(1);
+    static final Duration MIN_BOUNDED_LOOKBACK = Duration.ofDays(7);
 
     final IBucketStore bucketStore;
     volatile boolean hasStarted = false;
@@ -173,6 +174,7 @@ public class VideoRetention {
 
         SlidingOccupancyQuery.QueryAction queryAction = frameCount > 0
                 ? this::decimateOccupancyVideo : this::deleteOccupancyVideo;
+        Duration boundedLookback = computeBoundedLookback(secondaryFrameRetention);
 
         retentionQuery = new SlidingOccupancyQuery(hub,
                 queryPeriod,
@@ -186,7 +188,19 @@ public class VideoRetention {
                 lateArrivalCatchUp,
                 reconciliationCatchUp,
                 reconciliationPeriod,
-                occupancyStreamRefreshPeriod);
+                occupancyStreamRefreshPeriod,
+                boundedLookback,
+                boundedLookback,
+                mediaStore::findOldestLiveClipTimestamp);
+    }
+
+    static Duration computeBoundedLookback(Duration secondaryFrameRetention) {
+        if (secondaryFrameRetention == null || secondaryFrameRetention.isZero()) {
+            return SlidingOccupancyQuery.DEFAULT_BOOTSTRAP_LOOKBACK;
+        }
+        return secondaryFrameRetention.compareTo(MIN_BOUNDED_LOOKBACK) < 0
+                ? MIN_BOUNDED_LOOKBACK
+                : secondaryFrameRetention;
     }
 
     public synchronized void start() {

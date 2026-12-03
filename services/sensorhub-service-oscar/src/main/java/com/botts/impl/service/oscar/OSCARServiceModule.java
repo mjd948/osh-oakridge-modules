@@ -400,6 +400,8 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 this::unregisterSupportBundleHandler);
         failure = runStopStep(failure, "runtime extensions servlet",
                 this::undeployRuntimeExtensionsServlet);
+        failure = runStopStep(failure, "runtime extensions manager",
+                this::stopRuntimeExtensionsManager);
         failure = runStopStep(failure, "training sandbox manager",
                 this::stopTrainingSandboxManager);
         failure = runStopStep(failure, "static guide MIME registration",
@@ -1037,6 +1039,13 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 server.undeployServlet(diagServlet);
                 diagServlet.destroy();
             }
+        }
+    }
+
+    void stopRuntimeExtensionsManager() {
+        RuntimeExtensionsManager mgr = runtimeExtensionsManager;
+        if (mgr != null) {
+            mgr.shutdown();
         }
     }
 

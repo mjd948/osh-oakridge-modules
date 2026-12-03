@@ -18,6 +18,7 @@ import org.vast.swe.SWEHelper;
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -292,26 +293,49 @@ public class HLSControl<FFmpegConfigType extends FFMPEGConfig> extends AbstractS
         }
     }
 
+    private static final int HLS_LIST_PAGE_SIZE = 500;
+    private static final int HLS_LIST_MAX_PAGES = 200;
+
     static List<String> listMatchingHlsObjects(
             IBucketStore bucketStore, String bucketName, String streamName) throws DataStoreException {
-        if (streamName == null || streamName.isBlank()) {
+        if (bucketStore == null || streamName == null || streamName.isBlank()) {
             return List.of();
         }
-        String normalizedStreamName = streamName.replace('\\', '/');
+        String normalizedStreamName = streamName.trim().replace('\\', '/');
+        while (normalizedStreamName.startsWith("/")) {
+            normalizedStreamName = normalizedStreamName.substring(1);
+        }
+        if (normalizedStreamName.isEmpty()) {
+            return List.of();
+        }
+        int lastSlash = normalizedStreamName.lastIndexOf('/');
         int extensionIndex = normalizedStreamName.lastIndexOf('.');
-        String streamPrefix = extensionIndex > 0
-                ? normalizedStreamName.substring(0, extensionIndex) : normalizedStreamName;
-        Path streamParent = Paths.get(normalizedStreamName).getParent();
-        List<String> candidates = streamParent != null
-                ? bucketStore.listObjects(bucketName, streamParent.toString().replace('\\', '/'))
-                : bucketStore.listObjects(bucketName);
-        if (candidates == null) {
+        String streamPrefix = (extensionIndex > lastSlash && extensionIndex > 0)
+                ? normalizedStreamName.substring(0, extensionIndex)
+                : normalizedStreamName;
+        if (streamPrefix.isEmpty()) {
             return List.of();
         }
-        return candidates.stream()
-                .filter(Objects::nonNull)
-                .filter(name -> name.replace('\\', '/').startsWith(streamPrefix))
-                .toList();
+
+        List<String> matched = new ArrayList<>();
+        String cursor = "";
+        for (int pageNum = 0; pageNum < HLS_LIST_MAX_PAGES; pageNum++) {
+            IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                    bucketName, streamPrefix, cursor, HLS_LIST_PAGE_SIZE);
+            if (page == null || page.keys() == null || page.keys().isEmpty()) {
+                break;
+            }
+            for (String key : page.keys()) {
+                if (key != null && key.replace('\\', '/').startsWith(streamPrefix)) {
+                    matched.add(key);
+                }
+            }
+            if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor)) {
+                break;
+            }
+            cursor = page.nextCursor();
+        }
+        return List.copyOf(matched);
     }
 
     @Override

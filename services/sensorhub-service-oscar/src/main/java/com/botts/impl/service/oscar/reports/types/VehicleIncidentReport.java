@@ -62,6 +62,8 @@ import java.util.Locale;
  */
 public class VehicleIncidentReport extends Report {
 
+    public static final int MAX_PDF_CHART_PASSES = 60;
+
     private static final DateTimeFormatter SHORT_UTC_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC);
 
@@ -69,6 +71,7 @@ public class VehicleIncidentReport extends Report {
     private final ReportFormat format;
     private final TableGenerator tableGenerator;
     private final ChartGenerator chartGenerator;
+    private final int maxResults;
 
     public VehicleIncidentReport(
             OutputStream out,
@@ -78,11 +81,26 @@ public class VehicleIncidentReport extends Report {
             ReportFormat format,
             OSCARServiceModule module
     ) {
+        this(out, startTime, endTime, rawSpecString, format, module, VehicleIncidentAggregator.MAX_SEARCH_LIMIT);
+    }
+
+    public VehicleIncidentReport(
+            OutputStream out,
+            Instant startTime,
+            Instant endTime,
+            String rawSpecString,
+            ReportFormat format,
+            OSCARServiceModule module,
+            int maxResults
+    ) {
         super(out, startTime, endTime, module);
         this.rawSpecString = rawSpecString;
         this.format = format != null ? format : ReportFormat.PDF;
         this.tableGenerator = new TableGenerator();
         this.chartGenerator = new ChartGenerator(module);
+        this.maxResults = maxResults > 0
+                ? Math.min(maxResults, VehicleIncidentAggregator.MAX_SEARCH_LIMIT)
+                : VehicleIncidentAggregator.MAX_SEARCH_LIMIT;
     }
 
     @Override
@@ -100,7 +118,10 @@ public class VehicleIncidentReport extends Report {
                     spec.matchMode(),
                     spec.laneUIDs(),
                     false,
-                    spec.federatedPasses()
+                    spec.federatedPasses(),
+                    spec.profileOnlyObsIds(),
+                    spec.federatedTruncated(),
+                    spec.federatedOmittedCount()
             );
         }
 
@@ -109,7 +130,7 @@ public class VehicleIncidentReport extends Report {
                 spec,
                 start,
                 end,
-                VehicleIncidentAggregator.MAX_SEARCH_LIMIT
+                maxResults
         );
 
         try {
@@ -193,6 +214,26 @@ public class VehicleIncidentReport extends Report {
                     )
             ));
 
+            if (data.truncated() || data.federatedTruncated()) {
+                List<String> warningParts = new ArrayList<>();
+                if (data.truncated()) {
+                    warningParts.add("Showing the " + intFmt.format(passes.size())
+                            + " most recent passes out of " + intFmt.format(data.totalMatchedBeforeLimit())
+                            + " matched passes (report limit: " + intFmt.format(maxResults) + ").");
+                }
+                if (data.federatedTruncated()) {
+                    warningParts.add("Federated remote pass input exceeded the "
+                            + intFmt.format(VehicleIncidentAggregator.MAX_FEDERATED_PASSES)
+                            + "-pass limit (" + intFmt.format(data.federatedOmittedCount())
+                            + " additional remote passes omitted).");
+                }
+                warningParts.add("Narrow the requested time window or lane scope to inspect all transits.");
+                pdf.drawWarningCalloutBox(
+                        "MATCH LIMIT REACHED — MOST RECENT PASSES SHOWN",
+                        String.join(" ", warningParts)
+                );
+            }
+
             // Section 1: Chronological Cross-Lane Pass Comparison Table
             pdf.drawSectionHeader(
                     "Cross-Lane Vehicle Pass Comparison",
@@ -239,25 +280,34 @@ public class VehicleIncidentReport extends Report {
 
             // Section 2: Per-Pass Peak Radiation Comparison Vector Chart
             if (!passes.isEmpty()) {
+                int chartStartIdx = Math.max(0, passes.size() - MAX_PDF_CHART_PASSES);
+                List<VehiclePassRecord> chartPasses = passes.subList(chartStartIdx, passes.size());
+                String chartSubtitle = passes.size() > MAX_PDF_CHART_PASSES
+                        ? ("Showing most recent " + intFmt.format(chartPasses.size()) + " of "
+                                + intFmt.format(passes.size()) + " passes (Pass #"
+                                + (chartStartIdx + 1) + " - #" + passes.size()
+                                + "): peak gamma gross counts (bars) and peak neutron counts (right axis)")
+                        : "Peak gamma gross counts (bars by alarm outcome) and peak neutron counts (right axis) across passes";
+
                 pdf.drawSectionHeader(
                         "Per-Pass Peak Radiation Comparison",
-                        "Peak gamma gross counts (bars by alarm outcome) and peak neutron counts (right axis) across passes",
+                        chartSubtitle,
                         285f
                 );
 
-                List<String> categories = new ArrayList<>(passes.size());
-                List<Long> alarmingGamma = new ArrayList<>(passes.size());
-                List<Long> emlReleasedGamma = new ArrayList<>(passes.size());
-                List<Long> clearGamma = new ArrayList<>(passes.size());
-                List<Long> peakNeutron = new ArrayList<>(passes.size());
+                List<String> categories = new ArrayList<>(chartPasses.size());
+                List<Long> alarmingGamma = new ArrayList<>(chartPasses.size());
+                List<Long> emlReleasedGamma = new ArrayList<>(chartPasses.size());
+                List<Long> clearGamma = new ArrayList<>(chartPasses.size());
+                List<Long> peakNeutron = new ArrayList<>(chartPasses.size());
 
-                for (int i = 0; i < passes.size(); i++) {
-                    VehiclePassRecord p = passes.get(i);
+                for (int i = 0; i < chartPasses.size(); i++) {
+                    VehiclePassRecord p = chartPasses.get(i);
                     String shortLane = humanizeLaneDisplay(p.laneName(), p.laneUid());
                     if (shortLane.length() > 16) {
                         shortLane = shortLane.substring(0, 15) + ".";
                     }
-                    categories.add("Pass #" + (i + 1) + " (" + shortLane + ")");
+                    categories.add("Pass #" + (chartStartIdx + i + 1) + " (" + shortLane + ")");
                     long g = Math.max(0L, p.maxGammaCount());
                     if (p.emlAutoReleased()) {
                         alarmingGamma.add(0L);
@@ -465,7 +515,7 @@ public class VehicleIncidentReport extends Report {
             chainSheetRows.add(cells);
         }
 
-        List<List<CellValue>> summaryRows = List.of(
+        List<List<CellValue>> summaryRows = new ArrayList<>(List.of(
                 List.of(CellValue.text("Report Title"), CellValue.text("Vehicle Incident Report")),
                 List.of(CellValue.text("Host Node ID"), CellValue.text(data.nodeId())),
                 List.of(CellValue.text("Vehicle ID"), CellValue.text(data.formattedVehicleId())),
@@ -475,6 +525,9 @@ public class VehicleIncidentReport extends Report {
                 List.of(CellValue.text("Start (UTC)"), CellValue.text(start != null ? DateTimeFormatter.ISO_INSTANT.format(start) : "")),
                 List.of(CellValue.text("End (UTC)"), CellValue.text(end != null ? DateTimeFormatter.ISO_INSTANT.format(end) : "")),
                 List.of(CellValue.text("Total Vehicle Passes"), CellValue.integer(data.passes().size())),
+                List.of(CellValue.text("Total Matched Before Limit"), CellValue.integer(data.totalMatchedBeforeLimit())),
+                List.of(CellValue.text("Truncated"), CellValue.text(
+                        (data.truncated() || data.federatedTruncated()) ? "Yes" : "No")),
                 List.of(CellValue.text("Alarming Passes"), CellValue.integer(data.alarmingPassCount())),
                 List.of(CellValue.text("Open / Unadjudicated Alarms"), CellValue.integer(data.openAlarmPassCount())),
                 List.of(CellValue.text("EML Auto-Released Passes"), CellValue.integer(data.emlAutoReleasePassCount())),
@@ -484,7 +537,13 @@ public class VehicleIncidentReport extends Report {
                 List.of(CellValue.text("Confirmed Isotopes"), CellValue.text(
                         data.confirmedIsotopes().isEmpty() ? "None" : String.join(", ", data.confirmedIsotopes()))),
                 List.of(CellValue.text("Latest Disposition"), CellValue.text(data.latestDispositionLabel()))
-        );
+        ));
+        if (data.federatedTruncated()) {
+            summaryRows.add(List.of(
+                    CellValue.text("Federated Passes Omitted"),
+                    CellValue.integer(data.federatedOmittedCount())
+            ));
+        }
 
         XlsxWorkbookWriter.writeWorkbook(out, List.of(
                 new XlsxWorkbookWriter.SheetSpec("Vehicle Passes", passHeaders, passWidths, passSheetRows, true),

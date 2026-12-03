@@ -25,9 +25,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Base64;
-import java.util.Collections;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +61,7 @@ public class EvidenceWriter {
     private static final double PADDING_FRACTION = 0.25;
     private static final float JPEG_QUALITY = 0.85f;
     private static final int PRUNE_CHECK_INTERVAL = 25;
+    private static final int PRUNE_PAGE_SIZE = 1_000;
     private static final int MAX_ENCODED_OBS_ID_CHARS = 128;
 
     private final IBucketStore bucketStore;
@@ -183,23 +184,31 @@ public class EvidenceWriter {
         try {
             if (!bucketStore.bucketExists(OCR_BUCKET))
                 return;
-            List<String> keys = new ArrayList<>();
-            for (String key : bucketStore.listObjects(OCR_BUCKET)) {
-                String norm = key.replace('\\', '/');
-                if (norm.startsWith(CROPS_PREFIX) && norm.endsWith(".jpg")) {
-                    keys.add(norm);
-                }
-            }
-            int excess = keys.size() - maxRetainedCrops;
-            if (excess <= 0)
-                return;
-
-            // Keys start with crops/yyyy-MM-dd/...jpg so lexicographical sort orders oldest dates first
-            Collections.sort(keys);
-            for (int i = 0; i < excess; i++) {
-                try {
-                    bucketStore.deleteObject(OCR_BUCKET, keys.get(i));
-                } catch (DataStoreException ignored) {
+            // Walk date-partitioned sub-prefixes (crops/yyyy-MM-dd/) ascending in bounded pages
+            // while keeping a fixed-size sliding window of the newest maxRetainedCrops keys.
+            List<String> datePrefixes = bucketStore.listSubPrefixes(OCR_BUCKET, CROPS_PREFIX);
+            Deque<String> newestRetained = new ArrayDeque<>(maxRetainedCrops + 1);
+            for (String datePrefix : datePrefixes) {
+                String cursor = "";
+                while (true) {
+                    IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                            OCR_BUCKET, datePrefix, ".jpg", cursor, PRUNE_PAGE_SIZE);
+                    for (String key : page.keys()) {
+                        String norm = key.replace('\\', '/');
+                        if (!norm.startsWith(CROPS_PREFIX) || !norm.endsWith(".jpg"))
+                            continue;
+                        newestRetained.addLast(norm);
+                        if (newestRetained.size() > maxRetainedCrops) {
+                            String oldest = newestRetained.removeFirst();
+                            try {
+                                bucketStore.deleteObject(OCR_BUCKET, oldest);
+                            } catch (DataStoreException ignored) {
+                            }
+                        }
+                    }
+                    if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
+                        break;
+                    cursor = page.nextCursor();
                 }
             }
         } catch (Exception e) {

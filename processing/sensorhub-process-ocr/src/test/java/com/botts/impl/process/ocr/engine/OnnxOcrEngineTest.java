@@ -153,4 +153,27 @@ public class OnnxOcrEngineTest {
             inverted.flush();
         }
     }
+
+    @Test
+    void sharedModelLeasesKeepRotationThresholdsIndependent() {
+        BufferedImage upright = renderContainerFrame(1280, 720, "CSQU 305438 3");
+        BufferedImage inverted = OnnxOcrEngine.rotate180(upright);
+        try (OcrEngine laneA = OnnxOcrEngine.acquireShared(locateBundledModelDir());
+             OcrEngine laneB = OnnxOcrEngine.acquireShared(locateBundledModelDir())) {
+            List<OcrRead> laneABefore = laneA.recognize(inverted, OcrEngine.DEFAULT_DET_MAX_SIDE, 0.0);
+            List<OcrRead> laneBReads = laneB.recognize(inverted, OcrEngine.DEFAULT_DET_MAX_SIDE, 0.85);
+            var candidates = new CandidateAggregator(0.50).aggregate(List.of(
+                    new CandidateAggregator.FrameInput(0, inverted.getWidth(), inverted.getHeight(), laneBReads)));
+            assertFalse(candidates.isEmpty(), "The default rotation threshold must recover the inverted stencil");
+            assertEquals("CSQU3054383", candidates.get(0).normalizedValue());
+            assertTrue(candidates.get(0).checksumValid());
+            assertFalse(candidates.get(0).checkDigitRepaired());
+            assertEquals(laneABefore, laneA.recognize(inverted, OcrEngine.DEFAULT_DET_MAX_SIDE, 0.0),
+                    "A second lane must not mutate the first lane's shared engine settings");
+            assertEquals(laneBReads, laneA.recognize(inverted), "Legacy callers retain the 0.85 default");
+        } finally {
+            upright.flush();
+            inverted.flush();
+        }
+    }
 }

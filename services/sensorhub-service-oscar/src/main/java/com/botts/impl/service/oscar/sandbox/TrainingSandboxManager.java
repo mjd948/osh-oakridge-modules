@@ -4,6 +4,7 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.sandbox;
 
+import com.botts.api.service.bucket.IBucketStore;
 import com.botts.impl.service.oscar.Constants;
 import com.botts.impl.service.oscar.OSCARServiceModule;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
@@ -28,6 +29,7 @@ import org.sensorhub.api.common.IdEncoder;
 import org.sensorhub.api.data.IDataStreamInfo;
 import org.sensorhub.api.data.IObsData;
 import org.sensorhub.api.database.IObsSystemDatabase;
+import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.api.datastore.command.CommandStatusFilter;
 import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
@@ -59,8 +61,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -981,12 +985,11 @@ public final class TrainingSandboxManager implements Closeable {
                     && oscarModule.getBucketService().getBucketStore() != null) {
                 var store = oscarModule.getBucketService().getBucketStore();
                 if (store.bucketExists(Constants.REPORT_BUCKET)) {
-                    generatedReports = store.listObjects(Constants.REPORT_BUCKET).size();
+                    generatedReports = countBucketObjectsBounded(store, Constants.REPORT_BUCKET, Objects::nonNull);
                 }
                 if (store.bucketExists(Constants.ADJUDICATION_BUCKET)) {
-                    uploadedAdjFiles = (int) store.listObjects(Constants.ADJUDICATION_BUCKET).stream()
-                            .filter(k -> k != null && (k.endsWith(".n42") || k.endsWith(".uff") || k.endsWith(".uffref.json")))
-                            .count();
+                    uploadedAdjFiles = countBucketObjectsBounded(store, Constants.ADJUDICATION_BUCKET,
+                            k -> k != null && (k.endsWith(".n42") || k.endsWith(".uff") || k.endsWith(".uffref.json")));
                 }
             }
         } catch (Exception ignored) {
@@ -1221,5 +1224,34 @@ public final class TrainingSandboxManager implements Closeable {
             rapiscan2.close();
             rapiscan2 = null;
         }
+    }
+
+    private static final int SANDBOX_BUCKET_LIST_PAGE_SIZE = 1_000;
+    private static final int SANDBOX_BUCKET_LIST_MAX_PAGES = 100;
+
+    private static int countBucketObjectsBounded(
+            IBucketStore store,
+            String bucketName,
+            Predicate<String> filter
+    ) throws DataStoreException {
+        int count = 0;
+        String cursor = "";
+        for (int pageNum = 0; pageNum < SANDBOX_BUCKET_LIST_MAX_PAGES; pageNum++) {
+            IBucketStore.ObjectListingPage page = store.listObjectsPage(
+                    bucketName, "", cursor, SANDBOX_BUCKET_LIST_PAGE_SIZE);
+            if (page == null || page.keys() == null || page.keys().isEmpty()) {
+                break;
+            }
+            for (String key : page.keys()) {
+                if (filter.test(key)) {
+                    count++;
+                }
+            }
+            if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor)) {
+                break;
+            }
+            cursor = page.nextCursor();
+        }
+        return count;
     }
 }

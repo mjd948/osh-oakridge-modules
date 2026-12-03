@@ -313,7 +313,7 @@ public class OscarServiceSecurityHardeningTest {
     }
 
     @Test
-    public void m2CargoUffBlocksSavedPasswordReuseAcrossHostsEnforcesSymlinkRealPathAndSmbSigning() throws Exception {
+    public void m2CargoUffBlocksSavedPasswordReuseAcrossHosts() throws Exception {
         Path root = tempFolder.newFolder("uff-m2").toPath();
         CargoUffManager mgr = new CargoUffManager(root.resolve("uff-state"),
                 LoggerFactory.getLogger(OscarServiceSecurityHardeningTest.class), () -> null);
@@ -340,28 +340,40 @@ public class OscarServiceSecurityHardeningTest {
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().toLowerCase().contains("password"));
         }
+    }
 
-        // 2. Symlink pointing to /etc or a /secrets directory must be rejected after toRealPath()
+    @Test
+    public void m2CargoUffRejectsSymlinkedEtcRoot() throws Exception {
+        org.junit.Assume.assumeTrue("This check requires a POSIX /etc directory",
+                java.io.File.separatorChar == '/' && Files.isDirectory(Path.of("/etc")));
+        Path root = tempFolder.newFolder("uff-m2-etc").toPath();
         Path symlinkToEtc = root.resolve("harmless-link-etc");
-        Files.createSymbolicLink(symlinkToEtc, Path.of("/etc"));
-        try {
-            UffSmbConnector.validateSafeLocalRoot(symlinkToEtc.toString());
-            fail("Expected SecurityException for symlink pointing to /etc");
-        } catch (SecurityException expected) {
-            // expected
-        }
+        createSymlinkOrSkip(symlinkToEtc, Path.of("/etc"));
+        assertThrows(SecurityException.class,
+                () -> UffSmbConnector.validateSafeLocalRoot(symlinkToEtc.toString()));
+    }
 
+    @Test
+    public void m2CargoUffRejectsSecretsRoot() throws Exception {
+        Path root = tempFolder.newFolder("uff-m2-direct").toPath();
+        Path secretsDir = Files.createDirectories(root.resolve("secrets"));
+        assertThrows(SecurityException.class,
+                () -> UffSmbConnector.validateSafeLocalRoot(secretsDir.toString()));
+    }
+
+    @Test
+    public void m2CargoUffRejectsSymlinkedSecretsRoot() throws Exception {
+        Path root = tempFolder.newFolder("uff-m2-secrets").toPath();
         Path secretsDir = Files.createDirectories(root.resolve("secrets"));
         Path symlinkToSecrets = root.resolve("harmless-link-secrets");
-        Files.createSymbolicLink(symlinkToSecrets, secretsDir);
-        try {
-            UffSmbConnector.validateSafeLocalRoot(symlinkToSecrets.toString());
-            fail("Expected SecurityException for symlink pointing to /secrets");
-        } catch (SecurityException expected) {
-            // expected
-        }
+        createSymlinkOrSkip(symlinkToSecrets, secretsDir);
+        assertThrows(SecurityException.class,
+                () -> UffSmbConnector.validateSafeLocalRoot(symlinkToSecrets.toString()));
+    }
 
-        // 3. Authenticated SMB sessions require signing by default; opt-out and encryption flags work
+    @Test
+    public void m2CargoUffEnforcesSmbSigningAndSupportsEncryption() {
+        // Authenticated SMB sessions require signing by default; opt-out and encryption flags work.
         SmbConfig defaultAuthCfg = UffSmbConnector.buildSmbConfig(true);
         assertTrue("Authenticated SMB must require signing by default", defaultAuthCfg.isSigningRequired());
         assertFalse(defaultAuthCfg.isEncryptData());
@@ -374,6 +386,18 @@ public class OscarServiceSecurityHardeningTest {
         SmbConfig customCfg = UffSmbConnector.buildSmbConfig(true);
         assertFalse(customCfg.isSigningRequired());
         assertTrue(customCfg.isEncryptData());
+    }
+
+    private static void createSymlinkOrSkip(Path link, Path target) throws IOException {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException e) {
+            org.junit.Assume.assumeNoException("Symbolic links are unavailable", e);
+        } catch (IOException e) {
+            if (java.io.File.separatorChar != '\\')
+                throw e;
+            org.junit.Assume.assumeNoException("Symbolic links are unavailable", e);
+        }
     }
 
     @Test

@@ -1,13 +1,21 @@
 # OSCAR operator-manual assets
 
-The localized OSCAR 4.0.3 administrator and operator manuals are loaded directly by the OpenSensorHub administration interface from the OSCAR Service configuration package:
+The localized OSCAR 4.0.4 administrator and operator manuals are loaded directly by the OpenSensorHub administration interface from the OSCAR Service configuration package:
 
 - [English](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README.md)
 - [Español](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_es.md)
 - [Français](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_fr.md)
 - [Ελληνικά](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_el.md)
 
-The `images` directory contains all **57** shared, ordered training screenshots (`images/01-certificate-warning.png` through `images/57-mobile-detector-map-and-lane-view.png`, including `images/56-custom-dashboards-workspace.png` for Opt-In Custom Widget Dashboards on `/dashboards` and `images/57-mobile-detector-map-and-lane-view.png` for Mobile Detector System live GPS map tracking and `/lane-view` spectroscopy). Keep image names stable because all localized manuals reference their upstream raw GitHub URLs so the pictures also render inside the administration README panel. Companion bite-sized `1080p` `30 fps` workflow screen recordings are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides); all **33** bundled offline video guides ship with native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the operator's selected UI language.
+The `images` directory contains all **61** shared, ordered training screenshots (`images/01-certificate-warning.png` through `images/61-ups-power-loss-alert-banner.png`), covering Custom Widget Dashboards (`/dashboards`), Mobile Detector live GPS mapping and `/lane-view` spectroscopy, Android Root CA import, Native UPS Monitoring on `/health`, and the global Active Power-Loss Alert banner. Keep image filenames stable because all four localized manuals reference their upstream raw GitHub URLs so screenshots also render inside the SensorHub Admin README panel.
+
+Companion bite-sized `1080p` `30 fps` workflow screen recordings are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides). All **36** bundled offline video guides ship with native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the operator's selected UI language.
+
+## Deployment methods
+
+- **Ubuntu Server Bare-Metal Autoinstall USB (preferred / recommended for production):** Dedicated Ubuntu Server 24.04 or 26.04 LTS appliance provisioned from a UEFI Secure-Boot installer USB created with `oscar-4.0.4-autoinstall-usb-creator.zip` (see Section 13 of the localized manuals).
+- **Ubuntu Server manual Docker install (supported alternative):** Existing Ubuntu Server 24.04 or 26.04 LTS host deployed and managed with `sudo bash oscar.sh`.
+- **Windows 11 + WSL 2 (supported alternative):** Windows 11 host deployed and managed with `.\oscar.bat`.
 
 ## Console navigation and toolbar icon symbols
 
@@ -34,7 +42,7 @@ When introducing an OSCAR Viewer page or toolbar/lane action in the manuals, alw
 
 ## Optional side-by-side CAS Rapiscan RPM Edge Proxy (`oscar-rpm-proxy`)
 
-Portals running OSCAR 4.0.3 side-by-side with an existing Central Alarm Station (CAS) can fan out `1–50` Rapiscan RPM TCP feeds in real time (`< 1 ms` forwarding latency) inside an isolated `oscar-rpm-proxy` container (`sudo bash oscar.sh rpm-proxy` on Ubuntu Server 24.04 or `.\oscar.bat rpm-proxy` on Windows 11 + WSL 2) so OSCAR restarts or upgrades never interrupt the existing CAS. The proxy supports both Port-Mapped mode (`11601..11650`) and Ubuntu 24.04 Transparent Virtual-IP `:1600` mode, automatic `SG1..SG3` / `SN1..SN2` setup replay, line-aligned framing, and `<= 4 s` upstream-gated disconnect detection:
+Portals running OSCAR 4.0.4 side-by-side with an existing Central Alarm Station (CAS) can fan out `1–50` Rapiscan RPM TCP feeds in real time (`< 1 ms` forwarding latency) inside an isolated `oscar-rpm-proxy` container (`sudo bash oscar.sh rpm-proxy` on Ubuntu Server 24.04 / 26.04 LTS or `.\oscar.bat rpm-proxy` on Windows 11 + WSL 2), keeping the existing CAS online across OSCAR restarts or upgrades. The proxy supports Port-Mapped (`11601..11650`) and Ubuntu Transparent Virtual-IP `:1600` modes, automatic `SG1..SG3` / `SN1..SN2` setup replay, line-aligned framing, and `<= 4 s` upstream-gated disconnect detection:
 
 ```sh
 sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start

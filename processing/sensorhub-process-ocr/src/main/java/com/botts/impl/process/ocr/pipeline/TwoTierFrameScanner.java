@@ -68,6 +68,20 @@ public final class TwoTierFrameScanner {
             BooleanSupplier allowHighResFallback,
             boolean ecoMode
     ) throws InterruptedException {
+        return scanFrames(engine, images, aggregator, stopRequested, elevatedLoad,
+                allowHighResFallback, ecoMode, OcrEngine.DEFAULT_UPRIGHT_CONTAINER_CONFIDENCE);
+    }
+
+    public static List<CandidateAggregator.FrameInput> scanFrames(
+            OcrEngine engine,
+            List<BufferedImage> images,
+            CandidateAggregator aggregator,
+            BooleanSupplier stopRequested,
+            BooleanSupplier elevatedLoad,
+            BooleanSupplier allowHighResFallback,
+            boolean ecoMode,
+            double uprightContainerConfidence
+    ) throws InterruptedException {
         Objects.requireNonNull(engine, "engine");
         Objects.requireNonNull(aggregator, "aggregator");
         if (images == null || images.isEmpty())
@@ -141,7 +155,7 @@ public final class TwoTierFrameScanner {
                     BufferedImage img = images.get(base.frameIndex());
                     if (img == null)
                         continue;
-                    List<OcrRead> plateReads = engine.recognize(img, OcrEngine.DEFAULT_DET_MAX_SIDE);
+                    List<OcrRead> plateReads = engine.recognize(img, OcrEngine.DEFAULT_DET_MAX_SIDE, uprightContainerConfidence);
                     if (!plateReads.isEmpty()) {
                         List<OcrRead> merged = new ArrayList<>(base.reads().size() + plateReads.size());
                         merged.addAll(base.reads());
@@ -167,7 +181,7 @@ public final class TwoTierFrameScanner {
             if (img == null)
                 continue;
 
-            List<OcrRead> dbReads = engine.recognize(img, OcrEngine.DEFAULT_DET_MAX_SIDE);
+            List<OcrRead> dbReads = engine.recognize(img, OcrEngine.DEFAULT_DET_MAX_SIDE, uprightContainerConfidence);
             List<OcrRead> reads;
             if (tierZeroSeedReads != null && i < tierZeroSeedReads.size() && !tierZeroSeedReads.get(i).isEmpty()) {
                 reads = new ArrayList<>(tierZeroSeedReads.get(i).size() + dbReads.size());
@@ -231,7 +245,7 @@ public final class TwoTierFrameScanner {
             if (img == null)
                 continue;
 
-            List<OcrRead> hiReads = engine.recognize(img, OcrEngine.HIGH_RES_DET_MAX_SIDE);
+            List<OcrRead> hiReads = engine.recognize(img, OcrEngine.HIGH_RES_DET_MAX_SIDE, uprightContainerConfidence);
             if (hiReads.isEmpty())
                 continue;
 

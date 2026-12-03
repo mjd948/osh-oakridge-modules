@@ -558,7 +558,8 @@ public final class OcrHelper implements AutoCloseable {
                 cfg.containerMinConfidence,
                 cfg.plateMinConfidence,
                 cfg.ignoreTopFraction,
-                cfg.ignoreBottomFraction);
+                cfg.ignoreBottomFraction,
+                cfg.uprightContainerConfidence);
     }
 
     /**

@@ -16,6 +16,8 @@
 package com.botts.impl.service.bucket;
 
 import com.botts.impl.service.bucket.util.UploadPolicy;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
@@ -228,9 +230,127 @@ public class BucketSecurityHardeningTest {
                 trustedCors.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
         assertEquals("true",
                 trustedCors.headers().firstValue("Access-Control-Allow-Credentials").orElse(""));
+        String exposeHeaders = trustedCors.headers().firstValue("Access-Control-Expose-Headers").orElse("");
+        assertTrue("CORS Access-Control-Expose-Headers must include Link", exposeHeaders.contains("Link"));
+        assertTrue(exposeHeaders.contains("X-OSCAR-Next-Cursor"));
 
         // Wildcard entries are stripped from BucketServlet allowlist
         assertTrue(BucketServlet.sanitizeAllowedCorsOrigins(List.of("*", "https://*.example.test", "")).isEmpty());
+
+        // --- Year-10 Safe Bucket Listing: high-cardinality internal buckets require ?prefix=... ---
+        HttpResponse<String> unscopedDaily = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles"))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals("Unscoped listing on high-cardinality dailyfiles bucket must return 400",
+                400, unscopedDaily.statusCode());
+        assertTrue(unscopedDaily.body().contains("prefix"));
+
+        // Seed 5 objects under dailyfiles/2026-12-01/ and paginate with ?prefix=...&limit=2&cursor=...
+        for (int i = 1; i <= 5; i++) {
+            HttpResponse<String> put = client.send(HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint + "/dailyfiles/2026-12-01/file-" + i + ".txt"))
+                    .header("Authorization", adminAuth)
+                    .header("Content-Type", "text/plain")
+                    .PUT(HttpRequest.BodyPublishers.ofString("row-" + i))
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertTrue(put.statusCode() == 200 || put.statusCode() == 201);
+        }
+
+        HttpResponse<String> page1 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles?prefix=2026-12-01/&limit=2"))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, page1.statusCode());
+        assertEquals("true", page1.headers().firstValue("X-OSCAR-Truncated").orElse(""));
+        assertEquals("2", page1.headers().firstValue("X-OSCAR-Limit").orElse(""));
+        String cursor1 = page1.headers().firstValue("X-OSCAR-Next-Cursor").orElse("");
+        assertEquals("2026-12-01/file-2.txt", cursor1);
+        String link1 = page1.headers().firstValue("Link").orElse("");
+        assertTrue("Truncated page must emit RFC 8288 Link rel=\"next\" header: " + link1,
+                link1.startsWith("<") && link1.endsWith(">; rel=\"next\""));
+        String link1Url = link1.substring(1, link1.indexOf('>'));
+        assertTrue(link1Url.contains("limit=2"));
+        assertTrue(link1Url.contains("cursor="));
+        assertTrue(link1Url.contains("prefix="));
+        assertFalse("Bare array Link URL must not set envelope=true", link1Url.contains("envelope=true"));
+        assertTrue(page1.body().trim().startsWith("["));
+        assertTrue(page1.body().contains("2026-12-01/file-1.txt"));
+        assertTrue(page1.body().contains("2026-12-01/file-2.txt"));
+        assertFalse(page1.body().contains("2026-12-01/file-3.txt"));
+
+        // Follow the RFC 8288 Link header URL directly for page 2
+        HttpResponse<String> page2 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(link1Url))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, page2.statusCode());
+        assertEquals("true", page2.headers().firstValue("X-OSCAR-Truncated").orElse(""));
+        String cursor2 = page2.headers().firstValue("X-OSCAR-Next-Cursor").orElse("");
+        assertEquals("2026-12-01/file-4.txt", cursor2);
+        assertTrue(page2.headers().firstValue("Link").isPresent());
+
+        HttpResponse<String> page3 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles?prefix=2026-12-01/&limit=2&cursor=" + cursor2))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, page3.statusCode());
+        assertEquals("false", page3.headers().firstValue("X-OSCAR-Truncated").orElse(""));
+        assertTrue(page3.headers().firstValue("X-OSCAR-Next-Cursor").isEmpty());
+        assertTrue("Final non-truncated page must omit Link header", page3.headers().firstValue("Link").isEmpty());
+        assertTrue(page3.body().contains("2026-12-01/file-5.txt"));
+
+        // Optional ?envelope=true pagination + invalid ?envelope=bogus -> 400
+        HttpResponse<String> bogusEnvelope = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles?prefix=2026-12-01/&limit=2&envelope=bogus"))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals("Invalid ?envelope=bogus must return 400", 400, bogusEnvelope.statusCode());
+
+        HttpResponse<String> envPage1 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles?prefix=2026-12-01/&limit=2&envelope=true"))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, envPage1.statusCode());
+        JsonObject envObj1 = JsonParser.parseString(envPage1.body()).getAsJsonObject();
+        assertEquals(2, envObj1.getAsJsonArray("items").size());
+        assertTrue(envObj1.get("truncated").getAsBoolean());
+        assertEquals(2, envObj1.get("limit").getAsInt());
+        assertEquals("2026-12-01/file-2.txt", envObj1.get("nextCursor").getAsString());
+        String envNextUrl1 = envObj1.get("nextUrl").getAsString();
+        assertTrue("Envelope nextUrl must preserve envelope=true", envNextUrl1.contains("envelope=true"));
+        assertEquals("<" + envNextUrl1 + ">; rel=\"next\"", envPage1.headers().firstValue("Link").orElse(""));
+
+        // Follow envelope nextUrl across pages 2 and 3
+        HttpResponse<String> envPage2 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(envNextUrl1))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, envPage2.statusCode());
+        JsonObject envObj2 = JsonParser.parseString(envPage2.body()).getAsJsonObject();
+        assertEquals(2, envObj2.getAsJsonArray("items").size());
+        assertTrue(envObj2.get("truncated").getAsBoolean());
+        String envNextUrl2 = envObj2.get("nextUrl").getAsString();
+
+        HttpResponse<String> envPage3 = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(envNextUrl2))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, envPage3.statusCode());
+        JsonObject envObj3 = JsonParser.parseString(envPage3.body()).getAsJsonObject();
+        assertEquals(1, envObj3.getAsJsonArray("items").size());
+        assertFalse(envObj3.get("truncated").getAsBoolean());
+        assertTrue(envObj3.get("nextCursor").isJsonNull());
+        assertTrue(envObj3.get("nextUrl").isJsonNull());
+        assertTrue(envPage3.headers().firstValue("Link").isEmpty());
+
+        // ?envelope=false preserves bare JSON array
+        HttpResponse<String> bareExplicit = client.send(HttpRequest.newBuilder()
+                .uri(URI.create(endpoint + "/dailyfiles?prefix=2026-12-01/&limit=2&envelope=false"))
+                .header("Authorization", opAuth)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, bareExplicit.statusCode());
+        assertTrue(bareExplicit.body().trim().startsWith("["));
     }
 
     private static String basic(String user, String pass) {

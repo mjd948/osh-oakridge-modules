@@ -102,7 +102,8 @@ public class BucketServlet extends HttpServlet {
             resp.addHeader("Vary", "Origin");
             resp.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE, PUT");
             resp.setHeader("Access-Control-Allow-Headers", "X-Requested-With, Content-Type, Accept, Authorization, Cache-Control, If-None-Match");
-            resp.setHeader("Access-Control-Expose-Headers", "ETag");
+            resp.setHeader("Access-Control-Expose-Headers",
+                    "ETag, Link, X-OSCAR-Object-Size, X-OSCAR-Truncated, X-OSCAR-Limit, X-OSCAR-Next-Cursor");
         }
     }
 

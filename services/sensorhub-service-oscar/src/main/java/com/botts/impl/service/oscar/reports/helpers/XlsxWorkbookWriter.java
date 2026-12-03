@@ -17,21 +17,34 @@ package com.botts.impl.service.oscar.reports.helpers;
 
 import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Dependency-free ECMA-376 OpenXML (.xlsx) workbook writer using standard JDK {@link ZipOutputStream}.
- * Produces strict, styled spreadsheets with frozen header rows, auto-filters, explicit column widths,
- * typed numeric cells, and inline-string cells that never evaluate untrusted strings as formulas.
+ * Dependency-free {@code O(1)}-heap streaming ECMA-376 OpenXML (.xlsx) workbook writer using
+ * standard JDK {@link ZipOutputStream}. Produces strict, styled spreadsheets with frozen header
+ * rows, auto-filters, explicit column widths, typed numeric cells, inline-string cells that never
+ * evaluate untrusted strings as formulas, and automatic continuation-sheet spilling when a logical
+ * sheet exceeds Excel's 1,048,576-row worksheet limit.
  */
 public final class XlsxWorkbookWriter {
+
+    public static final int MAX_EXCEL_ROWS = 1_048_576;
+    public static final int MAX_DATA_ROWS_PER_SHEET = MAX_EXCEL_ROWS - 1;
+
+    private static final int WORKSHEET_WRITER_BUFFER_CHARS = 32_768;
+    private static final int MAX_EXCEL_SHEET_NAME_LENGTH = 31;
 
     public enum CellKind {
         TEXT,
@@ -66,49 +79,416 @@ public final class XlsxWorkbookWriter {
 
     private static final int STYLE_HEADER = 1;
     private static final int STYLE_TEXT_EVEN = 2;
-    private static final int STYLE_INT_EVEN = 3;
-    private static final int STYLE_DEC_EVEN = 4;
+    private static final String STYLE_INT_EVEN = "3";
+    private static final String STYLE_DEC_EVEN = "4";
     private static final int STYLE_TEXT_ODD = 5;
-    private static final int STYLE_INT_ODD = 6;
-    private static final int STYLE_DEC_ODD = 7;
+    private static final String STYLE_INT_ODD = "6";
+    private static final String STYLE_DEC_ODD = "7";
 
     private XlsxWorkbookWriter() {}
+
+    /**
+     * Opens an {@code O(1)}-heap streaming OpenXML workbook targeting {@code out} with the
+     * standard Excel row limit ({@link #MAX_EXCEL_ROWS}).
+     */
+    public static StreamingWorkbook open(OutputStream out) throws IOException {
+        return open(out, MAX_EXCEL_ROWS);
+    }
+
+    /**
+     * Package-private overload with configurable {@code maxRowsPerSheet} for deterministic
+     * continuation-sheet spill unit tests.
+     */
+    static StreamingWorkbook open(OutputStream out, int maxRowsPerSheet) throws IOException {
+        Objects.requireNonNull(out, "OutputStream must not be null");
+        boolean sandboxMode = TrainingSandboxEnvironment.isSandboxMode();
+        int minRows = sandboxMode ? 3 : 2;
+        if (maxRowsPerSheet < minRows) {
+            throw new IllegalArgumentException(
+                    "maxRowsPerSheet must be at least " + minRows + " (got " + maxRowsPerSheet + ")");
+        }
+        return new StreamingWorkbook(out, maxRowsPerSheet, sandboxMode);
+    }
 
     public static void writeWorkbook(OutputStream out, List<SheetSpec> sheets) throws IOException {
         if (sheets == null || sheets.isEmpty()) {
             throw new IllegalArgumentException("At least one worksheet is required");
         }
-        List<SheetSpec> safeSheets = new ArrayList<>(sheets);
-        if (TrainingSandboxEnvironment.isSandboxMode() && !safeSheets.isEmpty()) {
-            SheetSpec first = safeSheets.get(0);
-            List<List<CellValue>> augRows = new ArrayList<>(first.rows().size() + 1);
-            List<CellValue> noticeRow = new ArrayList<>();
-            noticeRow.add(CellValue.text("SANDBOX WATERMARK"));
-            if (first.headers().size() > 1) {
-                noticeRow.add(CellValue.text(TrainingSandboxEnvironment.WATERMARK_BANNER));
-                for (int c = 2; c < first.headers().size(); c++) {
-                    noticeRow.add(CellValue.text(""));
+        try (StreamingWorkbook workbook = open(out)) {
+            for (SheetSpec sheet : sheets) {
+                workbook.writeSheet(sheet);
+            }
+        }
+    }
+
+    /**
+     * Streaming ECMA-376 OpenXML workbook that writes worksheet XML parts directly into the
+     * underlying {@link ZipOutputStream} as rows arrive, and emits OPC metadata
+     * ({@code styles.xml}, {@code workbook.xml}, relationships, {@code [Content_Types].xml}) on close.
+     */
+    public static final class StreamingWorkbook implements AutoCloseable {
+
+        private final OutputStream rawOut;
+        private final ZipOutputStream zip;
+        private final int maxRowsPerSheet;
+        private final boolean sandboxMode;
+        private final List<String> registeredSheetNames = new ArrayList<>();
+        private final Set<String> usedSheetNamesLower = new HashSet<>();
+        private StreamingSheet activeSheet;
+        private boolean closed;
+
+        private StreamingWorkbook(OutputStream rawOut, int maxRowsPerSheet, boolean sandboxMode) {
+            this.rawOut = rawOut;
+            this.zip = new ZipOutputStream(rawOut, StandardCharsets.UTF_8);
+            this.maxRowsPerSheet = maxRowsPerSheet;
+            this.sandboxMode = sandboxMode;
+        }
+
+        public StreamingSheet startSheet(
+                String name,
+                List<String> headers,
+                List<Double> columnWidths,
+                boolean autoFilter
+        ) throws IOException {
+            if (closed) {
+                throw new IllegalStateException("Workbook is already closed");
+            }
+            if (activeSheet != null && !activeSheet.isClosed()) {
+                throw new IllegalStateException("Previous worksheet must be closed before starting a new worksheet");
+            }
+            StreamingSheet sheet = new StreamingSheet(this, name, headers, columnWidths, autoFilter);
+            this.activeSheet = sheet;
+            sheet.openNextPart();
+            return sheet;
+        }
+
+        public void writeSheet(SheetSpec spec) throws IOException {
+            Objects.requireNonNull(spec, "SheetSpec must not be null");
+            try (StreamingSheet sheet = startSheet(spec.name(), spec.headers(), spec.columnWidths(), spec.autoFilter())) {
+                List<List<CellValue>> rows = spec.rows();
+                if (rows != null) {
+                    for (List<CellValue> row : rows) {
+                        sheet.writeRow(row);
+                    }
                 }
             }
-            augRows.add(noticeRow);
-            augRows.addAll(first.rows());
-            safeSheets.set(0, new SheetSpec(
-                    first.name(),
-                    first.headers(),
-                    first.columnWidths(),
-                    augRows,
-                    first.autoFilter()));
         }
-        try (ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
-            writeEntry(zip, "[Content_Types].xml", buildContentTypesXml(safeSheets.size()));
-            writeEntry(zip, "_rels/.rels", buildRootRelsXml());
-            writeEntry(zip, "xl/workbook.xml", buildWorkbookXml(safeSheets));
-            writeEntry(zip, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(safeSheets.size()));
-            writeEntry(zip, "xl/styles.xml", buildStylesXml());
-            for (int i = 0; i < safeSheets.size(); i++) {
-                writeEntry(zip, "xl/worksheets/sheet" + (i + 1) + ".xml", buildWorksheetXml(safeSheets.get(i)));
+
+        public int getTotalSheetPartCount() {
+            return registeredSheetNames.size();
+        }
+
+        public List<String> getSheetNames() {
+            return List.copyOf(registeredSheetNames);
+        }
+
+        int registerSheetPart(String rawBaseName, int partNumber) {
+            int fallbackIndex = registeredSheetNames.size() + 1;
+            String cleanBase = sanitizeBaseSheetName(rawBaseName, fallbackIndex);
+            String candidate = (partNumber <= 1)
+                    ? trimSheetNameToLength(cleanBase, MAX_EXCEL_SHEET_NAME_LENGTH, fallbackIndex)
+                    : formatSheetNameWithSuffix(cleanBase, " (" + partNumber + ")", fallbackIndex);
+
+            String chosen = candidate;
+            if (!usedSheetNamesLower.add(chosen.toLowerCase(Locale.ROOT))) {
+                int suffix = Math.max(2, partNumber + 1);
+                while (true) {
+                    String alt = formatSheetNameWithSuffix(cleanBase, " (" + suffix + ")", fallbackIndex);
+                    if (usedSheetNamesLower.add(alt.toLowerCase(Locale.ROOT))) {
+                        chosen = alt;
+                        break;
+                    }
+                    suffix++;
+                }
             }
-            zip.finish();
+            registeredSheetNames.add(chosen);
+            return registeredSheetNames.size();
+        }
+
+        void clearActiveSheet(StreamingSheet sheet) {
+            if (this.activeSheet == sheet) {
+                this.activeSheet = null;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            IOException primaryError = null;
+            if (activeSheet != null && !activeSheet.isClosed()) {
+                try {
+                    activeSheet.close();
+                } catch (IOException e) {
+                    primaryError = e;
+                }
+            }
+            try {
+                if (!registeredSheetNames.isEmpty()) {
+                    writeEntry(zip, "xl/styles.xml", buildStylesXml());
+                    writeEntry(zip, "xl/workbook.xml", buildWorkbookXml(registeredSheetNames));
+                    writeEntry(zip, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(registeredSheetNames.size()));
+                    writeEntry(zip, "_rels/.rels", buildRootRelsXml());
+                    writeEntry(zip, "[Content_Types].xml", buildContentTypesXml(registeredSheetNames.size()));
+                    zip.finish();
+                }
+            } catch (IOException e) {
+                if (primaryError == null) {
+                    primaryError = e;
+                } else {
+                    primaryError.addSuppressed(e);
+                }
+            } finally {
+                try {
+                    if (!registeredSheetNames.isEmpty()) {
+                        zip.close();
+                    } else {
+                        rawOut.close();
+                    }
+                } catch (IOException e) {
+                    if (primaryError == null) {
+                        primaryError = e;
+                    } else {
+                        primaryError.addSuppressed(e);
+                    }
+                }
+            }
+            if (primaryError != null) {
+                throw primaryError;
+            }
+        }
+    }
+
+    /**
+     * Streaming logical worksheet backed by one or more physical {@code xl/worksheets/sheetN.xml}
+     * ZIP entries. Automatically spills onto deduplicated continuation sheets whenever
+     * {@code currentExcelRow >= maxRowsPerSheet}, repeating the frozen header row and (in Training
+     * Sandbox mode) the sandbox watermark row.
+     */
+    public static final class StreamingSheet implements AutoCloseable {
+
+        private final StreamingWorkbook workbook;
+        private final String baseName;
+        private final List<String> headers;
+        private final List<Double> columnWidths;
+        private final boolean autoFilter;
+        private final String[] precomputedColNames;
+        private final String lastColRef;
+
+        private BufferedWriter writer;
+        private int currentExcelRow;
+        private int partDataRowIndex;
+        private long dataRowCount;
+        private int sheetPartCount;
+        private boolean closed;
+
+        private StreamingSheet(
+                StreamingWorkbook workbook,
+                String baseName,
+                List<String> headers,
+                List<Double> columnWidths,
+                boolean autoFilter
+        ) {
+            this.workbook = workbook;
+            this.baseName = baseName;
+            this.headers = headers != null ? List.copyOf(headers) : List.of();
+            this.columnWidths = columnWidths != null ? List.copyOf(columnWidths) : List.of();
+            this.autoFilter = autoFilter;
+
+            int colCount = Math.max(1, this.headers.size());
+            this.precomputedColNames = new String[colCount];
+            for (int c = 0; c < colCount; c++) {
+                this.precomputedColNames[c] = columnName(c);
+            }
+            this.lastColRef = this.precomputedColNames[colCount - 1];
+        }
+
+        private void openNextPart() throws IOException {
+            sheetPartCount++;
+            int globalPartIndex = workbook.registerSheetPart(baseName, sheetPartCount);
+            ZipEntry entry = new ZipEntry("xl/worksheets/sheet" + globalPartIndex + ".xml");
+            workbook.zip.putNextEntry(entry);
+            // Do NOT close this writer; closing it would close the underlying ZipOutputStream.
+            writer = new BufferedWriter(
+                    new OutputStreamWriter(workbook.zip, StandardCharsets.UTF_8),
+                    WORKSHEET_WRITER_BUFFER_CHARS
+            );
+
+            // Optional <dimension> element omitted per ECMA-376 §18.3.1.99 for O(1)-heap streaming.
+            writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+            writer.write("<sheetViews><sheetView workbookViewId=\"0\">");
+            writer.write("<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>");
+            writer.write("</sheetView></sheetViews>");
+            writer.write("<sheetFormatPr defaultRowHeight=\"16\"/>");
+
+            if (!headers.isEmpty()) {
+                writer.write("<cols>");
+                for (int c = 0; c < headers.size(); c++) {
+                    double w = (c < columnWidths.size() && columnWidths.get(c) != null && columnWidths.get(c) > 4.0)
+                            ? columnWidths.get(c)
+                            : 18.0;
+                    String colIndexStr = Integer.toString(c + 1);
+                    writer.write("<col min=\"");
+                    writer.write(colIndexStr);
+                    writer.write("\" max=\"");
+                    writer.write(colIndexStr);
+                    writer.write("\" width=\"");
+                    writer.write(String.format(Locale.US, "%.1f", w));
+                    writer.write("\" customWidth=\"1\"/>");
+                }
+                writer.write("</cols>");
+            }
+
+            writer.write("<sheetData>");
+
+            // Row 1: Frozen Header
+            writer.write("<row r=\"1\" ht=\"22\" customHeight=\"1\">");
+            for (int c = 0; c < headers.size(); c++) {
+                writeInlineStrCell(writer, columnRef(c), 1, STYLE_HEADER, headers.get(c));
+            }
+            writer.write("</row>");
+
+            currentExcelRow = 1;
+            partDataRowIndex = 0;
+
+            if (workbook.sandboxMode) {
+                writeSandboxWatermarkRow();
+            }
+        }
+
+        private void writeSandboxWatermarkRow() throws IOException {
+            int colCount = Math.max(1, headers.size());
+            List<CellValue> noticeRow = new ArrayList<>(colCount);
+            if (colCount > 1) {
+                noticeRow.add(CellValue.text("SANDBOX WATERMARK"));
+                noticeRow.add(CellValue.text(TrainingSandboxEnvironment.WATERMARK_BANNER));
+                for (int c = 2; c < colCount; c++) {
+                    noticeRow.add(CellValue.text(""));
+                }
+            } else {
+                noticeRow.add(CellValue.text("SANDBOX WATERMARK: " + TrainingSandboxEnvironment.WATERMARK_BANNER));
+            }
+            writeRawRow(noticeRow);
+        }
+
+        public void writeRow(List<CellValue> rowCells) throws IOException {
+            if (closed) {
+                throw new IllegalStateException("Worksheet is already closed");
+            }
+            if (currentExcelRow >= workbook.maxRowsPerSheet) {
+                finishCurrentPart();
+                openNextPart();
+            }
+            writeRawRow(rowCells);
+            dataRowCount++;
+        }
+
+        private void writeRawRow(List<CellValue> rowCells) throws IOException {
+            int excelRow = ++currentExcelRow;
+            boolean zebra = (partDataRowIndex++ % 2 == 1);
+            String rowNumStr = Integer.toString(excelRow);
+
+            writer.write("<row r=\"");
+            writer.write(rowNumStr);
+            writer.write("\">");
+            if (rowCells != null) {
+                int cellCount = rowCells.size();
+                for (int c = 0; c < cellCount; c++) {
+                    CellValue val = rowCells.get(c);
+                    if (val == null) {
+                        continue;
+                    }
+                    String colRef = columnRef(c);
+                    switch (val.kind()) {
+                        case INTEGER -> {
+                            writer.write("<c r=\"");
+                            writer.write(colRef);
+                            writer.write(rowNumStr);
+                            writer.write("\" s=\"");
+                            writer.write(zebra ? STYLE_INT_ODD : STYLE_INT_EVEN);
+                            writer.write("\"><v>");
+                            writer.write(Long.toString(Math.round(val.numericValue())));
+                            writer.write("</v></c>");
+                        }
+                        case DECIMAL -> {
+                            if (Double.isFinite(val.numericValue())) {
+                                writer.write("<c r=\"");
+                                writer.write(colRef);
+                                writer.write(rowNumStr);
+                                writer.write("\" s=\"");
+                                writer.write(zebra ? STYLE_DEC_ODD : STYLE_DEC_EVEN);
+                                writer.write("\"><v>");
+                                writer.write(String.format(Locale.US, "%.2f", val.numericValue()));
+                                writer.write("</v></c>");
+                            } else {
+                                writeInlineStrCell(writer, colRef, excelRow, zebra ? STYLE_TEXT_ODD : STYLE_TEXT_EVEN, "-");
+                            }
+                        }
+                        case TEXT -> writeInlineStrCell(
+                                writer,
+                                colRef,
+                                excelRow,
+                                zebra ? STYLE_TEXT_ODD : STYLE_TEXT_EVEN,
+                                guardSpreadsheetFormulaPrefix(val.textValue())
+                        );
+                    }
+                }
+            }
+            writer.write("</row>");
+        }
+
+        private String columnRef(int zeroBasedCol) {
+            return zeroBasedCol < precomputedColNames.length
+                    ? precomputedColNames[zeroBasedCol]
+                    : columnName(zeroBasedCol);
+        }
+
+        private void finishCurrentPart() throws IOException {
+            if (writer == null) {
+                return;
+            }
+            try {
+                writer.write("</sheetData>");
+                if (autoFilter && !headers.isEmpty()) {
+                    writer.write("<autoFilter ref=\"A1:");
+                    writer.write(lastColRef);
+                    writer.write(Integer.toString(currentExcelRow));
+                    writer.write("\"/>");
+                }
+                writer.write("</worksheet>");
+                writer.flush();
+                workbook.zip.closeEntry();
+            } finally {
+                writer = null;
+            }
+        }
+
+        public long getDataRowCount() {
+            return dataRowCount;
+        }
+
+        public int getSheetPartCount() {
+            return sheetPartCount;
+        }
+
+        public boolean isClosed() {
+            return closed;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            try {
+                finishCurrentPart();
+            } finally {
+                workbook.clearActiveSheet(this);
+            }
         }
     }
 
@@ -142,15 +522,14 @@ public final class XlsxWorkbookWriter {
                 + "</Relationships>";
     }
 
-    private static String buildWorkbookXml(List<SheetSpec> sheets) {
+    private static String buildWorkbookXml(List<String> sheetNames) {
         StringBuilder sb = new StringBuilder(512);
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
           .append("<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" ")
           .append("xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">")
           .append("<sheets>");
-        for (int i = 0; i < sheets.size(); i++) {
-            String safeName = sanitizeSheetName(sheets.get(i).name(), i + 1);
-            sb.append("<sheet name=\"").append(escapeXmlAttr(safeName))
+        for (int i = 0; i < sheetNames.size(); i++) {
+            sb.append("<sheet name=\"").append(escapeXmlAttr(sheetNames.get(i)))
               .append("\" sheetId=\"").append(i + 1)
               .append("\" r:id=\"rId").append(i + 1).append("\"/>");
         }
@@ -224,99 +603,92 @@ public final class XlsxWorkbookWriter {
                 + "</styleSheet>";
     }
 
-    private static String buildWorksheetXml(SheetSpec sheet) {
-        List<String> headers = sheet.headers() != null ? sheet.headers() : List.of();
-        List<List<CellValue>> rows = sheet.rows() != null ? sheet.rows() : List.of();
-        int colCount = Math.max(1, headers.size());
-        int totalRows = 1 + rows.size();
-        String lastColRef = columnName(colCount - 1);
-
-        StringBuilder sb = new StringBuilder(Math.max(2048, totalRows * colCount * 48));
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
-          .append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
-          .append("<dimension ref=\"A1:").append(lastColRef).append(totalRows).append("\"/>")
-          .append("<sheetViews><sheetView workbookViewId=\"0\">")
-          .append("<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>")
-          .append("</sheetView></sheetViews>")
-          .append("<sheetFormatPr defaultRowHeight=\"16\"/>");
-
-        if (!headers.isEmpty()) {
-            sb.append("<cols>");
-            List<Double> widths = sheet.columnWidths();
-            for (int c = 0; c < headers.size(); c++) {
-                double w = (widths != null && c < widths.size() && widths.get(c) != null && widths.get(c) > 4.0)
-                        ? widths.get(c)
-                        : 18.0;
-                sb.append("<col min=\"").append(c + 1)
-                  .append("\" max=\"").append(c + 1)
-                  .append("\" width=\"").append(String.format(Locale.US, "%.1f", w))
-                  .append("\" customWidth=\"1\"/>");
-            }
-            sb.append("</cols>");
+    private static void writeInlineStrCell(
+            BufferedWriter writer,
+            String colRef,
+            int excelRow,
+            int styleIdx,
+            String rawText
+    ) throws IOException {
+        boolean preserveSpace = needsXmlSpacePreserve(rawText);
+        writer.write("<c r=\"");
+        writer.write(colRef);
+        writer.write(Integer.toString(excelRow));
+        writer.write("\" s=\"");
+        writer.write(Integer.toString(styleIdx));
+        writer.write("\" t=\"inlineStr\"><is>");
+        if (preserveSpace) {
+            writer.write("<t xml:space=\"preserve\">");
+        } else {
+            writer.write("<t>");
         }
-
-        sb.append("<sheetData>");
-
-        // Row 1: Header
-        sb.append("<row r=\"1\" ht=\"22\" customHeight=\"1\">");
-        for (int c = 0; c < headers.size(); c++) {
-            String cellRef = columnName(c) + "1";
-            appendInlineStrCell(sb, cellRef, STYLE_HEADER, headers.get(c));
-        }
-        sb.append("</row>");
-
-        // Data rows
-        for (int r = 0; r < rows.size(); r++) {
-            int excelRow = r + 2;
-            boolean zebra = (r % 2 == 1);
-            List<CellValue> rowCells = rows.get(r);
-            sb.append("<row r=\"").append(excelRow).append("\">");
-            if (rowCells != null) {
-                for (int c = 0; c < rowCells.size(); c++) {
-                    CellValue val = rowCells.get(c);
-                    if (val == null) {
-                        continue;
-                    }
-                    String cellRef = columnName(c) + excelRow;
-                    switch (val.kind()) {
-                        case INTEGER -> sb.append("<c r=\"").append(cellRef)
-                                .append("\" s=\"").append(zebra ? STYLE_INT_ODD : STYLE_INT_EVEN)
-                                .append("\"><v>").append(Math.round(val.numericValue())).append("</v></c>");
-                        case DECIMAL -> sb.append("<c r=\"").append(cellRef)
-                                .append("\" s=\"").append(zebra ? STYLE_DEC_ODD : STYLE_DEC_EVEN)
-                                .append("\"><v>").append(String.format(Locale.US, "%.2f", val.numericValue())).append("</v></c>");
-                        case TEXT -> appendInlineStrCell(
-                                sb,
-                                cellRef,
-                                zebra ? STYLE_TEXT_ODD : STYLE_TEXT_EVEN,
-                                guardSpreadsheetFormulaPrefix(val.textValue())
-                        );
-                    }
-                }
-            }
-            sb.append("</row>");
-        }
-
-        sb.append("</sheetData>");
-        if (sheet.autoFilter() && !headers.isEmpty()) {
-            sb.append("<autoFilter ref=\"A1:").append(lastColRef).append(totalRows).append("\"/>");
-        }
-        sb.append("</worksheet>");
-        return sb.toString();
+        writeEscapedXmlText(writer, rawText);
+        writer.write("</t></is></c>");
     }
 
-    private static void appendInlineStrCell(StringBuilder sb, String cellRef, int styleIdx, String rawText) {
-        String safe = escapeXmlText(rawText);
-        boolean preserveSpace = !safe.isEmpty() && (Character.isWhitespace(safe.charAt(0))
-                || Character.isWhitespace(safe.charAt(safe.length() - 1))
-                || safe.indexOf('\n') >= 0);
-        sb.append("<c r=\"").append(cellRef).append("\" s=\"").append(styleIdx).append("\" t=\"inlineStr\"><is>");
-        if (preserveSpace) {
-            sb.append("<t xml:space=\"preserve\">").append(safe).append("</t>");
-        } else {
-            sb.append("<t>").append(safe).append("</t>");
+    private static boolean needsXmlSpacePreserve(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return false;
         }
-        sb.append("</is></c>");
+        int len = raw.length();
+        char firstValid = 0;
+        char lastValid = 0;
+        boolean sawValid = false;
+        for (int i = 0; i < len; i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\r' || ch == '\n') {
+                return true;
+            }
+            if (isValidXmlBmpChar(ch)) {
+                if (!sawValid) {
+                    firstValid = ch;
+                    sawValid = true;
+                }
+                lastValid = ch;
+            } else if (Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(raw.charAt(i + 1))) {
+                if (!sawValid) {
+                    firstValid = ch;
+                    sawValid = true;
+                }
+                lastValid = raw.charAt(i + 1);
+                i++;
+            }
+        }
+        return sawValid && (Character.isWhitespace(firstValid) || Character.isWhitespace(lastValid));
+    }
+
+    private static void writeEscapedXmlText(BufferedWriter writer, String raw) throws IOException {
+        if (raw == null || raw.isEmpty()) {
+            return;
+        }
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char ch = raw.charAt(i);
+            if (ch == '&') {
+                writer.write("&amp;");
+            } else if (ch == '<') {
+                writer.write("&lt;");
+            } else if (ch == '>') {
+                writer.write("&gt;");
+            } else if (ch == '\r') {
+                // Normalize CR/CRLF to LF inside worksheet text
+                if (i + 1 < len && raw.charAt(i + 1) == '\n') {
+                    continue;
+                }
+                writer.write('\n');
+            } else if (isValidXmlBmpChar(ch)) {
+                writer.write(ch);
+            } else if (Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(raw.charAt(i + 1))) {
+                writer.write(ch);
+                writer.write(raw.charAt(++i));
+            }
+        }
+    }
+
+    private static boolean isValidXmlBmpChar(char ch) {
+        return ch == '\t' || ch == '\n'
+                || (ch >= 0x20 && ch <= 0xD7FF)
+                || (ch >= 0xE000 && ch <= 0xFFFD);
     }
 
     /**
@@ -378,15 +750,44 @@ public final class XlsxWorkbookWriter {
         return name.toString();
     }
 
-    private static String sanitizeSheetName(String raw, int fallbackIndex) {
+    private static String sanitizeBaseSheetName(String raw, int fallbackIndex) {
         if (raw == null || raw.isBlank()) {
             return "Sheet" + fallbackIndex;
         }
         String cleaned = raw.replaceAll("[\\\\/*?:\\[\\]]", " ").trim();
-        if (cleaned.isEmpty()) {
-            return "Sheet" + fallbackIndex;
+        cleaned = stripLeadingAndTrailingQuotes(cleaned);
+        return cleaned.isEmpty() ? ("Sheet" + fallbackIndex) : cleaned;
+    }
+
+    private static String trimSheetNameToLength(String cleanBase, int maxLen, int fallbackIndex) {
+        String trimmed = cleanBase.length() > maxLen ? cleanBase.substring(0, maxLen).trim() : cleanBase;
+        trimmed = stripLeadingAndTrailingQuotes(trimmed);
+        return trimmed.isEmpty() ? ("Sheet" + fallbackIndex) : trimmed;
+    }
+
+    private static String formatSheetNameWithSuffix(String cleanBase, String suffix, int fallbackIndex) {
+        int maxBaseLen = Math.max(1, MAX_EXCEL_SHEET_NAME_LENGTH - suffix.length());
+        String base = cleanBase.length() > maxBaseLen ? cleanBase.substring(0, maxBaseLen).trim() : cleanBase;
+        base = stripLeadingAndTrailingQuotes(base);
+        if (base.isEmpty()) {
+            base = "Sheet" + fallbackIndex;
+            if (base.length() > maxBaseLen) {
+                base = base.substring(0, maxBaseLen);
+            }
         }
-        return cleaned.length() > 31 ? cleaned.substring(0, 31).trim() : cleaned;
+        return base + suffix;
+    }
+
+    private static String stripLeadingAndTrailingQuotes(String s) {
+        int start = 0;
+        int end = s.length();
+        while (start < end && (s.charAt(start) == '\'' || Character.isWhitespace(s.charAt(start)))) {
+            start++;
+        }
+        while (end > start && (s.charAt(end - 1) == '\'' || Character.isWhitespace(s.charAt(end - 1)))) {
+            end--;
+        }
+        return s.substring(start, end);
     }
 
     private static String escapeXmlAttr(String raw) {
@@ -398,7 +799,8 @@ public final class XlsxWorkbookWriter {
             return "";
         }
         StringBuilder out = new StringBuilder(raw.length() + 16);
-        for (int i = 0; i < raw.length(); i++) {
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
             char ch = raw.charAt(i);
             if (ch == '&') {
                 out.append("&amp;");
@@ -407,13 +809,14 @@ public final class XlsxWorkbookWriter {
             } else if (ch == '>') {
                 out.append("&gt;");
             } else if (ch == '\r') {
-                // Normalize CR/CRLF to LF inside worksheet text
-                if (i + 1 < raw.length() && raw.charAt(i + 1) == '\n') {
+                if (i + 1 < len && raw.charAt(i + 1) == '\n') {
                     continue;
                 }
                 out.append('\n');
-            } else if (ch == '\t' || ch == '\n' || (ch >= 0x20 && ch <= 0xD7FF) || (ch >= 0xE000 && ch <= 0xFFFD)) {
+            } else if (isValidXmlBmpChar(ch)) {
                 out.append(ch);
+            } else if (Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(raw.charAt(i + 1))) {
+                out.append(ch).append(raw.charAt(++i));
             }
         }
         return out.toString();

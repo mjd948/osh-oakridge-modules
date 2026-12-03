@@ -42,6 +42,9 @@ import java.util.Objects;
  *       needed for client OS/browser HTTPS trust (extracting the Root CA when a
  *       CA-signed chain is configured, or the leaf certificate otherwise; pass
  *       {@code ?scope=chain} for the full public PEM chain).</li>
+ *   <li>{@code GET /ups-status}: returns host UPS power, battery, freshness, and
+ *       graceful-shutdown policy telemetry from the read-only host status snapshot
+ *       (never returns HTTP 500 when UPS monitoring is unconfigured).</li>
  * </ul>
  */
 public final class SystemDiagnosticsServlet extends HttpServlet {
@@ -53,23 +56,40 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
 
     private final ISensorHub hub;
     private final GatewayTlsCertInspector tlsInspector;
+    private final UpsStatusInspector upsInspector;
     private final Logger logger;
 
     public SystemDiagnosticsServlet(Logger logger) {
-        this(null, new GatewayTlsCertInspector(), logger);
+        this(null, new GatewayTlsCertInspector(), new UpsStatusInspector(), logger);
     }
 
     public SystemDiagnosticsServlet(ISensorHub hub, Logger logger) {
-        this(hub, new GatewayTlsCertInspector(), logger);
+        this(hub, new GatewayTlsCertInspector(), new UpsStatusInspector(), logger);
     }
 
     public SystemDiagnosticsServlet(GatewayTlsCertInspector tlsInspector, Logger logger) {
-        this(null, tlsInspector, logger);
+        this(null, tlsInspector, new UpsStatusInspector(), logger);
     }
 
     public SystemDiagnosticsServlet(ISensorHub hub, GatewayTlsCertInspector tlsInspector, Logger logger) {
+        this(hub, tlsInspector, new UpsStatusInspector(), logger);
+    }
+
+    public SystemDiagnosticsServlet(
+            GatewayTlsCertInspector tlsInspector,
+            UpsStatusInspector upsInspector,
+            Logger logger) {
+        this(null, tlsInspector, upsInspector, logger);
+    }
+
+    public SystemDiagnosticsServlet(
+            ISensorHub hub,
+            GatewayTlsCertInspector tlsInspector,
+            UpsStatusInspector upsInspector,
+            Logger logger) {
         this.hub = hub;
         this.tlsInspector = Objects.requireNonNull(tlsInspector, "tlsInspector");
+        this.upsInspector = Objects.requireNonNull(upsInspector, "upsInspector");
         this.logger = logger;
     }
 
@@ -87,6 +107,11 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
         String sub = normalizeSubpath(req);
         if ("/tls-status".equals(sub)) {
             GatewayTlsCertInspector.GatewayTlsStatus status = tlsInspector.inspect();
+            sendJson(resp, HttpServletResponse.SC_OK, status.toMap());
+            return;
+        }
+        if ("/ups-status".equals(sub)) {
+            UpsStatusInspector.UpsStatus status = upsInspector.inspect();
             sendJson(resp, HttpServletResponse.SC_OK, status.toMap());
             return;
         }

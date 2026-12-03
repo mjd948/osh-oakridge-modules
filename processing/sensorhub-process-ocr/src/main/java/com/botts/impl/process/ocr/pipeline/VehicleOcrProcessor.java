@@ -467,7 +467,8 @@ public class VehicleOcrProcessor implements AutoCloseable {
                         && state.job.settings().readContainerIds()
                         && !governor.isElevatedLoad()
                         && (workQueue == null || workQueue.size() < 4),
-                ecoMode);
+                ecoMode,
+                state.job.settings().uprightContainerConfidence());
 
         if (closed.get() || !state.isActive() || frameInputs.isEmpty())
             return;
@@ -584,7 +585,7 @@ public class VehicleOcrProcessor implements AutoCloseable {
                 return List.of();
             String encodedEvent = URLEncoder.encode(occupancyObsId, StandardCharsets.UTF_8);
             String prefix = RETAINED_EVENTS_PREFIX + encodedEvent + "/";
-            List<String> keys = bucketStore.listObjects(VIDEO_BUCKET, prefix);
+            List<String> keys = bucketStore.listObjects(VIDEO_BUCKET, prefix, "", 256);
             if (keys == null || keys.isEmpty())
                 return List.of();
 

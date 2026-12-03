@@ -232,6 +232,78 @@ class VehicleOcrProcessorTest {
     }
 
     @Test
+    void pruneOldestUsesDateSubPrefixesAndBoundedPagesWithoutFullBucketListing() throws Exception {
+        AtomicInteger subPrefixCalls = new AtomicInteger();
+        AtomicInteger pageCalls = new AtomicInteger();
+        InMemoryBucketStore store = new InMemoryBucketStore() {
+            @Override
+            public List<String> listObjects(String bucketName) {
+                throw new AssertionError("EvidenceWriter.pruneOldestIfNeeded must never call full-bucket listObjects(bucket)");
+            }
+
+            @Override
+            public List<String> listObjects(String bucketName, String prefix) {
+                throw new AssertionError("EvidenceWriter.pruneOldestIfNeeded must use listObjectsPage instead of unbounded listObjects(bucket, prefix)");
+            }
+
+            @Override
+            public List<String> listSubPrefixes(String bucketName, String keyPrefix) {
+                subPrefixCalls.incrementAndGet();
+                String prefix = keyPrefix == null ? "" : keyPrefix;
+                return bucketsKeySet(bucketName).stream()
+                        .filter(k -> k.startsWith(prefix))
+                        .map(k -> {
+                            int slash = k.indexOf('/', prefix.length());
+                            return slash >= 0 ? k.substring(0, slash + 1) : null;
+                        })
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .sorted()
+                        .toList();
+            }
+
+            @Override
+            public ObjectListingPage listObjectsPage(
+                    String bucketName, String keyPrefix, String keySuffix, String afterKey, int limit) {
+                pageCalls.incrementAndGet();
+                String prefix = keyPrefix == null ? "" : keyPrefix;
+                String suffix = keySuffix == null ? "" : keySuffix;
+                String cursor = afterKey == null ? "" : afterKey;
+                List<String> matching = bucketsKeySet(bucketName).stream()
+                        .filter(k -> k.startsWith(prefix) && k.endsWith(suffix) && k.compareTo(cursor) > 0)
+                        .sorted()
+                        .toList();
+                int effLimit = Math.max(1, limit);
+                boolean truncated = matching.size() > effLimit;
+                List<String> pageKeys = truncated ? matching.subList(0, effLimit) : matching;
+                String next = truncated && !pageKeys.isEmpty() ? pageKeys.get(pageKeys.size() - 1) : null;
+                return new ObjectListingPage(pageKeys, truncated, next);
+            }
+        };
+
+        EvidenceWriter writer = new EvidenceWriter(store, 10);
+        BufferedImage img = new BufferedImage(160, 96, BufferedImage.TYPE_3BYTE_BGR);
+        List<String> writtenKeys = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            String rel = writer.writeCrop(
+                    img,
+                    new Rectangle(12, 12, 64, 32),
+                    Instant.parse("2026-10-01T00:00:00Z").plusSeconds(i * 86_400L));
+            assertFalse(rel.isBlank());
+            writtenKeys.add(rel.substring("ocr/".length()));
+        }
+
+        writer.pruneOldestIfNeeded();
+
+        assertTrue(subPrefixCalls.get() >= 1, "Expected date-partition listSubPrefixes call");
+        assertTrue(pageCalls.get() >= 24, "Expected bounded per-day listObjectsPage calls");
+        List<String> remaining = store.bucketsKeySet("ocr").stream().sorted().toList();
+        assertEquals(10, remaining.size());
+        // Oldest 14 days pruned, newest 10 days (2026-10-15 .. 2026-10-24) retained
+        assertEquals(writtenKeys.subList(14, 24), remaining);
+    }
+
+    @Test
     void defaultEvidenceWriterPerformsUnboundedWritesWithoutBucketListingAndRoundTripsObsId() throws Exception {
         InMemoryBucketStore store = new InMemoryBucketStore();
         EvidenceWriter writer = new EvidenceWriter(store);
@@ -375,8 +447,12 @@ class VehicleOcrProcessorTest {
                 });
     }
 
-    private static final class InMemoryBucketStore implements IBucketStore {
+    private static class InMemoryBucketStore implements IBucketStore {
         private final Map<String, Map<String, byte[]>> buckets = new ConcurrentHashMap<>();
+
+        List<String> bucketsKeySet(String bucket) {
+            return new ArrayList<>(buckets.getOrDefault(bucket, Map.of()).keySet());
+        }
 
         void putBytes(String bucket, String key, byte[] data) {
             buckets.computeIfAbsent(bucket, k -> new ConcurrentHashMap<>()).put(key, data);

@@ -23,6 +23,8 @@ import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator;
 import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
 import com.botts.impl.service.oscar.reports.helpers.TableGenerator;
+import com.botts.impl.service.oscar.reports.helpers.TableGenerator.Align;
+import com.botts.impl.service.oscar.reports.helpers.TableGenerator.ColumnSpec;
 import com.botts.impl.service.oscar.reports.helpers.Utils;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter.CellValue;
@@ -44,6 +46,9 @@ import java.util.Locale;
 import java.util.Map;
 
 public class EventReport extends Report {
+
+    public static final int PDF_CHART_MONTHLY_ROLLUP_THRESHOLD_DAYS = 90;
+    public static final int PDF_TABLE_MONTHLY_ROLLUP_THRESHOLD_DAYS = 366;
 
     private final EventReportType eventType;
     private final String laneUIDs;
@@ -89,7 +94,8 @@ public class EventReport extends Report {
         }
 
         boolean includeUpSet = (eventType == EventReportType.ALARMS || eventType == EventReportType.ALARMS_OCCUPANCIES)
-                && format != ReportFormat.CSV;
+                && format != ReportFormat.CSV
+                && totals.totalAlarms() > 0L;
         ReportDataAggregator.UpSetCoOccurrenceData upSetData = includeUpSet
                 ? ReportDataAggregator.aggregateUpSetCoOccurrence(
                         module,
@@ -469,34 +475,38 @@ public class EventReport extends Report {
                 )
         ));
 
-        List<String> dates = new ArrayList<>(dailyMetrics.keySet());
-        List<Long> gammaVals = new ArrayList<>(dates.size());
-        List<Long> gnVals = new ArrayList<>(dates.size());
-        List<Long> neutronVals = new ArrayList<>(dates.size());
-        List<Long> emlVals = new ArrayList<>(dates.size());
-        List<Long> occVals = new ArrayList<>(dates.size());
-        Map<String, Map<String, String>> tableByDate = new LinkedHashMap<>();
+        boolean rollUpChart = dailyMetrics.size() > PDF_CHART_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        boolean rollUpTable = dailyMetrics.size() > PDF_TABLE_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        Map<String, ReportDataAggregator.ObservationMetrics> monthlyMetrics =
+                (rollUpChart || rollUpTable) ? rollUpToUtcMonths(dailyMetrics) : null;
+        Map<String, ReportDataAggregator.ObservationMetrics> chartMetrics =
+                rollUpChart ? monthlyMetrics : dailyMetrics;
+        Map<String, ReportDataAggregator.ObservationMetrics> tableMetrics =
+                rollUpTable ? monthlyMetrics : dailyMetrics;
 
-        for (String date : dates) {
-            ReportDataAggregator.ObservationMetrics m = dailyMetrics.get(date);
+        List<String> chartKeys = new ArrayList<>(chartMetrics.keySet());
+        List<Long> gammaVals = new ArrayList<>(chartKeys.size());
+        List<Long> gnVals = new ArrayList<>(chartKeys.size());
+        List<Long> neutronVals = new ArrayList<>(chartKeys.size());
+        List<Long> emlVals = new ArrayList<>(chartKeys.size());
+        List<Long> occVals = new ArrayList<>(chartKeys.size());
+
+        for (String key : chartKeys) {
+            ReportDataAggregator.ObservationMetrics m = chartMetrics.get(key);
             gammaVals.add(m.gammaAlarm);
             gnVals.add(m.gammaNeutronAlarm);
             neutronVals.add(m.neutronAlarm);
             emlVals.add(m.emlSuppressed);
             occVals.add(m.totalOccupancies);
-
-            Map<String, String> row = new LinkedHashMap<>();
-            row.put("Gamma", String.valueOf(m.gammaAlarm));
-            row.put("Gamma-Neutron", String.valueOf(m.gammaNeutronAlarm));
-            row.put("Neutron", String.valueOf(m.neutronAlarm));
-            row.put("EML-Suppressed", String.valueOf(m.emlSuppressed));
-            row.put("Total Occupancy", String.valueOf(m.totalOccupancies));
-            tableByDate.put(date, row);
         }
 
         pdf.drawSectionHeader(
-                "Alarms and Occupancies by UTC Day",
-                "Dual-axis view: stacked alarms/suppressions on left axis, total occupancies on independent right axis",
+                rollUpChart ? "Alarms and Occupancies by UTC Month" : "Alarms and Occupancies by UTC Day",
+                rollUpChart
+                        ? ("Monthly rollup (" + intFmt.format(chartKeys.size()) + " UTC months across "
+                                + intFmt.format(dailyMetrics.size())
+                                + " days): stacked alarms/suppressions on left axis, total occupancies on right axis")
+                        : "Dual-axis view: stacked alarms/suppressions on left axis, total occupancies on independent right axis",
                 245f
         );
 
@@ -513,9 +523,9 @@ public class EventReport extends Report {
         chartGenerator.drawDualAxisStackedBarLineChart(
                 pdf,
                 "Alarms and Occupancies",
-                "Date (UTC)",
+                rollUpChart ? "Month (UTC)" : "Date (UTC)",
                 "Alarm / Suppressed Count",
-                dates,
+                chartKeys,
                 barSeries,
                 "Total Occupancies",
                 occLine
@@ -536,8 +546,32 @@ public class EventReport extends Report {
         }
 
         if (dailyMetrics.size() > 1) {
-            pdf.drawSectionHeader("Daily Breakdown Table", "Exact daily alarm, EML suppression, and occupancy counts (UTC)", 70f);
-            tableGenerator.drawTableByDate(pdf, tableByDate, false);
+            if (rollUpTable) {
+                drawMultiYearMonthlyRollupWarning(pdf, dailyMetrics.size(), tableMetrics.size(), intFmt);
+                pdf.drawSectionHeader(
+                        "Monthly Breakdown Table",
+                        "Exact monthly alarm, EML suppression, and occupancy totals (UTC)",
+                        70f
+                );
+            } else {
+                pdf.drawSectionHeader(
+                        "Daily Breakdown Table",
+                        "Exact daily alarm, EML suppression, and occupancy counts (UTC)",
+                        70f
+                );
+            }
+            Map<String, Map<String, String>> tableData = new LinkedHashMap<>(tableMetrics.size());
+            for (Map.Entry<String, ReportDataAggregator.ObservationMetrics> entry : tableMetrics.entrySet()) {
+                ReportDataAggregator.ObservationMetrics m = entry.getValue();
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("Gamma", String.valueOf(m.gammaAlarm));
+                row.put("Gamma-Neutron", String.valueOf(m.gammaNeutronAlarm));
+                row.put("Neutron", String.valueOf(m.neutronAlarm));
+                row.put("EML-Suppressed", String.valueOf(m.emlSuppressed));
+                row.put("Total Occupancy", String.valueOf(m.totalOccupancies));
+                tableData.put(entry.getKey(), row);
+            }
+            drawBreakdownTable(pdf, tableData, rollUpTable, intFmt);
         }
     }
 
@@ -575,35 +609,44 @@ public class EventReport extends Report {
                 )
         ));
 
-        List<String> dates = new ArrayList<>(dailyMetrics.keySet());
-        List<Long> gammaVals = new ArrayList<>(dates.size());
-        List<Long> gnVals = new ArrayList<>(dates.size());
-        List<Long> neutronVals = new ArrayList<>(dates.size());
-        List<Long> emlVals = new ArrayList<>(dates.size());
-        Map<String, Map<String, String>> tableByDate = new LinkedHashMap<>();
+        boolean rollUpChart = dailyMetrics.size() > PDF_CHART_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        boolean rollUpTable = dailyMetrics.size() > PDF_TABLE_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        Map<String, ReportDataAggregator.ObservationMetrics> monthlyMetrics =
+                (rollUpChart || rollUpTable) ? rollUpToUtcMonths(dailyMetrics) : null;
+        Map<String, ReportDataAggregator.ObservationMetrics> chartMetrics =
+                rollUpChart ? monthlyMetrics : dailyMetrics;
+        Map<String, ReportDataAggregator.ObservationMetrics> tableMetrics =
+                rollUpTable ? monthlyMetrics : dailyMetrics;
 
-        for (String date : dates) {
-            ReportDataAggregator.ObservationMetrics m = dailyMetrics.get(date);
+        List<String> chartKeys = new ArrayList<>(chartMetrics.keySet());
+        List<Long> gammaVals = new ArrayList<>(chartKeys.size());
+        List<Long> gnVals = new ArrayList<>(chartKeys.size());
+        List<Long> neutronVals = new ArrayList<>(chartKeys.size());
+        List<Long> emlVals = new ArrayList<>(chartKeys.size());
+
+        for (String key : chartKeys) {
+            ReportDataAggregator.ObservationMetrics m = chartMetrics.get(key);
             gammaVals.add(m.gammaAlarm);
             gnVals.add(m.gammaNeutronAlarm);
             neutronVals.add(m.neutronAlarm);
             emlVals.add(m.emlSuppressed);
-
-            Map<String, String> row = new LinkedHashMap<>();
-            row.put("Gamma", String.valueOf(m.gammaAlarm));
-            row.put("Gamma-Neutron", String.valueOf(m.gammaNeutronAlarm));
-            row.put("Neutron", String.valueOf(m.neutronAlarm));
-            row.put("EML-Suppressed", String.valueOf(m.emlSuppressed));
-            tableByDate.put(date, row);
         }
 
-        pdf.drawSectionHeader("Alarm Statistics by UTC Day", "Stacked daily radiation alarms and EML suppressions", 245f);
+        pdf.drawSectionHeader(
+                rollUpChart ? "Alarm Statistics by UTC Month" : "Alarm Statistics by UTC Day",
+                rollUpChart
+                        ? ("Stacked monthly radiation alarms and EML suppressions ("
+                                + intFmt.format(chartKeys.size()) + " UTC months across "
+                                + intFmt.format(dailyMetrics.size()) + " days)")
+                        : "Stacked daily radiation alarms and EML suppressions",
+                245f
+        );
         chartGenerator.drawStackedBarChart(
                 pdf,
                 "Alarms",
-                "Date (UTC)",
+                rollUpChart ? "Month (UTC)" : "Date (UTC)",
                 "Count",
-                dates,
+                chartKeys,
                 List.of(
                         new ChartGenerator.StackedSeries("Gamma", ChartGenerator.COLOR_GAMMA, gammaVals),
                         new ChartGenerator.StackedSeries("Gamma-Neutron", ChartGenerator.COLOR_GAMMA_NEUTRON, gnVals),
@@ -627,8 +670,31 @@ public class EventReport extends Report {
         }
 
         if (dailyMetrics.size() > 1) {
-            pdf.drawSectionHeader("Daily Alarm Breakdown", "Exact daily counts across alarm categories (UTC)", 70f);
-            tableGenerator.drawTableByDate(pdf, tableByDate, false);
+            if (rollUpTable) {
+                drawMultiYearMonthlyRollupWarning(pdf, dailyMetrics.size(), tableMetrics.size(), intFmt);
+                pdf.drawSectionHeader(
+                        "Monthly Alarm Breakdown",
+                        "Exact monthly counts across alarm categories (UTC)",
+                        70f
+                );
+            } else {
+                pdf.drawSectionHeader(
+                        "Daily Alarm Breakdown",
+                        "Exact daily counts across alarm categories (UTC)",
+                        70f
+                );
+            }
+            Map<String, Map<String, String>> tableData = new LinkedHashMap<>(tableMetrics.size());
+            for (Map.Entry<String, ReportDataAggregator.ObservationMetrics> entry : tableMetrics.entrySet()) {
+                ReportDataAggregator.ObservationMetrics m = entry.getValue();
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("Gamma", String.valueOf(m.gammaAlarm));
+                row.put("Gamma-Neutron", String.valueOf(m.gammaNeutronAlarm));
+                row.put("Neutron", String.valueOf(m.neutronAlarm));
+                row.put("EML-Suppressed", String.valueOf(m.emlSuppressed));
+                tableData.put(entry.getKey(), row);
+            }
+            drawBreakdownTable(pdf, tableData, rollUpTable, intFmt);
         }
     }
 
@@ -667,38 +733,46 @@ public class EventReport extends Report {
                 )
         ));
 
-        List<String> dates = new ArrayList<>(dailyMetrics.keySet());
-        List<Long> ghVals = new ArrayList<>(dates.size());
-        List<Long> glVals = new ArrayList<>(dates.size());
-        List<Long> nhVals = new ArrayList<>(dates.size());
-        List<Long> extVals = new ArrayList<>(dates.size());
-        List<Long> tamperVals = new ArrayList<>(dates.size());
-        Map<String, Map<String, String>> tableByDate = new LinkedHashMap<>();
+        boolean rollUpChart = dailyMetrics.size() > PDF_CHART_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        boolean rollUpTable = dailyMetrics.size() > PDF_TABLE_MONTHLY_ROLLUP_THRESHOLD_DAYS;
+        Map<String, ReportDataAggregator.ObservationMetrics> monthlyMetrics =
+                (rollUpChart || rollUpTable) ? rollUpToUtcMonths(dailyMetrics) : null;
+        Map<String, ReportDataAggregator.ObservationMetrics> chartMetrics =
+                rollUpChart ? monthlyMetrics : dailyMetrics;
+        Map<String, ReportDataAggregator.ObservationMetrics> tableMetrics =
+                rollUpTable ? monthlyMetrics : dailyMetrics;
 
-        for (String date : dates) {
-            ReportDataAggregator.ObservationMetrics m = dailyMetrics.get(date);
+        List<String> chartKeys = new ArrayList<>(chartMetrics.keySet());
+        List<Long> ghVals = new ArrayList<>(chartKeys.size());
+        List<Long> glVals = new ArrayList<>(chartKeys.size());
+        List<Long> nhVals = new ArrayList<>(chartKeys.size());
+        List<Long> extVals = new ArrayList<>(chartKeys.size());
+        List<Long> tamperVals = new ArrayList<>(chartKeys.size());
+
+        for (String key : chartKeys) {
+            ReportDataAggregator.ObservationMetrics m = chartMetrics.get(key);
             ghVals.add(m.gammaHighFault);
             glVals.add(m.gammaLowFault);
             nhVals.add(m.neutronHighFault);
             extVals.add(m.extendedOccupancyFault);
             tamperVals.add(m.tamper);
-
-            Map<String, String> row = new LinkedHashMap<>();
-            row.put("Gamma High", String.valueOf(m.gammaHighFault));
-            row.put("Gamma Low", String.valueOf(m.gammaLowFault));
-            row.put("Neutron High", String.valueOf(m.neutronHighFault));
-            row.put("Extended Occupancy", String.valueOf(m.extendedOccupancyFault));
-            row.put("Tamper", String.valueOf(m.tamper));
-            tableByDate.put(date, row);
         }
 
-        pdf.drawSectionHeader("State of Health (SOH) by UTC Day", "Daily detector fault, extended occupancy fault, and tamper occurrences", 245f);
+        pdf.drawSectionHeader(
+                rollUpChart ? "State of Health (SOH) by UTC Month" : "State of Health (SOH) by UTC Day",
+                rollUpChart
+                        ? ("Monthly detector fault, extended occupancy fault, and tamper occurrences ("
+                                + intFmt.format(chartKeys.size()) + " UTC months across "
+                                + intFmt.format(dailyMetrics.size()) + " days)")
+                        : "Daily detector fault, extended occupancy fault, and tamper occurrences",
+                245f
+        );
         chartGenerator.drawStackedBarChart(
                 pdf,
                 "SOH",
-                "Date (UTC)",
+                rollUpChart ? "Month (UTC)" : "Date (UTC)",
                 "Count",
-                dates,
+                chartKeys,
                 List.of(
                         new ChartGenerator.StackedSeries("Gamma High", ChartGenerator.COLOR_GAMMA, ghVals),
                         new ChartGenerator.StackedSeries("Gamma Low", ChartGenerator.COLOR_GAMMA_LOW, glVals),
@@ -709,8 +783,106 @@ public class EventReport extends Report {
         );
 
         if (dailyMetrics.size() > 1) {
-            pdf.drawSectionHeader("Daily SOH Breakdown", "Exact daily fault and tamper counts (UTC)", 70f);
-            tableGenerator.drawTableByDate(pdf, tableByDate, false);
+            if (rollUpTable) {
+                drawMultiYearMonthlyRollupWarning(pdf, dailyMetrics.size(), tableMetrics.size(), intFmt);
+                pdf.drawSectionHeader(
+                        "Monthly SOH Breakdown",
+                        "Exact monthly fault and tamper counts (UTC)",
+                        70f
+                );
+            } else {
+                pdf.drawSectionHeader(
+                        "Daily SOH Breakdown",
+                        "Exact daily fault and tamper counts (UTC)",
+                        70f
+                );
+            }
+            Map<String, Map<String, String>> tableData = new LinkedHashMap<>(tableMetrics.size());
+            for (Map.Entry<String, ReportDataAggregator.ObservationMetrics> entry : tableMetrics.entrySet()) {
+                ReportDataAggregator.ObservationMetrics m = entry.getValue();
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("Gamma High", String.valueOf(m.gammaHighFault));
+                row.put("Gamma Low", String.valueOf(m.gammaLowFault));
+                row.put("Neutron High", String.valueOf(m.neutronHighFault));
+                row.put("Extended Occupancy", String.valueOf(m.extendedOccupancyFault));
+                row.put("Tamper", String.valueOf(m.tamper));
+                tableData.put(entry.getKey(), row);
+            }
+            drawBreakdownTable(pdf, tableData, rollUpTable, intFmt);
         }
+    }
+
+    private void drawMultiYearMonthlyRollupWarning(
+            PdfDocumentBuilder pdf,
+            int totalDays,
+            int totalMonths,
+            NumberFormat intFmt
+    ) throws IOException {
+        pdf.drawWarningCalloutBox(
+                "MULTI-YEAR PDF SUMMARY — MONTHLY ROLLUP SHOWN",
+                "Requested window spans " + intFmt.format(totalDays) + " UTC days ("
+                        + intFmt.format(totalMonths) + " UTC calendar months). "
+                        + "To keep this PDF concise and readable, the breakdown table below is rolled up by UTC calendar month (yyyy-MM). "
+                        + "Summary KPI cards above reflect exact full-window totals. "
+                        + "Export this report as CSV, JSON, or XLSX for exact untruncated daily rows."
+        );
+    }
+
+    private void drawBreakdownTable(
+            PdfDocumentBuilder pdf,
+            Map<String, Map<String, String>> tableData,
+            boolean monthlyRollup,
+            NumberFormat intFmt
+    ) throws IOException {
+        if (!monthlyRollup) {
+            tableGenerator.drawTableByDate(pdf, tableData, false);
+            return;
+        }
+        if (tableData == null || tableData.isEmpty()) {
+            pdf.drawCalloutBox("No monthly observations found for the requested date range.");
+            return;
+        }
+        List<String> categories = new ArrayList<>(tableData.values().iterator().next().keySet());
+        List<ColumnSpec> cols = new ArrayList<>(1 + categories.size());
+        cols.add(new ColumnSpec("Month (UTC)", 1.3f, Align.LEFT, false));
+        for (String cat : categories) {
+            cols.add(new ColumnSpec(cat, 1.0f, Align.RIGHT, false));
+        }
+        List<List<String>> rows = new ArrayList<>(tableData.size());
+        for (Map.Entry<String, Map<String, String>> entry : tableData.entrySet()) {
+            List<String> row = new ArrayList<>(cols.size());
+            row.add(entry.getKey());
+            Map<String, String> vals = entry.getValue();
+            for (String cat : categories) {
+                String raw = vals.getOrDefault(cat, "0");
+                try {
+                    row.add(intFmt.format(Long.parseLong(raw.replace(",", "").trim())));
+                } catch (NumberFormatException ex) {
+                    row.add(raw);
+                }
+            }
+            rows.add(row);
+        }
+        tableGenerator.drawTable(pdf, cols, rows, false, 7.6f);
+    }
+
+    /**
+     * Aggregates chronological {@code yyyy-MM-dd} daily metrics into UTC calendar-month
+     * ({@code yyyy-MM}) buckets while preserving exact summed counts across every metric field.
+     */
+    public static Map<String, ReportDataAggregator.ObservationMetrics> rollUpToUtcMonths(
+            Map<String, ReportDataAggregator.ObservationMetrics> dailyMetrics
+    ) {
+        Map<String, ReportDataAggregator.ObservationMetrics> monthly = new LinkedHashMap<>();
+        if (dailyMetrics == null || dailyMetrics.isEmpty()) {
+            return monthly;
+        }
+        for (Map.Entry<String, ReportDataAggregator.ObservationMetrics> entry : dailyMetrics.entrySet()) {
+            String key = entry.getKey();
+            String monthKey = (key != null && key.length() >= 7) ? key.substring(0, 7) : key;
+            monthly.computeIfAbsent(monthKey, k -> new ReportDataAggregator.ObservationMetrics())
+                    .add(entry.getValue());
+        }
+        return monthly;
     }
 }

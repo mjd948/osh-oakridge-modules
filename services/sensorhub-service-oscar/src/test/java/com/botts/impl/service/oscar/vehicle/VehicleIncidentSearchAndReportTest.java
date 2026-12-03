@@ -9,6 +9,8 @@ import com.botts.impl.service.oscar.OSCARSystem;
 import com.botts.impl.service.oscar.reports.RequestReportControl;
 import com.botts.impl.service.oscar.reports.helpers.EventReportType;
 import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
+import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
+import com.botts.impl.service.oscar.reports.types.VehicleIncidentReport;
 import com.botts.impl.service.oscar.siteinfo.SiteDiagramConfig;
 import com.botts.impl.system.lane.AdjudicationControl;
 import com.botts.impl.system.lane.LaneSystem;
@@ -59,6 +61,7 @@ import org.vast.data.TextEncodingImpl;
 import org.vast.sensorML.SMLHelper;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -1913,6 +1916,138 @@ public class VehicleIncidentSearchAndReportTest {
             JsonObject adjReportJson = JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
             assertEquals(162L, adjReportJson.getAsJsonObject("summary").get("totalRecords").getAsLong());
         }
+    }
+
+    @Test
+    public void vehicleIncidentReportDisclosesLocalAndFederatedTruncationAndCapsPdfChartTo60Passes() throws Exception {
+        Instant winStart = Instant.parse("2026-11-01T00:00:00Z");
+        Instant winEnd = Instant.parse("2026-11-30T23:59:59Z");
+
+        // Build 505 federated passes (> MAX_FEDERATED_PASSES = 500) to trigger federated truncation (5 omitted)
+        StringBuilder fedJson = new StringBuilder(128_000);
+        fedJson.append("{\"vehicleId\":\"MSCU 765432-1\",\"matchMode\":\"equals\",\"federatedPasses\":[");
+        for (int i = 0; i < 505; i++) {
+            if (i > 0) {
+                fedJson.append(',');
+            }
+            Instant passStart = winStart.plusSeconds(300L * (i + 1));
+            Instant passEnd = passStart.plusSeconds(6L);
+            fedJson.append("{\"nodeId\":\"fed-node-1\",\"nodeName\":\"North Gate\",\"laneUid\":\"urn:osh:system:lane:north-1\",")
+                    .append("\"laneName\":\"North Lane 1\",\"occupancyObsId\":\"fed-obs-").append(i).append("\",")
+                    .append("\"occupancyCount\":").append(i + 1).append(",\"systemType\":\"Gross-Counting\",")
+                    .append("\"startTime\":\"").append(passStart).append("\",\"endTime\":\"").append(passEnd).append("\",")
+                    .append("\"samplingTime\":\"").append(passEnd).append("\",\"durationSeconds\":6.0,")
+                    .append("\"gammaAlarm\":true,\"neutronAlarm\":false,\"maxGammaCount\":").append(1800 + (i % 400))
+                    .append(",\"maxNeutronCount\":").append(8 + (i % 5))
+                    .append(",\"vehicleId\":\"MSCU 765432-1\",\"normalizedVehicleId\":\"MSCU7654321\",\"vehicleIdSource\":\"ocr\"}");
+        }
+        fedJson.append("]}");
+        String truncatedEnvelope = fedJson.toString();
+
+        VehicleIncidentAggregator.VehicleIncidentSpec parsedSpec =
+                VehicleIncidentAggregator.parseRequestSpec(truncatedEnvelope);
+        assertEquals(VehicleIncidentAggregator.MAX_FEDERATED_PASSES, parsedSpec.federatedPasses().size());
+        assertTrue("505 federated passes must flag federatedTruncated=true", parsedSpec.federatedTruncated());
+        assertEquals("505 - 500 must report 5 omitted remote passes", 5, parsedSpec.federatedOmittedCount());
+
+        // 1. PDF with maxResults=70 triggers BOTH local truncation (70 of 500) + federated truncation (5 omitted) + 60-pass chart cap
+        ByteArrayOutputStream pdfOut = new ByteArrayOutputStream();
+        new VehicleIncidentReport(pdfOut, winStart, winEnd, truncatedEnvelope, ReportFormat.PDF, oscarModule, 70)
+                .generate();
+        try (PDDocument doc = Loader.loadPDF(pdfOut.toByteArray())) {
+            String pdfText = new PDFTextStripper().getText(doc);
+            assertTrue("Truncated PDF must display amber match-limit warning title",
+                    pdfText.contains("MATCH LIMIT REACHED"));
+            assertTrue("Warning must disclose total matched before limit (500)", pdfText.contains("500"));
+            assertTrue("Warning must disclose federated remote passes omitted (5)",
+                    pdfText.contains("5 additional remote passes omitted"));
+            assertTrue("Per-Pass Peak Radiation chart must cap to most recent 60 passes with clear subtitle",
+                    pdfText.contains("Showing most recent 60 of 70 passes (Pass #11 - #70)"));
+        }
+
+        // 2. XLSX Incident Summary must include Total Matched Before Limit, Truncated=Yes, and Federated Passes Omitted
+        ByteArrayOutputStream xlsxOut = new ByteArrayOutputStream();
+        new VehicleIncidentReport(xlsxOut, winStart, winEnd, truncatedEnvelope, ReportFormat.XLSX, oscarModule, 70)
+                .generate();
+        Map<String, String> xlsxParts = new HashMap<>();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(xlsxOut.toByteArray()), StandardCharsets.UTF_8)) {
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                xlsxParts.put(ze.getName(), new String(zis.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        String summarySheetXml = xlsxParts.get("xl/worksheets/sheet3.xml");
+        assertNotNull("Expected Incident Summary worksheet at sheet3.xml", summarySheetXml);
+        assertTrue(summarySheetXml.contains("Total Matched Before Limit"));
+        assertTrue(summarySheetXml.contains("<v>500</v>"));
+        assertTrue(summarySheetXml.contains("Truncated"));
+        assertTrue(summarySheetXml.contains("<t>Yes</t>"));
+        assertTrue(summarySheetXml.contains("Federated Passes Omitted"));
+        assertTrue(summarySheetXml.contains("<v>5</v>"));
+
+        // 3. JSON payload discloses both local and federated truncation metadata
+        ByteArrayOutputStream jsonOut = new ByteArrayOutputStream();
+        new VehicleIncidentReport(jsonOut, winStart, winEnd, truncatedEnvelope, ReportFormat.JSON, oscarModule, 70)
+                .generate();
+        JsonObject jsonRoot = JsonParser.parseString(jsonOut.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(500, jsonRoot.get("totalMatched").getAsInt());
+        assertTrue(jsonRoot.get("truncated").getAsBoolean());
+        assertTrue(jsonRoot.get("federatedTruncated").getAsBoolean());
+        assertEquals(5, jsonRoot.get("federatedOmittedCount").getAsInt());
+        assertEquals(70, jsonRoot.getAsJsonArray("passes").size());
+
+        // 4. Non-truncated report omits match-limit warning banner and marks Truncated=No in XLSX
+        String smallEnvelope = """
+                {
+                  "vehicleId": "MSCU 765432-1",
+                  "matchMode": "equals",
+                  "federatedPasses": [
+                    {
+                      "nodeId": "fed-node-1",
+                      "nodeName": "North Gate",
+                      "laneUid": "urn:osh:system:lane:north-1",
+                      "laneName": "North Lane 1",
+                      "occupancyObsId": "fed-small-1",
+                      "occupancyCount": 1,
+                      "systemType": "Gross-Counting",
+                      "startTime": "2026-11-05T10:00:00Z",
+                      "endTime": "2026-11-05T10:00:06Z",
+                      "samplingTime": "2026-11-05T10:00:06Z",
+                      "durationSeconds": 6.0,
+                      "gammaAlarm": true,
+                      "neutronAlarm": false,
+                      "maxGammaCount": 1950,
+                      "maxNeutronCount": 10,
+                      "vehicleId": "MSCU 765432-1",
+                      "normalizedVehicleId": "MSCU7654321",
+                      "vehicleIdSource": "ocr"
+                    }
+                  ]
+                }
+                """;
+        ByteArrayOutputStream smallPdfOut = new ByteArrayOutputStream();
+        new VehicleIncidentReport(smallPdfOut, winStart, winEnd, smallEnvelope, ReportFormat.PDF, oscarModule, 100)
+                .generate();
+        try (PDDocument doc = Loader.loadPDF(smallPdfOut.toByteArray())) {
+            String smallText = new PDFTextStripper().getText(doc);
+            assertFalse("Non-truncated PDF must not show match-limit warning",
+                    smallText.contains("MATCH LIMIT REACHED"));
+        }
+
+        ByteArrayOutputStream smallXlsxOut = new ByteArrayOutputStream();
+        new VehicleIncidentReport(smallXlsxOut, winStart, winEnd, smallEnvelope, ReportFormat.XLSX, oscarModule, 100)
+                .generate();
+        Map<String, String> smallParts = new HashMap<>();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(smallXlsxOut.toByteArray()), StandardCharsets.UTF_8)) {
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                smallParts.put(ze.getName(), new String(zis.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        String smallSummaryXml = smallParts.get("xl/worksheets/sheet3.xml");
+        assertTrue(smallSummaryXml.contains("Total Matched Before Limit"));
+        assertTrue(smallSummaryXml.contains("<t>No</t>"));
+        assertFalse(smallSummaryXml.contains("Federated Passes Omitted"));
     }
 
     private String addSimpleOccupancyAndOcr(

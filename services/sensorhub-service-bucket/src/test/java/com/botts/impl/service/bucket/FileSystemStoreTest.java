@@ -302,6 +302,59 @@ public class FileSystemStoreTest extends AbstractBucketStoreTest {
     }
 
     @Test
+    public void testPaginatedLexicographicalListingCursorAndSubPrefixesSkipSymlinks() throws Exception {
+        bucketStore.createBucket(TEST_BUCKET);
+        List<String> expected = List.of(
+                "crops/2026-01-01/a.jpg",
+                "crops/2026-01-01/b.jpg",
+                "crops/2026-01-02/c.jpg",
+                "crops/2026-01-03/d.jpg",
+                "crops/2026-01-03/e.jpg"
+        );
+        for (String key : expected) {
+            bucketStore.putObject(TEST_BUCKET, key, testData(), Collections.emptyMap());
+        }
+        // Add a non-jpg file and a symlink to ensure suffix & symlink guards work
+        bucketStore.putObject(TEST_BUCKET, "crops/2026-01-02/note.txt", testData(), Collections.emptyMap());
+        Path outsideFile = TEST_ROOT.resolve("outside-target.jpg").toAbsolutePath().normalize();
+        Files.writeString(outsideFile, "outside");
+        Path symInside = TEST_ROOT.resolve(TEST_BUCKET).resolve("crops/2026-01-02/linked.jpg");
+        try {
+            Files.createSymbolicLink(symInside, outsideFile);
+        } catch (UnsupportedOperationException | IOException ignored) {
+        }
+        try {
+            assertEquals(
+                    List.of("crops/2026-01-01/", "crops/2026-01-02/", "crops/2026-01-03/"),
+                    bucketStore.listSubPrefixes(TEST_BUCKET, "crops/")
+            );
+
+            List<String> pagedAll = new java.util.ArrayList<>();
+            String cursor = "";
+            int pages = 0;
+            while (true) {
+                IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                        TEST_BUCKET, "crops/", ".jpg", cursor, 2);
+                pages++;
+                pagedAll.addAll(page.keys());
+                if (!page.truncated()) {
+                    assertNull(page.nextCursor());
+                    break;
+                }
+                assertNotNull(page.nextCursor());
+                cursor = page.nextCursor();
+            }
+            assertEquals("5 matching jpgs with page size 2 must take 3 pages", 3, pages);
+            assertEquals(expected, pagedAll);
+            assertFalse("Symlink must never appear in listObjects",
+                    bucketStore.listObjects(TEST_BUCKET).contains("crops/2026-01-02/linked.jpg"));
+        } finally {
+            Files.deleteIfExists(symInside);
+            Files.deleteIfExists(outsideFile);
+        }
+    }
+
+    @Test
     public void testAppendObjectAppendsToExisting() throws Exception {
         bucketStore.createBucket(TEST_BUCKET);
 

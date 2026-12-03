@@ -19,6 +19,33 @@ import static org.junit.jupiter.api.Assertions.*;
 class TwoTierFrameScannerTest {
 
     @Test
+    void forwardsLaneRotationThresholdAtBothDetectionResolutions() throws Exception {
+        List<String> calls = new ArrayList<>();
+        OcrEngine engine = new OcrEngine() {
+            @Override
+            public List<OcrRead> recognize(BufferedImage frame) {
+                fail("The per-lane option must reach the engine");
+                return List.of();
+            }
+
+            @Override
+            public List<OcrRead> recognize(BufferedImage frame, int detMaxSide, double uprightContainerConfidence) {
+                assertEquals(0.93, uprightContainerConfidence);
+                calls.add(Integer.toString(detMaxSide));
+                return List.of();
+            }
+        };
+        BufferedImage frame = new BufferedImage(100, 80, BufferedImage.TYPE_3BYTE_BGR);
+        try {
+            TwoTierFrameScanner.scanFrames(engine, List.of(frame), new CandidateAggregator(0.50),
+                    () -> false, () -> false, () -> true, false, 0.93);
+            assertEquals(List.of("960", "1600"), calls);
+        } finally {
+            frame.flush();
+        }
+    }
+
+    @Test
     void locksInEarlyAfterTwoCleanUnrepairedChecksumFramesWithoutRunningRemainingFramesOr1600Fallback() throws Exception {
         List<String> calls = new ArrayList<>();
         OcrEngine engine = new OcrEngine() {

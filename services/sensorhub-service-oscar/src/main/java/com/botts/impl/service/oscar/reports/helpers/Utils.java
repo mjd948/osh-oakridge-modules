@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 public class Utils {
 
@@ -103,8 +104,8 @@ public class Utils {
         }
 
         ObsFilter.Builder builder = new ObsFilter.Builder()
-                .withResultTimeDuring(begin, end)
                 .withDataStreams(dataStreamFilter.build());
+        applyResultAndPaddedPhenomenonTime(builder, begin, end);
 
         if (cqlValue != null && !cqlValue.isBlank()) {
             builder.withCQLFilter(cqlValue);
@@ -114,6 +115,21 @@ public class Utils {
     }
 
     private static final Instant MAX_SAFE_COMMAND_INSTANT = Instant.parse("2999-12-31T23:59:59Z");
+    private static final long PHENOMENON_LOOKBACK_PAD_SECONDS = 86_400L;
+    private static final long PHENOMENON_LOOKAHEAD_PAD_SECONDS = 3_600L;
+
+    private static void applyResultAndPaddedPhenomenonTime(ObsFilter.Builder builder, Instant begin, Instant end) {
+        if (begin != null && end != null) {
+            builder.withResultTimeDuring(begin, end);
+            Instant phenStart = begin.isBefore(Instant.EPOCH.plusSeconds(PHENOMENON_LOOKBACK_PAD_SECONDS))
+                    ? Instant.EPOCH
+                    : begin.minusSeconds(PHENOMENON_LOOKBACK_PAD_SECONDS);
+            Instant phenEnd = end.isAfter(MAX_SAFE_COMMAND_INSTANT.minusSeconds(PHENOMENON_LOOKAHEAD_PAD_SECONDS))
+                    ? (end.isAfter(MAX_SAFE_COMMAND_INSTANT) ? MAX_SAFE_COMMAND_INSTANT : end)
+                    : end.plusSeconds(PHENOMENON_LOOKAHEAD_PAD_SECONDS);
+            builder.withPhenomenonTimeDuring(phenStart, phenEnd);
+        }
+    }
 
     private static CommandFilter buildDateBoundedLaneCommandFilter(String laneUID, Instant begin, Instant end) {
         CommandFilter.Builder cmdFilter = new CommandFilter.Builder()
@@ -149,11 +165,11 @@ public class Utils {
 
     public static long countObservationsFromLane(String laneUID, OSCARServiceModule module, String cqlValue, Instant begin, Instant end, String... observedProperties) {
         ObsFilter.Builder builder = new ObsFilter.Builder()
-                .withResultTimeDuring(begin, end)
                 .withDataStreams(new DataStreamFilter.Builder()
                         .withSystems().withUniqueIDs(laneUID).includeMembers(true).done()
                         .withObservedProperties(observedProperties)
                         .build());
+        applyResultAndPaddedPhenomenonTime(builder, begin, end);
 
         if (cqlValue != null && !cqlValue.isBlank()) {
             builder.withCQLFilter(cqlValue);
@@ -162,10 +178,22 @@ public class Utils {
         return module.getParentHub().getDatabaseRegistry().getFederatedDatabase().getObservationStore().countMatchingEntries(builder.build());
     }
 
+    /**
+     * @deprecated Executes one datastore count query per day in the requested window.
+     *             Use {@link ReportDataAggregator#aggregateDailyEventMetrics} for single-pass
+     *             date-bounded aggregation across multi-year windows.
+     */
+    @Deprecated
     public static Map<Instant, Long> countObservationsByDay(OSCARServiceModule module, String cqlValue, Instant startDate, Instant endDate, String... observedProperties) {
         return countObservationsByDayForLanes(module, null, cqlValue, startDate, endDate, observedProperties);
     }
 
+    /**
+     * @deprecated Executes one datastore count query per day in the requested window.
+     *             Use {@link ReportDataAggregator#aggregateDailyEventMetrics} for single-pass
+     *             date-bounded aggregation across multi-year windows.
+     */
+    @Deprecated
     public static Map<Instant, Long> countObservationsByDayForLanes(OSCARServiceModule module, String laneUIDs,
                                                                     String cqlValue, Instant startDate,
                                                                     Instant endDate, String... observedProperties) {
@@ -205,15 +233,19 @@ public class Utils {
                 .toArray(String[]::new);
     }
 
-    public static Iterator<ICommandStatus> queryCommandStatus(OSCARServiceModule module, String laneUID, Instant begin, Instant end) {
+    public static Stream<ICommandStatus> streamCommandStatus(OSCARServiceModule module, String laneUID, Instant begin, Instant end) {
         CommandStatusFilter.Builder statusFilter = new CommandStatusFilter.Builder()
                 .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
                 .withCommands(buildDateBoundedLaneCommandFilter(laneUID, begin, end));
         if (begin != null && end != null) {
             statusFilter.withReportTimeDuring(begin, end);
         }
-        try (var stream = module.getParentHub().getDatabaseRegistry().getFederatedDatabase()
-                .getCommandStatusStore().select(statusFilter.build())) {
+        return module.getParentHub().getDatabaseRegistry().getFederatedDatabase()
+                .getCommandStatusStore().select(statusFilter.build());
+    }
+
+    public static Iterator<ICommandStatus> queryCommandStatus(OSCARServiceModule module, String laneUID, Instant begin, Instant end) {
+        try (var stream = streamCommandStatus(module, laneUID, begin, end)) {
             return stream.toList().iterator();
         }
     }

@@ -4,6 +4,8 @@ import com.botts.impl.service.bucket.BucketService;
 import com.botts.impl.service.bucket.BucketServiceConfig;
 import com.botts.impl.service.oscar.reports.RequestReportControl;
 import com.botts.impl.service.oscar.reports.helpers.*;
+import com.botts.impl.service.oscar.reports.types.AdjudicationDetailsReport;
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.botts.impl.service.oscar.siteinfo.SiteDiagramConfig;
 import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
@@ -58,6 +60,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -733,9 +736,12 @@ public class ReportTests {
                 assertTrue(adjText.contains("Disposition - All Selected Lanes"));
                 assertTrue(adjText.contains("Isotope Results - All Selected Lanes"));
                 assertTrue(adjText.contains("lane-50"));
+                int allSelectedIdx = adjText.indexOf("Disposition - All Selected Lanes");
+                int laneSectionIdx = adjText.indexOf("Disposition - ", allSelectedIdx + 1);
                 assertTrue(
                         "All Selected Lanes summary must appear before the first individual lane section",
-                        adjText.indexOf("Disposition - All Selected Lanes") < adjText.indexOf("Disposition - " + laneUid)
+                        allSelectedIdx >= 0 && laneSectionIdx > allSelectedIdx
+                                && adjText.indexOf(laneUid, laneSectionIdx) >= laneSectionIdx
                 );
                 assertTrue(adjText.contains("Code 15: Port Authority Hold"));
                 assertTrue(adjText.contains("EML Non-Threat"));
@@ -1043,6 +1049,339 @@ public class ReportTests {
                     "Expected workbook " + resPath + " XML to contain '" + expectedSubstring + "'",
                     combinedXml.toString().contains(expectedSubstring)
             );
+        }
+    }
+
+
+    @Test
+    public void adjudicationDetailsGlobalPdfCapAndUncappedStreamingCsvJsonXlsx() throws Exception {
+        Path dbFile = Files.createTempFile("oscar-adj-cap-test-", ".dat");
+        IModule<?> dbModule = null;
+        try {
+            var dbConfig = (MVObsSystemDatabaseConfig) reg.createModuleConfig(new MVObsSystemDatabaseDescriptor());
+            dbConfig.id = UUID.randomUUID().toString();
+            dbConfig.databaseNum = 44;
+            dbConfig.storagePath = dbFile.toString();
+            dbModule = reg.loadModule(dbConfig);
+            dbModule.init();
+            dbModule.start();
+            IObsSystemDatabase db = (IObsSystemDatabase) dbModule;
+
+            String laneA = "urn:osh:system:lane:lane-a";
+            String laneB = "urn:osh:system:lane:lane-b";
+            var sml = new SMLHelper();
+            BigId laneASys = db.getSystemDescStore().add(new SystemWrapper(
+                    sml.createPhysicalSystem().uniqueID(laneA).name("Lane A").build())).getInternalID();
+            BigId laneBSys = db.getSystemDescStore().add(new SystemWrapper(
+                    sml.createPhysicalSystem().uniqueID(laneB).name("Lane B").build())).getInternalID();
+
+            LaneSystem dummyLane = new LaneSystem();
+            dummyLane.setParentHub(hub);
+            TestAdjudicationControl adjControl = new TestAdjudicationControl(dummyLane);
+            var createResultMethod = AdjudicationControl.class.getDeclaredMethod("createResultData", Adjudication.class, String.class);
+            createResultMethod.setAccessible(true);
+
+            BigId cmdStreamA = db.getCommandStore().getCommandStreams().add(new CommandStreamInfo.Builder()
+                    .withSystem(new FeatureId(laneASys, laneA))
+                    .withName(AdjudicationControl.NAME)
+                    .withRecordDescription(adjControl.getCommandDescription())
+                    .withRecordEncoding(new TextEncodingImpl())
+                    .withResultDescription(adjControl.getResultDescription())
+                    .withResultEncoding(new TextEncodingImpl())
+                    .build()).getInternalID();
+            BigId cmdStreamB = db.getCommandStore().getCommandStreams().add(new CommandStreamInfo.Builder()
+                    .withSystem(new FeatureId(laneBSys, laneB))
+                    .withName(AdjudicationControl.NAME)
+                    .withRecordDescription(adjControl.getCommandDescription())
+                    .withRecordEncoding(new TextEncodingImpl())
+                    .withResultDescription(adjControl.getResultDescription())
+                    .withResultEncoding(new TextEncodingImpl())
+                    .build()).getInternalID();
+
+            Instant winStart = Instant.parse("2026-11-10T00:00:00Z");
+            Instant winEnd = Instant.parse("2026-11-11T00:00:00Z");
+
+            // Seed 8 records on Lane A + 8 records on Lane B = 16 total
+            for (int i = 1; i <= 8; i++) {
+                Instant tA = winStart.plusSeconds(60L * i);
+                Adjudication adjA = new Adjudication.Builder()
+                        .feedback("Lane A review #" + i)
+                        .adjudicationCode(4)
+                        .isotopes(List.of("Potassium"))
+                        .secondaryInspectionStatus(Adjudication.SecondaryInspectionStatus.NONE)
+                        .filePaths(List.of())
+                        .occupancyObsId("obs-a-" + i)
+                        .vehicleId("TRK-A-0" + i)
+                        .build();
+                BigId kA = db.getCommandStore().add(new CommandData.Builder()
+                        .withCommandStream(cmdStreamA)
+                        .withIssueTime(tA)
+                        .withSender("opA")
+                        .withParams(Adjudication.fromAdjudication(adjA))
+                        .build());
+                db.getCommandStatusStore().add(new CommandStatus.Builder()
+                        .withCommand(kA)
+                        .withReportTime(tA.plusSeconds(2))
+                        .withStatusCode(ICommandStatus.CommandStatusCode.COMPLETED)
+                        .withResult(CommandResult.withData((DataBlock) createResultMethod.invoke(adjControl, adjA, "opA")))
+                        .build());
+
+                Instant tB = winStart.plusSeconds(600L + 60L * i);
+                Adjudication adjB = new Adjudication.Builder()
+                        .feedback("Lane B review #" + i)
+                        .adjudicationCode(3)
+                        .isotopes(List.of("Iodine131"))
+                        .secondaryInspectionStatus(Adjudication.SecondaryInspectionStatus.COMPLETED)
+                        .filePaths(List.of())
+                        .occupancyObsId("obs-b-" + i)
+                        .vehicleId("TRK-B-0" + i)
+                        .build();
+                BigId kB = db.getCommandStore().add(new CommandData.Builder()
+                        .withCommandStream(cmdStreamB)
+                        .withIssueTime(tB)
+                        .withSender("opB")
+                        .withParams(Adjudication.fromAdjudication(adjB))
+                        .build());
+                db.getCommandStatusStore().add(new CommandStatus.Builder()
+                        .withCommand(kB)
+                        .withReportTime(tB.plusSeconds(2))
+                        .withStatusCode(ICommandStatus.CommandStatusCode.COMPLETED)
+                        .withResult(CommandResult.withData((DataBlock) createResultMethod.invoke(adjControl, adjB, "opB")))
+                        .build());
+            }
+
+            String scopeBothLanes = laneA + "," + laneB;
+
+            // 1. PDF with global cap = 10 across BOTH lanes (retains 8 from Lane A + 2 from Lane B = 10, omits 6)
+            ByteArrayOutputStream pdfOut = new ByteArrayOutputStream();
+            new AdjudicationDetailsReport(pdfOut, winStart, winEnd, scopeBothLanes, ReportFormat.PDF, oscarServiceModule, 10)
+                    .generate();
+            try (PDDocument doc = Loader.loadPDF(pdfOut.toByteArray())) {
+                String pdfText = new PDFTextStripper().getText(doc);
+                assertTrue("PDF must display prominent amber truncation warning title",
+                        pdfText.contains("PDF DISPLAY LIMIT REACHED"));
+                assertTrue("PDF warning must direct operator to CSV/JSON/XLSX",
+                        pdfText.contains("CSV, JSON, or XLSX"));
+                assertFalse("Truncated PDF must never claim 'Complete operator and automated EML adjudication records'",
+                        pdfText.contains("Complete operator and automated EML adjudication records"));
+                assertTrue("PDF must show single report-level overflow row",
+                        pdfText.contains("PDF Display Limit"));
+                assertTrue("KPI total must reflect all 16 records across both lanes", pdfText.contains("16"));
+                for (int i = 1; i <= 8; i++) {
+                    assertTrue("Expected Lane A record TRK-A-0" + i, pdfText.contains("TRK-A-0" + i));
+                }
+                int laneBShownInPdf = 0;
+                for (int i = 1; i <= 8; i++) {
+                    if (pdfText.contains("TRK-B-0" + i)) {
+                        laneBShownInPdf++;
+                    }
+                }
+                assertEquals("Global cap of 10 must retain 8 Lane A + 2 Lane B records", 2, laneBShownInPdf);
+            }
+
+            // 2. CSV streams ALL 16 records untruncated regardless of PDF cap
+            ByteArrayOutputStream csvOut = new ByteArrayOutputStream();
+            new AdjudicationDetailsReport(csvOut, winStart, winEnd, scopeBothLanes, ReportFormat.CSV, oscarServiceModule, 10)
+                    .generate();
+            String csvText = csvOut.toString(StandardCharsets.UTF_8);
+            String[] csvLines = csvText.trim().split("\r?\n");
+            assertEquals("Header + 16 uncapped data rows", 17, csvLines.length);
+            for (int i = 1; i <= 8; i++) {
+                assertTrue(csvText.contains("TRK-A-0" + i));
+                assertTrue(csvText.contains("TRK-B-0" + i));
+            }
+
+            // 3. JSON streams ALL 16 records untruncated with trailing exact summary
+            ByteArrayOutputStream jsonOut = new ByteArrayOutputStream();
+            new AdjudicationDetailsReport(jsonOut, winStart, winEnd, scopeBothLanes, ReportFormat.JSON, oscarServiceModule, 10)
+                    .generate();
+            JsonObject jsonRoot = JsonParser.parseString(jsonOut.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+            assertEquals(16L, jsonRoot.getAsJsonObject("summary").get("totalRecords").getAsLong());
+            JsonArray jsonRecords = jsonRoot.getAsJsonArray("records");
+            assertEquals(16, jsonRecords.size());
+            Set<String> jsonVehicleIds = new HashSet<>();
+            for (int i = 0; i < jsonRecords.size(); i++) {
+                jsonVehicleIds.add(jsonRecords.get(i).getAsJsonObject().get("vehicleId").getAsString());
+            }
+            assertEquals(16, jsonVehicleIds.size());
+            assertTrue(jsonVehicleIds.contains("TRK-A-01"));
+            assertTrue(jsonVehicleIds.contains("TRK-B-08"));
+
+            // 4. XLSX streams ALL 16 records untruncated plus Summary sheet
+            ByteArrayOutputStream xlsxOut = new ByteArrayOutputStream();
+            new AdjudicationDetailsReport(xlsxOut, winStart, winEnd, scopeBothLanes, ReportFormat.XLSX, oscarServiceModule, 10)
+                    .generate();
+            Map<String, String> xlsxParts = new HashMap<>();
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(xlsxOut.toByteArray()), StandardCharsets.UTF_8)) {
+                ZipEntry ze;
+                while ((ze = zis.getNextEntry()) != null) {
+                    xlsxParts.put(ze.getName(), new String(zis.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+            assertTrue(xlsxParts.get("xl/worksheets/sheet1.xml").contains("TRK-A-01"));
+            assertTrue(xlsxParts.get("xl/worksheets/sheet1.xml").contains("TRK-B-08"));
+            assertTrue(xlsxParts.get("xl/worksheets/sheet2.xml").contains("<v>16</v>"));
+        } finally {
+            if (dbModule != null) {
+                reg.unloadModule(dbModule.getLocalID());
+            }
+            Files.deleteIfExists(dbFile);
+        }
+    }
+
+    @Test
+    public void eventReportTenYearPdfMonthlyRollupWhileCsvJsonXlsxStayDaily() throws Exception {
+        Path dbFile = Files.createTempFile("oscar-event-10yr-test-", ".dat");
+        IModule<?> dbModule = null;
+        try {
+            var dbConfig = (MVObsSystemDatabaseConfig) reg.createModuleConfig(new MVObsSystemDatabaseDescriptor());
+            dbConfig.id = UUID.randomUUID().toString();
+            dbConfig.databaseNum = 45;
+            dbConfig.storagePath = dbFile.toString();
+            dbModule = reg.loadModule(dbConfig);
+            dbModule.init();
+            dbModule.start();
+            IObsSystemDatabase db = (IObsSystemDatabase) dbModule;
+
+            String laneUid = "urn:osh:system:lane:lane-10yr";
+            var sml = new SMLHelper();
+            BigId laneSysId = db.getSystemDescStore().add(new SystemWrapper(
+                    sml.createPhysicalSystem().uniqueID(laneUid).name("Lane 10Yr").build())).getInternalID();
+
+            @SuppressWarnings({"rawtypes", "unchecked"})
+            DataComponent occStruct = new OccupancyOutput(new SensorSystem()).getRecordDescription();
+            BigId occDsId = db.getObservationStore().getDataStreams().add(new DataStreamInfo.Builder()
+                    .withSystem(new FeatureId(laneSysId, laneUid))
+                    .withName("occupancy")
+                    .withRecordDescription(occStruct)
+                    .withRecordEncoding(new TextEncodingImpl())
+                    .build()).getInternalID();
+
+            for (Instant t : List.of(
+                    Instant.parse("2026-01-15T10:00:00Z"),
+                    Instant.parse("2030-07-04T12:00:00Z"),
+                    Instant.parse("2035-12-20T18:00:00Z"))) {
+                Occupancy occ = new Occupancy.Builder()
+                        .samplingTime(t.getEpochSecond())
+                        .occupancyCount(1)
+                        .startTime(t.getEpochSecond() - 5)
+                        .endTime(t.getEpochSecond())
+                        .gammaAlarm(true)
+                        .neutronAlarm(false)
+                        .maxGammaCount(2200)
+                        .build();
+                db.getObservationStore().add(new ObsData.Builder()
+                        .withDataStream(occDsId)
+                        .withPhenomenonTime(t)
+                        .withResultTime(t)
+                        .withResult(Occupancy.fromOccupancy(occ))
+                        .build());
+            }
+
+            Instant start10yr = Instant.parse("2026-01-01T00:00:00Z");
+            Instant end10yr = Instant.parse("2036-01-01T00:00:00Z");
+            DataComponent commandDesc = reportControl.getCommandDescription().copy();
+
+            // 1. PDF uses monthly rollup (120 months) + amber warning callout box
+            String pdfPath = submitReportCommand(
+                    commandDesc, 701, ReportCmdType.EVENT, start10yr, end10yr, laneUid, EventReportType.ALARMS_OCCUPANCIES);
+            String pdfKey = pdfPath.startsWith("reports/") ? pdfPath.substring("reports/".length()) : pdfPath;
+            try (InputStream in = oscarServiceModule.getBucketService().getBucketStore().getObject("reports", pdfKey);
+                 PDDocument doc = Loader.loadPDF(in.readAllBytes())) {
+                assertTrue("10-year monthly-rolled PDF should stay compact (<= 12 pages), got " + doc.getNumberOfPages(),
+                        doc.getNumberOfPages() <= 12);
+                String text = new PDFTextStripper().getText(doc);
+                assertTrue(text.contains("MULTI-YEAR PDF SUMMARY"));
+                assertTrue(text.contains("Alarms and Occupancies by UTC Month"));
+                assertTrue(text.contains("Monthly Breakdown Table"));
+                assertTrue(text.contains("Month (UTC)"));
+                assertTrue(text.contains("2026-01"));
+                assertTrue(text.contains("2030-07"));
+                assertTrue(text.contains("2035-12"));
+            }
+
+            // 2. CSV preserves all 3,652 daily UTC rows untruncated
+            String csvPath = submitReportCommand(
+                    commandDesc, 702, ReportCmdType.EVENT_CSV, start10yr, end10yr, laneUid, EventReportType.ALARMS_OCCUPANCIES);
+            String csvKey = csvPath.startsWith("reports/") ? csvPath.substring("reports/".length()) : csvPath;
+            try (InputStream in = oscarServiceModule.getBucketService().getBucketStore().getObject("reports", csvKey)) {
+                String csv = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                String[] lines = csv.trim().split("\r?\n");
+                assertEquals("10-year CSV must contain header + 3,652 daily rows", 3653, lines.length);
+                assertTrue(csv.contains("2026-01-15,1,0,0,0,1,1"));
+                assertTrue(csv.contains("2035-12-20,1,0,0,0,1,1"));
+            }
+
+            // 3. JSON preserves all 3,652 daily UTC rows untruncated
+            JsonObject json = readBucketJson(submitReportCommand(
+                    commandDesc, 703, ReportCmdType.EVENT_JSON, start10yr, end10yr, laneUid, EventReportType.ALARMS_OCCUPANCIES));
+            assertEquals(3652, json.getAsJsonObject("summary").get("dayCount").getAsInt());
+            assertEquals(3652, json.getAsJsonArray("records").size());
+
+            // 4. XLSX preserves all 3,652 daily UTC rows untruncated
+            String xlsxPath = submitReportCommand(
+                    commandDesc, 704, ReportCmdType.EVENT_XLSX, start10yr, end10yr, laneUid, EventReportType.ALARMS_OCCUPANCIES);
+            assertBucketXlsxContains(xlsxPath, "2026-01-15");
+            assertBucketXlsxContains(xlsxPath, "2035-12-20");
+            assertBucketXlsxContains(xlsxPath, "<v>3652</v>");
+        } finally {
+            if (dbModule != null) {
+                reg.unloadModule(dbModule.getLocalID());
+            }
+            Files.deleteIfExists(dbFile);
+        }
+    }
+
+    @Test
+    public void requestReportControlAtomicPartialStreamingAndSandboxWatermark() throws Exception {
+        String prevSandbox = System.getProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        try {
+            DataComponent commandDesc = reportControl.getCommandDescription().copy();
+            Instant winStart = Instant.parse("2026-11-20T00:00:00Z");
+            Instant winEnd = Instant.parse("2026-11-21T00:00:00Z");
+            String laneUid = "urn:osh:system:lane:sandbox-lane";
+
+            // CSV streaming sandbox watermark
+            String csvPath = submitReportCommand(
+                    commandDesc, 801, ReportCmdType.ADJUDICATION_DETAILS_CSV, winStart, winEnd, laneUid, EventReportType.NONE);
+            String csvKey = csvPath.startsWith("reports/") ? csvPath.substring("reports/".length()) : csvPath;
+            try (InputStream in = oscarServiceModule.getBucketService().getBucketStore().getObject("reports", csvKey)) {
+                String csv = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue("Streamed sandbox CSV must start with watermark comment banner",
+                        csv.startsWith("# " + TrainingSandboxEnvironment.WATERMARK_BANNER + "\n"));
+                assertTrue(csv.contains("Lane Name,Lane UID,Record #"));
+            }
+
+            // JSON streaming sandbox watermark
+            JsonObject json = readBucketJson(submitReportCommand(
+                    commandDesc, 802, ReportCmdType.ADJUDICATION_DETAILS_JSON, winStart, winEnd, laneUid, EventReportType.NONE));
+            assertTrue("Streamed sandbox JSON must inject sandboxMode=true", json.get("sandboxMode").getAsBoolean());
+            assertEquals(TrainingSandboxEnvironment.WATERMARK_TEXT, json.get("sandboxWatermark").getAsString());
+            assertEquals("ADJUDICATION_DETAILS", json.get("reportType").getAsString());
+
+            // XLSX streaming sandbox watermark
+            String xlsxPath = submitReportCommand(
+                    commandDesc, 803, ReportCmdType.ADJUDICATION_DETAILS_XLSX, winStart, winEnd, laneUid, EventReportType.NONE);
+            assertBucketXlsxContains(xlsxPath, "SANDBOX WATERMARK");
+            assertBucketXlsxContains(xlsxPath, TrainingSandboxEnvironment.WATERMARK_BANNER);
+
+            // Verify zero leftover .partial-* files in the reports bucket directory
+            Path reportsDir = tempBucketDir.getRoot().toPath().resolve("reports");
+            try (var files = Files.list(reportsDir)) {
+                List<String> lingeringPartials = files
+                        .map(p -> p.getFileName().toString())
+                        .filter(name -> name.contains(".partial-"))
+                        .toList();
+                assertTrue("Atomic streaming must leave zero lingering .partial-* files: " + lingeringPartials,
+                        lingeringPartials.isEmpty());
+            }
+        } finally {
+            if (prevSandbox == null) {
+                System.clearProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
+            } else {
+                System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, prevSandbox);
+            }
         }
     }
 

@@ -60,6 +60,13 @@ public class DefaultObjectHandler implements IObjectHandler {
                 response.setHeader("Content-Disposition",
                         "attachment; filename=\"" + safeDownloadFileName(objectKey) + "\"");
             }
+            long size = bucketStore.getObjectSize(bucketName, objectKey);
+            if (size >= 0L) {
+                response.setContentLengthLong(size);
+                // Also expose exact uncompressed byte size in a header that survives reverse-proxy
+                // gzip compression (where Nginx strips Content-Length in favor of chunked encoding).
+                response.setHeader("X-OSCAR-Object-Size", Long.toString(size));
+            }
             try (InputStream objectData = bucketStore.getObject(bucketName, objectKey)) {
                 objectData.transferTo(response.getOutputStream());
             }

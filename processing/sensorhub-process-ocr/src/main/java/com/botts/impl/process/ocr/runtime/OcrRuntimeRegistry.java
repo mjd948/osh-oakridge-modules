@@ -626,6 +626,11 @@ public final class OcrRuntimeRegistry {
         }
 
         @Override
+        public List<OcrRead> recognize(BufferedImage frame, int detMaxSide, double uprightContainerConfidence) {
+            return currentDelegate().recognize(frame, detMaxSide, uprightContainerConfidence);
+        }
+
+        @Override
         public boolean supportsFastRoiPass() {
             return currentDelegate().supportsFastRoiPass();
         }

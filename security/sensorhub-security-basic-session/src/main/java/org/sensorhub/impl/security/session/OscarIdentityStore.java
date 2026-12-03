@@ -80,7 +80,6 @@ public final class OscarIdentityStore {
 
     private static final Gson GSON = new GsonBuilder()
             .disableHtmlEscaping()
-            .setPrettyPrinting()
             .create();
 
     public static final class PasskeyRecord {
@@ -248,6 +247,7 @@ public final class OscarIdentityStore {
     private final Map<String, PendingChallenge> challenges = new ConcurrentHashMap<>();
     private final Map<String, RateBucket> rateBuckets = new ConcurrentHashMap<>();
     private volatile long lastSessionFlushAt;
+    private volatile long diskWriteCount;
 
     public OscarIdentityStore(ISensorHub hub,
                               ISecurityManager securityManager,
@@ -520,9 +520,14 @@ public final class OscarIdentityStore {
                 Files.move(tmp, storeFile, StandardCopyOption.REPLACE_EXISTING);
             }
             lastSessionFlushAt = System.currentTimeMillis();
+            diskWriteCount++;
         } catch (IOException e) {
             log.error("Failed to persist OSCAR identity store to {}", storeFile, e);
         }
+    }
+
+    long getDiskWriteCountForTesting() {
+        return diskWriteCount;
     }
 
     private void saveHubConfigurationQuietly() {
@@ -569,13 +574,36 @@ public final class OscarIdentityStore {
         }
     }
 
-    public void recordAuthSuccess(String remoteAddr, String username) {
+    public synchronized void recordAuthSuccess(String remoteAddr, String username) {
         if (username != null) {
             rateBuckets.remove("user:" + safeKey(username.toLowerCase(Locale.ROOT)));
-            UserProfileRecord profile = ensureProfile(username);
+            UserProfileRecord profile = ensureProfileNoSaveLocked(username);
             profile.lastLoginAt = System.currentTimeMillis();
             saveToDisk();
         }
+    }
+
+    /**
+     * Atomically records authentication success (clearing user rate-limit failures and updating
+     * {@code lastLoginAt}) and creates the persisted session in a single atomic disk write,
+     * eliminating the double-write penalty during login.
+     */
+    public synchronized String recordAuthSuccessAndCreateSession(
+            String remoteAddr,
+            String previousRawToken,
+            String username,
+            boolean keepSignedIn) {
+        long now = System.currentTimeMillis();
+        if (username != null) {
+            rateBuckets.remove("user:" + safeKey(username.toLowerCase(Locale.ROOT)));
+            UserProfileRecord profile = ensureProfileNoSaveLocked(username);
+            profile.lastLoginAt = now;
+        }
+        String rawToken = insertSessionLocked(previousRawToken, username, now, keepSignedIn);
+        if (username != null || persistSessions) {
+            saveToDisk();
+        }
+        return rawToken;
     }
 
     private void incrementBucket(String key, long now) {
@@ -602,17 +630,21 @@ public final class OscarIdentityStore {
 
     public static final int MAX_SESSIONS_PER_USER = 64;
 
-    public String createSession(String previousRawToken, String username, boolean keepSignedIn) {
+    public synchronized String createSession(String previousRawToken, String username, boolean keepSignedIn) {
+        String rawToken = insertSessionLocked(previousRawToken, username, System.currentTimeMillis(), keepSignedIn);
+        if (persistSessions)
+            saveToDisk();
+        return rawToken;
+    }
+
+    private String insertSessionLocked(String previousRawToken, String username, long now, boolean keepSignedIn) {
         if (previousRawToken != null && !previousRawToken.isEmpty()) {
             sessionsByHash.remove(PasswordHasher.sha256Hex(previousRawToken));
         }
         String rawToken = PasswordHasher.randomBase64Url(32);
         String tokenHash = PasswordHasher.sha256Hex(rawToken);
-        long now = System.currentTimeMillis();
         sessionsByHash.put(tokenHash, new PersistedSession(tokenHash, username, now, keepSignedIn));
         evictExcessSessionsForUser(username, tokenHash);
-        if (persistSessions)
-            saveToDisk();
         return rawToken;
     }
 
@@ -798,11 +830,25 @@ public final class OscarIdentityStore {
     }
 
     public synchronized UserProfileRecord ensureProfile(String username) {
+        boolean[] mutated = {false};
+        UserProfileRecord profile = ensureProfileNoSaveLocked(username, mutated);
+        if (mutated[0]) {
+            saveToDisk();
+        }
+        return profile;
+    }
+
+    private UserProfileRecord ensureProfileNoSaveLocked(String username) {
+        return ensureProfileNoSaveLocked(username, null);
+    }
+
+    private UserProfileRecord ensureProfileNoSaveLocked(String username, boolean[] mutated) {
         UserProfileRecord existing = profiles.get(username);
         if (existing != null) {
             if (existing.passkeyUserId == null || !PasswordHasher.isValidUnpaddedBase64Url(existing.passkeyUserId)) {
                 existing.passkeyUserId = PasswordHasher.randomBase64Url(32);
-                saveToDisk();
+                if (mutated != null)
+                    mutated[0] = true;
             }
             return existing;
         }
@@ -817,7 +863,8 @@ public final class OscarIdentityStore {
         created.passkeyUserId = PasswordHasher.randomBase64Url(32);
         created.createdAt = System.currentTimeMillis();
         profiles.put(username, created);
-        saveToDisk();
+        if (mutated != null)
+            mutated[0] = true;
         return created;
     }
 

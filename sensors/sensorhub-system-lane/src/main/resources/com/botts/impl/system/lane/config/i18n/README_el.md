@@ -36,7 +36,10 @@
   <summary>Βιντεοοδηγός (#06, 14.9s): Ρύθμιση συστήματος λωρίδας &amp; γεωαναφερθέντος διαγράμματος εγκατάστασης</summary>
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
-    <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/06-admin-manual-lane-and-site-diagram.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά" default>
   </video>
 </details>
 
@@ -44,7 +47,10 @@
   <summary>Βιντεοοδηγός (#07, 11.8s): Μεταφόρτωση εξωτερικού προσθέτου EML VM-250 &amp; ενεργοποίηση EML ανά λωρίδα</summary>
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
-    <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/07-admin-eml-plugin-setup.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά" default>
   </video>
 </details>
 
@@ -52,6 +58,13 @@
   <summary>Βιντεοοδηγός (#17, 32.4s): Ρύθμιση OCR οχημάτων, σύγκριση πολλαπλών διελεύσεων &amp; αξιολόγηση</summary>
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
-    <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/17-vehicle-ocr-and-adjudication.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά" default>
   </video>
 </details>
+
+## Επανάληψη OCR οχημάτων με περιστροφή
+
+Στο OCR οχημάτων, το `uprightContainerConfidence` (Βεβαιότητα πριν από επανάληψη με περιστροφή) έχει προεπιλογή `0.85` και δέχεται τιμές από `0.0` έως `1.0`. Υψηλότερη τιμή επαναλαμβάνει στις 180 μοίρες περισσότερες αβέβαιες όρθιες αναγνώσεις εμπορευματοκιβωτίων. Ισχύει για το ενσωματωμένο DBNet και στις δύο αναλύσεις, ανεξάρτητα ανά λωρίδα· δεν αλλάζει την αποδοχή υποψηφίων ή τα όρια γρήγορου μοντέλου και πρόωρης διακοπής μεταξύ καρέ. Τα προσαρμοσμένα πρόσθετα μπορεί να το αγνοούν. Οι αποθηκευμένες διαμορφώσεις χωρίς αυτό το πεδίο διατηρούν την προεπιλογή. Αποθηκεύστε και εφαρμόστε τη διαμόρφωση της λωρίδας με τη συνήθη διαδικασία Admin.

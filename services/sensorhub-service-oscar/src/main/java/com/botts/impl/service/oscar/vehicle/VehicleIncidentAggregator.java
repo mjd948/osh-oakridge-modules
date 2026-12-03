@@ -270,6 +270,14 @@ public final class VehicleIncidentAggregator {
         }
     }
 
+    public record ParsedFederatedPasses(
+            List<VehiclePassRecord> passes,
+            boolean federatedTruncated,
+            int federatedOmittedCount
+    ) {
+        public static final ParsedFederatedPasses EMPTY = new ParsedFederatedPasses(List.of(), false, 0);
+    }
+
     public record VehicleIncidentSpec(
             String rawVehicleId,
             String normalizedVehicleId,
@@ -277,7 +285,9 @@ public final class VehicleIncidentAggregator {
             String laneUIDs,
             boolean includeProfiles,
             List<VehiclePassRecord> federatedPasses,
-            List<String> profileOnlyObsIds
+            List<String> profileOnlyObsIds,
+            boolean federatedTruncated,
+            int federatedOmittedCount
     ) {
         public VehicleIncidentSpec(
                 String rawVehicleId,
@@ -287,7 +297,21 @@ public final class VehicleIncidentAggregator {
                 boolean includeProfiles,
                 List<VehiclePassRecord> federatedPasses
         ) {
-            this(rawVehicleId, normalizedVehicleId, matchMode, laneUIDs, includeProfiles, federatedPasses, List.of());
+            this(rawVehicleId, normalizedVehicleId, matchMode, laneUIDs, includeProfiles,
+                    federatedPasses, List.of(), false, 0);
+        }
+
+        public VehicleIncidentSpec(
+                String rawVehicleId,
+                String normalizedVehicleId,
+                MatchMode matchMode,
+                String laneUIDs,
+                boolean includeProfiles,
+                List<VehiclePassRecord> federatedPasses,
+                List<String> profileOnlyObsIds
+        ) {
+            this(rawVehicleId, normalizedVehicleId, matchMode, laneUIDs, includeProfiles,
+                    federatedPasses, profileOnlyObsIds, false, 0);
         }
     }
 
@@ -312,8 +336,42 @@ public final class VehicleIncidentAggregator {
             int distinctNodeCount,
             List<String> confirmedIsotopes,
             String latestDispositionLabel,
-            String latestDispositionGroup
-    ) {}
+            String latestDispositionGroup,
+            boolean federatedTruncated,
+            int federatedOmittedCount
+    ) {
+        public VehicleIncidentData(
+                String nodeId,
+                String nodeName,
+                String rawVehicleId,
+                String normalizedVehicleId,
+                String formattedVehicleId,
+                MatchMode matchMode,
+                String scopeSummary,
+                Instant start,
+                Instant end,
+                List<VehiclePassRecord> passes,
+                int totalMatchedBeforeLimit,
+                boolean truncated,
+                int alarmingPassCount,
+                int openAlarmPassCount,
+                int emlAutoReleasePassCount,
+                int spectroscopicPassCount,
+                int distinctLaneCount,
+                int distinctNodeCount,
+                List<String> confirmedIsotopes,
+                String latestDispositionLabel,
+                String latestDispositionGroup
+        ) {
+            this(
+                    nodeId, nodeName, rawVehicleId, normalizedVehicleId, formattedVehicleId,
+                    matchMode, scopeSummary, start, end, passes, totalMatchedBeforeLimit, truncated,
+                    alarmingPassCount, openAlarmPassCount, emlAutoReleasePassCount, spectroscopicPassCount,
+                    distinctLaneCount, distinctNodeCount, confirmedIsotopes, latestDispositionLabel,
+                    latestDispositionGroup, false, 0
+            );
+        }
+    }
 
     /**
      * Canonical vehicle identifier normalization: strips spaces, hyphens, slashes, and punctuation
@@ -397,10 +455,20 @@ public final class VehicleIncidentAggregator {
             boolean includeProfiles = !obj.has("includeProfiles")
                     || obj.get("includeProfiles").isJsonNull()
                     || obj.get("includeProfiles").getAsBoolean();
-            List<VehiclePassRecord> federatedPasses = obj.has("federatedPasses") && obj.get("federatedPasses").isJsonArray()
-                    ? parseFederatedPasses(obj.getAsJsonArray("federatedPasses"))
-                    : List.of();
-            return new VehicleIncidentSpec(rawVehicleId, normVehicleId, matchMode, laneUIDs, includeProfiles, federatedPasses);
+            ParsedFederatedPasses parsedFed = obj.has("federatedPasses") && obj.get("federatedPasses").isJsonArray()
+                    ? parseFederatedPassesWithMetadata(obj.getAsJsonArray("federatedPasses"))
+                    : ParsedFederatedPasses.EMPTY;
+            return new VehicleIncidentSpec(
+                    rawVehicleId,
+                    normVehicleId,
+                    matchMode,
+                    laneUIDs,
+                    includeProfiles,
+                    parsedFed.passes(),
+                    List.of(),
+                    parsedFed.federatedTruncated(),
+                    parsedFed.federatedOmittedCount()
+            );
         }
 
         if (trimmed.contains("vehicle=") || trimmed.contains("vehicleId=")) {
@@ -575,7 +643,9 @@ public final class VehicleIncidentAggregator {
                 Math.max(1, distinctNodes.size()),
                 List.copyOf(isotopes),
                 latestDispLabel,
-                latestDispGroup
+                latestDispGroup,
+                effectiveSpec.federatedTruncated(),
+                Math.max(0, effectiveSpec.federatedOmittedCount())
         );
     }
 
@@ -3294,6 +3364,8 @@ public final class VehicleIncidentAggregator {
         jw.name("generatedAt").value(DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
         jw.name("totalMatched").value(data.totalMatchedBeforeLimit());
         jw.name("truncated").value(data.truncated());
+        jw.name("federatedTruncated").value(data.federatedTruncated());
+        jw.name("federatedOmittedCount").value(data.federatedOmittedCount());
 
         jw.name("summary").beginObject();
         jw.name("totalPasses").value(data.passes().size());
@@ -3453,10 +3525,22 @@ public final class VehicleIncidentAggregator {
     }
 
     public static List<VehiclePassRecord> parseFederatedPasses(JsonArray arr) {
+        return parseFederatedPassesWithMetadata(arr).passes();
+    }
+
+    public static ParsedFederatedPasses parseFederatedPassesWithMetadata(JsonArray arr) {
         if (arr == null || arr.isEmpty()) {
-            return List.of();
+            return ParsedFederatedPasses.EMPTY;
         }
         int cap = Math.min(arr.size(), MAX_FEDERATED_PASSES);
+        int omittedCount = 0;
+        for (int i = cap; i < arr.size(); i++) {
+            JsonElement extra = arr.get(i);
+            if (extra != null && extra.isJsonObject()) {
+                omittedCount++;
+            }
+        }
+        boolean federatedTruncated = omittedCount > 0;
         List<VehiclePassRecord> parsed = new ArrayList<>(cap);
         for (int i = 0; i < cap; i++) {
             JsonElement el = arr.get(i);
@@ -3652,7 +3736,7 @@ public final class VehicleIncidentAggregator {
                     List.of()
             ));
         }
-        return List.copyOf(parsed);
+        return new ParsedFederatedPasses(List.copyOf(parsed), federatedTruncated, omittedCount);
     }
 
     private record LaneTopology(

@@ -195,6 +195,14 @@ public final class RuntimeExtensionsManager {
         return cargoUffManager;
     }
 
+    /**
+     * Releases any lazily started background workers (such as the Cargo UFF indexer)
+     * when the owning OSCAR service stops. Safe to call when all extensions are disabled.
+     */
+    public void shutdown() {
+        cargoUffManager.shutdown();
+    }
+
     public List<AdjudicationCodeConfig> getEffectiveCustomAdjudicationCodes() {
         List<AdjudicationCodeConfig> base = oscarConfig != null ? oscarConfig.customAdjudicationCodes : List.of();
         return policyPackManager.mergeEffectiveCodes(base);

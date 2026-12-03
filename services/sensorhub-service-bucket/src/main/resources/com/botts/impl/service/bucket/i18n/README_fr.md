@@ -16,3 +16,7 @@ Le **Service de stockage en compartiments** fournit un stockage d'objets sur le 
 - **Taille maximale de fichier (Mo) (`Max File Size (MB)`)** : Taille maximale autorisée (en mégaoctets) pour un fichier téléversé.
 - **Activer CORS (`Enable CORS`)** : Ajoute les en-têtes CORS permettant au Visualiseur OSCAR de récupérer et téléverser des fichiers.
 - **Sécurité (`Security`)** : Règles de contrôle d'accès définissant quels utilisateurs authentifiés peuvent lire ou téléverser des objets.
+
+## Listage borné et pagination
+
+Les points d'accès de listage d'objets prennent en charge une pagination bornée par curseur (`?prefix=&limit=&cursor=`) et renvoient les en-têtes `X-OSCAR-Truncated`, `X-OSCAR-Limit` et `X-OSCAR-Next-Cursor` (exposés via CORS). Les téléchargements d'objets incluent également `X-OSCAR-Object-Size` avec la taille exacte non compressée en octets afin de conserver une taille fiable même derrière la compression gzip. Les listages complets sans préfixe sur les compartiments internes à forte cardinalité (`videos`, `dailyfiles`, `ocr`) sont rejetés avec HTTP `400` afin d'éviter toute saturation mémoire sur des archives pluriannuelles.
