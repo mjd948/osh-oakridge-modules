@@ -1,0 +1,426 @@
+/*******************************************************************************
+
+ The contents of this file are subject to the Mozilla Public License, v. 2.0.
+ If a copy of the MPL was not distributed with this file, You can obtain one
+ at http://mozilla.org/MPL/2.0/.
+
+ Software distributed under the License is distributed on an "AS IS" basis,
+ WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License
+ for the specific language governing rights and limitations under the License.
+
+ The Initial Developer is Botts Innovative Research Inc. Portions created by the Initial
+ Developer are Copyright (C) 2026 the Initial Developer. All Rights Reserved.
+
+ ******************************************************************************/
+
+package com.botts.impl.service.oscar.diagnostics.health;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Inspects the read-only host health telemetry snapshot mounted at
+ * {@code /run/oscar-host-health/status.json} (NVMe/USB SMART wear, thermal throttling,
+ * NIC link speed &amp; errors, NTP offset, backup recency, and disk utilization) with
+ * zero {@code docker.sock} access, {@link LinkOption#NOFOLLOW_LINKS}, a strict
+ * {@code 128 KiB} byte cap, and a {@code 15 min} staleness threshold.
+ */
+public final class HostHealthStatusInspector {
+
+    public static final Path DEFAULT_STATUS_PATH = Path.of("/run/oscar-host-health/status.json");
+    public static final String STATUS_PATH_SYSPROP = "oscar.host.health.status.path";
+    public static final String STATUS_PATH_ENV = "OSCAR_HOST_HEALTH_STATUS_FILE";
+
+    public static final long DEFAULT_STALE_THRESHOLD_SECONDS = 900L;
+    public static final int MAX_STATUS_FILE_BYTES = 128 * 1024;
+
+    public record HostHealthStatus(
+            boolean configured,
+            boolean available,
+            boolean stale,
+            long staleThresholdSeconds,
+            Long ageSeconds,
+            String updatedAt,
+            String checkedAt,
+            String osFamily,
+            String ssdModel,
+            Double nvmeWearPctUsed,
+            Double nvmeAvailableSparePct,
+            Long nvmeMediaErrors,
+            Long nvmeUnsafeShutdowns,
+            Double nvmeTempCMax,
+            Double nvmeProjectedEnduranceYrs,
+            Double usbBackupWearPctUsed,
+            Double hoursSinceVerifiedBackup,
+            Boolean backupEnabled,
+            Double diskUsedPct,
+            Long diskUsedBytes,
+            Long diskTotalBytes,
+            Double cpuTempCMax,
+            Long cpuThermalThrottleCount,
+            Integer nicLinkSpeedMbps,
+            Long nicRxTxErrors,
+            Long nicRxDropped,
+            Long nicCarrierChanges,
+            Double ntpOffsetMs,
+            Boolean ntpSynced,
+            String message
+    ) {
+        public static HostHealthStatus unconfigured(Instant checkedAt, long staleThresholdSeconds) {
+            return new HostHealthStatus(
+                    false,
+                    false,
+                    false,
+                    staleThresholdSeconds,
+                    null,
+                    null,
+                    checkedAt.toString(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("configured", configured);
+            map.put("available", available);
+            map.put("stale", stale);
+            map.put("updatedAt", updatedAt);
+            map.put("checkedAt", checkedAt);
+            if (ageSeconds != null) {
+                map.put("ageSeconds", ageSeconds);
+            }
+            if (osFamily != null) {
+                map.put("osFamily", osFamily);
+            }
+            if (ssdModel != null) {
+                map.put("ssdModel", ssdModel);
+            }
+            map.put("nvmeWearPctUsed", nvmeWearPctUsed);
+            map.put("nvmeAvailableSparePct", nvmeAvailableSparePct);
+            map.put("nvmeMediaErrors", nvmeMediaErrors);
+            if (nvmeUnsafeShutdowns != null) {
+                map.put("nvmeUnsafeShutdowns", nvmeUnsafeShutdowns);
+            }
+            if (nvmeTempCMax != null) {
+                map.put("nvmeTempCMax", nvmeTempCMax);
+            }
+            if (nvmeProjectedEnduranceYrs != null) {
+                map.put("nvmeProjectedEnduranceYrs", nvmeProjectedEnduranceYrs);
+            }
+            map.put("usbBackupWearPctUsed", usbBackupWearPctUsed);
+            map.put("hoursSinceVerifiedBackup", hoursSinceVerifiedBackup);
+            if (backupEnabled != null) {
+                map.put("backupEnabled", backupEnabled);
+            }
+            map.put("diskUsedPct", diskUsedPct);
+            if (diskUsedBytes != null) {
+                map.put("diskUsedBytes", diskUsedBytes);
+            }
+            if (diskTotalBytes != null) {
+                map.put("diskTotalBytes", diskTotalBytes);
+            }
+            map.put("cpuTempCMax", cpuTempCMax);
+            if (cpuThermalThrottleCount != null) {
+                map.put("cpuThermalThrottleCount", cpuThermalThrottleCount);
+            }
+            map.put("nicLinkSpeedMbps", nicLinkSpeedMbps);
+            if (nicRxTxErrors != null) {
+                map.put("nicRxTxErrors", nicRxTxErrors);
+            }
+            if (nicRxDropped != null) {
+                map.put("nicRxDropped", nicRxDropped);
+            }
+            if (nicCarrierChanges != null) {
+                map.put("nicCarrierChanges", nicCarrierChanges);
+            }
+            map.put("ntpMaxOffsetMs", ntpOffsetMs);
+            if (ntpSynced != null) {
+                map.put("ntpSynced", ntpSynced);
+            }
+            if (message != null && !message.isBlank()) {
+                map.put("message", message);
+            }
+            return map;
+        }
+    }
+
+    private final Path statusPath;
+    private final Clock clock;
+    private final long staleThresholdSeconds;
+
+    public HostHealthStatusInspector() {
+        this(resolveConfiguredStatusPath(null), Clock.systemUTC(), DEFAULT_STALE_THRESHOLD_SECONDS);
+    }
+
+    public HostHealthStatusInspector(Path statusPath, Clock clock) {
+        this(statusPath, clock, DEFAULT_STALE_THRESHOLD_SECONDS);
+    }
+
+    public HostHealthStatusInspector(Path statusPath, Clock clock, long staleThresholdSeconds) {
+        if (staleThresholdSeconds <= 0L) {
+            throw new IllegalArgumentException("staleThresholdSeconds must be positive");
+        }
+        this.statusPath = statusPath;
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.staleThresholdSeconds = staleThresholdSeconds;
+    }
+
+    public static Path resolveConfiguredStatusPath(String configOverridePath) {
+        if (configOverridePath != null && !configOverridePath.isBlank()) {
+            return Path.of(configOverridePath.trim());
+        }
+        String sys = System.getProperty(STATUS_PATH_SYSPROP);
+        if (sys != null && !sys.isBlank()) {
+            return Path.of(sys.trim());
+        }
+        String env = System.getenv(STATUS_PATH_ENV);
+        if (env != null && !env.isBlank()) {
+            return Path.of(env.trim());
+        }
+        return DEFAULT_STATUS_PATH;
+    }
+
+    public HostHealthStatus inspect() {
+        Instant checkedAt = clock.instant();
+        if (statusPath == null) {
+            return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+        }
+        try {
+            if (Files.isSymbolicLink(statusPath)
+                    || !Files.isRegularFile(statusPath, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isReadable(statusPath)) {
+                return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+            }
+            long size = Files.size(statusPath);
+            if (size <= 0L || size > MAX_STATUS_FILE_BYTES) {
+                return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+            }
+            byte[] raw = readBoundedNoFollow(statusPath, MAX_STATUS_FILE_BYTES);
+            if (raw == null || raw.length == 0) {
+                return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+            }
+            JsonElement parsed = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8));
+            if (parsed == null || !parsed.isJsonObject()) {
+                return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+            }
+            return evaluateSnapshot(parsed.getAsJsonObject(), checkedAt, staleThresholdSeconds);
+        } catch (Exception ignored) {
+            return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+        }
+    }
+
+    static HostHealthStatus evaluateSnapshot(JsonObject root, Instant checkedAt, long staleThresholdSeconds) {
+        if (root == null) {
+            return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+        }
+        if (root.has("configured") && !getBoolean(root, "configured", true)) {
+            return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);
+        }
+
+        String updatedAt = getStringOrNull(root, "updatedAt");
+        boolean stale;
+        Long ageSeconds;
+        String message = null;
+        Instant updatedInstant = parseInstantOrNull(updatedAt);
+        if (updatedInstant == null) {
+            stale = true;
+            ageSeconds = null;
+            message = "Host health telemetry timestamp is missing or unparseable";
+        } else {
+            long rawAge = Duration.between(updatedInstant, checkedAt).getSeconds();
+            ageSeconds = Math.max(0L, rawAge);
+            stale = rawAge > staleThresholdSeconds;
+            if (stale) {
+                message = "Host health telemetry is stale (last update " + ageSeconds
+                        + "s ago; threshold " + staleThresholdSeconds + "s)";
+            }
+        }
+
+        return new HostHealthStatus(
+                true,
+                true,
+                stale,
+                staleThresholdSeconds,
+                ageSeconds,
+                updatedAt,
+                checkedAt.toString(),
+                getStringOrNull(root, "osFamily"),
+                getStringOrNull(root, "ssdModel"),
+                getDoubleOrNull(root, "nvmeWearPctUsed"),
+                getDoubleOrNull(root, "nvmeAvailableSparePct"),
+                getLongOrNull(root, "nvmeMediaErrors"),
+                getLongOrNull(root, "nvmeUnsafeShutdowns"),
+                getDoubleOrNull(root, "nvmeTempCMax"),
+                getDoubleOrNull(root, "nvmeProjectedEnduranceYrs"),
+                getDoubleOrNull(root, "usbBackupWearPctUsed"),
+                getDoubleOrNull(root, "hoursSinceVerifiedBackup"),
+                getBooleanOrNull(root, "backupEnabled"),
+                getDoubleOrNull(root, "diskUsedPct"),
+                getLongOrNull(root, "diskUsedBytes"),
+                getLongOrNull(root, "diskTotalBytes"),
+                getDoubleOrNull(root, "cpuTempCMax"),
+                getLongOrNull(root, "cpuThermalThrottleCount"),
+                getIntOrNull(root, "nicLinkSpeedMbps"),
+                getLongOrNull(root, "nicRxTxErrors"),
+                getLongOrNull(root, "nicRxDropped"),
+                getLongOrNull(root, "nicCarrierChanges"),
+                getDoubleOrNull(root, "ntpOffsetMs"),
+                getBooleanOrNull(root, "ntpSynced"),
+                message
+        );
+    }
+
+    private static byte[] readBoundedNoFollow(Path path, int maxBytes) throws IOException {
+        try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(4096, maxBytes));
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > maxBytes) {
+                    return null;
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static Instant parseInstantOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String getStringOrNull(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive()) {
+            return null;
+        }
+        try {
+            String val = el.getAsString().trim();
+            return val.isEmpty() ? null : val;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean getBoolean(JsonObject obj, String key, boolean defaultValue) {
+        Boolean b = getBooleanOrNull(obj, key);
+        return b != null ? b : defaultValue;
+    }
+
+    private static Boolean getBooleanOrNull(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive()) {
+            return null;
+        }
+        try {
+            var prim = el.getAsJsonPrimitive();
+            if (prim.isBoolean()) {
+                return prim.getAsBoolean();
+            }
+            if (prim.isString()) {
+                return Boolean.parseBoolean(prim.getAsString().trim());
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static Double getDoubleOrNull(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive()) {
+            return null;
+        }
+        try {
+            double v = el.getAsDouble();
+            return Double.isFinite(v) ? v : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static Long getLongOrNull(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive()) {
+            return null;
+        }
+        try {
+            if (el.getAsJsonPrimitive().isNumber()) {
+                double d = el.getAsDouble();
+                if (!Double.isFinite(d)) {
+                    return null;
+                }
+                return Math.round(d);
+            }
+            return Long.parseLong(el.getAsString().trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static Integer getIntOrNull(JsonObject obj, String key) {
+        Long val = getLongOrNull(obj, key);
+        if (val == null || val < Integer.MIN_VALUE || val > Integer.MAX_VALUE) {
+            return null;
+        }
+        return val.intValue();
+    }
+}

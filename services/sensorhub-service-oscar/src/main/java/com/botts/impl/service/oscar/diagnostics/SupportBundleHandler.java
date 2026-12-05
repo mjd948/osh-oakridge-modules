@@ -20,6 +20,7 @@ import com.botts.impl.service.bucket.util.RequestContext;
 import com.botts.impl.service.bucket.util.ServiceErrors;
 import com.botts.impl.service.oscar.Constants;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -137,6 +138,7 @@ public final class SupportBundleHandler implements IObjectHandler {
 
     private final ISensorHub hub;
     private final OSCARServiceConfig oscarConfig;
+    private final SubsystemHealthManager subsystemHealthManager;
     private final DiagnosticPaths paths;
     private final Clock clock;
     private final Logger logger;
@@ -144,7 +146,14 @@ public final class SupportBundleHandler implements IObjectHandler {
     public SupportBundleHandler(ISensorHub hub,
                                 OSCARServiceConfig oscarConfig,
                                 Logger logger) {
-        this(hub, oscarConfig, DiagnosticPaths.defaults(), Clock.systemUTC(), logger);
+        this(hub, oscarConfig, null, DiagnosticPaths.defaults(), Clock.systemUTC(), logger);
+    }
+
+    public SupportBundleHandler(ISensorHub hub,
+                                OSCARServiceConfig oscarConfig,
+                                SubsystemHealthManager subsystemHealthManager,
+                                Logger logger) {
+        this(hub, oscarConfig, subsystemHealthManager, DiagnosticPaths.defaults(), Clock.systemUTC(), logger);
     }
 
     public SupportBundleHandler(ISensorHub hub,
@@ -152,8 +161,18 @@ public final class SupportBundleHandler implements IObjectHandler {
                                 DiagnosticPaths paths,
                                 Clock clock,
                                 Logger logger) {
+        this(hub, oscarConfig, null, paths, clock, logger);
+    }
+
+    public SupportBundleHandler(ISensorHub hub,
+                                OSCARServiceConfig oscarConfig,
+                                SubsystemHealthManager subsystemHealthManager,
+                                DiagnosticPaths paths,
+                                Clock clock,
+                                Logger logger) {
         this.hub = Objects.requireNonNull(hub, "hub");
         this.oscarConfig = oscarConfig;
+        this.subsystemHealthManager = subsystemHealthManager;
         this.paths = Objects.requireNonNull(paths, "paths");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.logger = logger != null ? logger : LoggerFactory.getLogger(SupportBundleHandler.class);
@@ -290,11 +309,16 @@ public final class SupportBundleHandler implements IObjectHandler {
         JvmDiagnosticsResult jvmResult = collectJvmDiagnostics(redactionStats);
         entries.put("backend/jvm-diagnostics.json", jsonBytes(jvmResult.payload));
 
-        // 3. Storage & readiness summary + host UPS telemetry snapshot
+        // 3. Storage & readiness summary + host UPS telemetry snapshot + predictive subsystem health summary
         JsonElement redactedUpsStatus = collectRedactedUpsStatus(redactionStats);
         Map<String, Object> storageSummary = collectStorageDiagnostics(redactedUpsStatus);
         entries.put("backend/storage-summary.json", jsonBytes(storageSummary));
         entries.put("backend/ups-status.json", jsonBytes(redactedUpsStatus));
+        JsonElement redactedSubsystemHealth = collectRedactedSubsystemHealth(redactionStats);
+        if (redactedSubsystemHealth != null) {
+            entries.put("backend/subsystem-health.json", jsonBytes(redactedSubsystemHealth));
+            storageSummary.put("subsystemHealth", redactedSubsystemHealth);
+        }
 
         // 4. Sanitized SensorHub config.json (never reads secret files or keystores)
         String runtimeOscarVersion = resolveDefaultOscarVersion();
@@ -685,6 +709,19 @@ public final class SupportBundleHandler implements IObjectHandler {
         Map<String, Object> upsMap = new UpsStatusInspector(
                 UpsStatusInspector.resolveConfiguredStatusPath(), clock).inspect().toMap();
         return SupportBundleRedactor.redactJson(PRETTY_GSON.toJsonTree(upsMap), stats);
+    }
+
+    private JsonElement collectRedactedSubsystemHealth(SupportBundleRedactor.RedactionStats stats) {
+        if (subsystemHealthManager == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> snapshot = subsystemHealthManager.buildSupportBundleSnapshot();
+            return SupportBundleRedactor.redactJson(PRETTY_GSON.toJsonTree(snapshot), stats);
+        } catch (Exception e) {
+            logger.debug("Could not capture predictive subsystem health snapshot for support bundle: {}", e.getMessage());
+            return null;
+        }
     }
 
     private Map<String, Object> collectStorageDiagnostics(JsonElement redactedUpsStatus) {

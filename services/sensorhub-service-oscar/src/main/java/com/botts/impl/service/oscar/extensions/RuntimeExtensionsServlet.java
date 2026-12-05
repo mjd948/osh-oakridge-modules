@@ -172,6 +172,11 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
             sendDownload(resp, "application/json;charset=utf-8", "oscar-policy-pack.json", bytes);
             return;
         }
+        if ("/diagnostics/export".equals(sub)) {
+            byte[] bytes = manager.exportCurrentDiagnosticsPackJson().getBytes(StandardCharsets.UTF_8);
+            sendDownload(resp, "application/json;charset=utf-8", "oscar-diagnostics-pack.json", bytes);
+            return;
+        }
 
         if ("/templates/ocr-pack.zip".equals(sub)) {
             sendDownload(resp, "application/zip", "oscar-ocr-pack-template.zip", manager.buildOcrStarterTemplateZip());
@@ -185,6 +190,11 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
         if ("/templates/policy-pack.json".equals(sub)) {
             sendDownload(resp, "application/json;charset=utf-8", "oscar-policy-pack-template.json",
                     manager.buildPolicyPackTemplateJson().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/templates/diagnostics-pack.json".equals(sub)) {
+            sendDownload(resp, "application/json;charset=utf-8", "oscar-diagnostics-pack-template.json",
+                    manager.buildDiagnosticsPackTemplateJson().getBytes(StandardCharsets.UTF_8));
             return;
         }
 
@@ -320,6 +330,21 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         return;
                     }
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
+                }
+                case "/diagnostics/upload" -> {
+                    String fn = requireFileName(req);
+                    manager.uploadDiagnosticsPackage(fn, req.getInputStream());
+                    sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
+                }
+                case "/diagnostics/action" -> {
+                    JsonObject body = readJsonBody(req);
+                    String action = getString(body, "action");
+                    if ("reset".equals(action)) {
+                        manager.resetDiagnosticsToDefault();
+                        sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
+                    } else {
+                        sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported diagnostics action: " + action);
+                    }
                 }
                 case "/eml/upload" -> {
                     String fn = requireFileName(req);

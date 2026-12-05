@@ -1,5 +1,7 @@
 package com.botts.impl.service.oscar.media;
 
+import com.google.gson.annotations.SerializedName;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -111,6 +113,7 @@ public record MediaManifest(
     }
 
     public enum SourceState {
+        @SerializedName(value = "PRESERVED_FOR_ROLLBACK", alternate = {"AVAILABLE"})
         PRESERVED_FOR_ROLLBACK,
         ELIGIBLE_FOR_DELETION,
         DELETED

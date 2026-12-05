@@ -15,6 +15,7 @@
 
 package com.botts.impl.service.oscar;
 
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemDiagnosticsConfig;
 import com.botts.impl.service.oscar.siteinfo.SiteDiagramConfig;
 import com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig;
 import com.botts.impl.service.oscar.video.VideoRetentionConfig;
@@ -70,6 +71,9 @@ public class OSCARServiceConfig extends ServiceConfig {
 
     @DisplayInfo(label = "Storage Pressure Retention Config", desc = "Filesystem-usage settings for emergency video cleanup")
     public StoragePressureRetentionConfig storagePressureRetentionConfig;
+
+    @DisplayInfo(label = "Predictive Subsystem Health Config", desc = "Long-term status-of-health bounded rollup retention, statistical anomaly thresholds, and host health telemetry settings")
+    public SubsystemDiagnosticsConfig subsystemDiagnosticsConfig = new SubsystemDiagnosticsConfig();
 
     @DisplayInfo.Required
     @DisplayInfo(label = "Node ID", desc = "Unique identifier of this OSCAR node")

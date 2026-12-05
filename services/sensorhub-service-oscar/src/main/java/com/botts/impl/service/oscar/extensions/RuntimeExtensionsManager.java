@@ -9,6 +9,7 @@ import com.botts.impl.process.ocr.runtime.OcrRuntimeRegistry;
 import com.botts.impl.process.ocr.runtime.OcrRuntimeStatus;
 import com.botts.impl.service.oscar.AdjudicationCodeConfig;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.eml.EmlPluginHandler;
 import com.botts.impl.service.oscar.uff.CargoUffManager;
 import com.google.gson.Gson;
@@ -51,6 +52,8 @@ import java.util.zip.ZipOutputStream;
  *   <li>Trusted Enterprise X.509 CA Certificates ({@code extensions/trusted-certs/})</li>
  *   <li>Agency Adjudication Code &amp; Policy Packs ({@code extensions/policy-packs/})</li>
  *   <li>EML Primary-Scan Alarm Assessment Plugins ({@code eml-plugin/})</li>
+ *   <li>Cargo Non-Intrusive Inspection WCO UFF Shares ({@code extensions/uff/})</li>
+ *   <li>Predictive Maintenance Assessment Rules &amp; Advisors ({@code extensions/diagnostics/})</li>
  * </ul>
  */
 public final class RuntimeExtensionsManager {
@@ -73,6 +76,7 @@ public final class RuntimeExtensionsManager {
     private final OfflineMapManager offlineMapManager;
     private final PolicyPackManager policyPackManager;
     private final CargoUffManager cargoUffManager;
+    private final DiagnosticsExtensionManager diagnosticsExtensionManager;
 
     public RuntimeExtensionsManager(
             ISensorHub hub,
@@ -165,6 +169,10 @@ public final class RuntimeExtensionsManager {
                 logger,
                 bucketStoreSupplier != null ? bucketStoreSupplier : () -> null
         );
+        this.diagnosticsExtensionManager = new DiagnosticsExtensionManager(
+                this.extensionsRoot.resolve("diagnostics"),
+                logger
+        );
     }
 
     private static Path resolveDefaultExtensionsRoot() {
@@ -195,12 +203,35 @@ public final class RuntimeExtensionsManager {
         return cargoUffManager;
     }
 
+    public DiagnosticsExtensionManager getDiagnosticsExtensionManager() {
+        return diagnosticsExtensionManager;
+    }
+
     /**
-     * Releases any lazily started background workers (such as the Cargo UFF indexer)
-     * when the owning OSCAR service stops. Safe to call when all extensions are disabled.
+     * Binds the live {@link SubsystemHealthManager} to Runtime Extension Domain #8
+     * ({@code diagnostics}) so startup restore and live uploads/resets hot-swap assessment rules
+     * and advisors immediately.
+     */
+    public void bindSubsystemHealthManager(SubsystemHealthManager healthManager) {
+        diagnosticsExtensionManager.bindHealthManager(healthManager);
+    }
+
+    /**
+     * Restores any persisted custom predictive diagnostics pack/plugin from
+     * {@code extensions/diagnostics/}. Safe to invoke after {@link #bindSubsystemHealthManager}.
+     */
+    public void restoreDiagnosticsOnStartup() {
+        diagnosticsExtensionManager.restoreActiveOnStartup();
+    }
+
+    /**
+     * Releases any lazily started background workers (such as the Cargo UFF indexer) and
+     * closes any loaded extension plugin {@link java.net.URLClassLoader} instances when the
+     * owning OSCAR service stops. Safe to call when all extensions are disabled.
      */
     public void shutdown() {
         cargoUffManager.shutdown();
+        diagnosticsExtensionManager.shutdown();
     }
 
     public List<AdjudicationCodeConfig> getEffectiveCustomAdjudicationCodes() {
@@ -210,7 +241,8 @@ public final class RuntimeExtensionsManager {
 
     /**
      * Restores all persisted custom runtime extensions during OSCAR startup so upgrades never
-     * overwrite or drop site-configured OCR models, regional maps, spectroscopy packs, CAs, or policies.
+     * overwrite or drop site-configured OCR models, regional maps, spectroscopy packs, CAs,
+     * policies, Cargo UFF settings, or predictive diagnostics rule packs/plugins.
      */
     public void restoreAllOnStartup() {
         restoreOcrOnStartup();
@@ -219,6 +251,7 @@ public final class RuntimeExtensionsManager {
         offlineMapManager.restoreActiveOnStartup();
         policyPackManager.restoreActiveOnStartup();
         cargoUffManager.restoreOnStartup();
+        diagnosticsExtensionManager.restoreActiveOnStartup();
     }
 
     private void restoreOcrOnStartup() {
@@ -278,6 +311,7 @@ public final class RuntimeExtensionsManager {
                 : EmlRuntimeRegistry.forHub(hub).getStatus();
         root.put("eml", emlStatusToMap(emlSt));
         root.put("uff", cargoUffManager.getAdminStatus());
+        root.put("diagnostics", diagnosticsExtensionManager.getStatus());
         return root;
     }
 
@@ -492,6 +526,36 @@ public final class RuntimeExtensionsManager {
     public Map<String, Object> resetPolicyPack() throws IOException {
         return policyPackManager.resetToDefault(
                 oscarConfig != null ? oscarConfig.customAdjudicationCodes : List.of());
+    }
+
+    // --- Predictive Diagnostics Rules & Advisors Upload, Export & Reset ---
+
+    public Map<String, Object> uploadDiagnosticsPackage(String rawName, InputStream in) throws Exception {
+        String safeName = EmlPluginHandler.sanitizeOrNull(rawName);
+        if (safeName == null || !DiagnosticsExtensionManager.isSupportedUploadName(safeName)) {
+            throw new IllegalArgumentException(
+                    "Invalid diagnostics package filename (expected .json, .jar, or .zip): " + rawName);
+        }
+        Path tmpDir = PolicyPackManager.resolveSafeTempDir(diagnosticsExtensionManager.getStorageDir());
+        Path tmp = Files.createTempFile(tmpDir, "oscar-diag-upload-", "-" + safeName);
+        try {
+            streamBoundedToFile(in, tmp, DiagnosticsExtensionManager.maxUploadBytesForName(safeName));
+            return diagnosticsExtensionManager.installFromFile(safeName, tmp);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    public Map<String, Object> resetDiagnosticsToDefault() throws IOException {
+        return diagnosticsExtensionManager.resetToDefault();
+    }
+
+    public String buildDiagnosticsPackTemplateJson() {
+        return diagnosticsExtensionManager.buildStarterTemplateJson();
+    }
+
+    public String exportCurrentDiagnosticsPackJson() {
+        return diagnosticsExtensionManager.exportActivePackJson();
     }
 
     // --- EML Upload & Unload ---

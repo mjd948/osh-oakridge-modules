@@ -30,7 +30,12 @@ public enum ReportCmdType {
     VEHICLE_INCIDENT_PDF,
     VEHICLE_INCIDENT_CSV,
     VEHICLE_INCIDENT_JSON,
-    VEHICLE_INCIDENT_XLSX;
+    VEHICLE_INCIDENT_XLSX,
+    SUBSYSTEM_HEALTH,
+    SUBSYSTEM_HEALTH_PDF,
+    SUBSYSTEM_HEALTH_CSV,
+    SUBSYSTEM_HEALTH_JSON,
+    SUBSYSTEM_HEALTH_XLSX;
 
     public boolean isAdjudicationDetails() {
         return baseType() == ADJUDICATION_DETAILS;
@@ -38,6 +43,10 @@ public enum ReportCmdType {
 
     public boolean isVehicleIncident() {
         return baseType() == VEHICLE_INCIDENT;
+    }
+
+    public boolean isSubsystemHealth() {
+        return baseType() == SUBSYSTEM_HEALTH;
     }
 
     public ReportCmdType baseType() {
@@ -56,6 +65,11 @@ public enum ReportCmdType {
                  VEHICLE_INCIDENT_CSV,
                  VEHICLE_INCIDENT_JSON,
                  VEHICLE_INCIDENT_XLSX -> VEHICLE_INCIDENT;
+            case SUBSYSTEM_HEALTH,
+                 SUBSYSTEM_HEALTH_PDF,
+                 SUBSYSTEM_HEALTH_CSV,
+                 SUBSYSTEM_HEALTH_JSON,
+                 SUBSYSTEM_HEALTH_XLSX -> SUBSYSTEM_HEALTH;
         };
     }
 

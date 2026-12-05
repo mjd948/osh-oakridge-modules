@@ -28,3 +28,11 @@ Click `Add New Module` and select `Aspect Sensor Driver` from the list of availa
 - Position Config Tab: Click 'Add' for both the 'Location' and 'Orientation' sections
   - **Location:** The location of the sensor
   - **Orientation:** The orientation of the sensor
+
+## Long-Term Status of Health Telemetry Contract
+
+This driver feeds OSCAR's Predictive Subsystem Health pipeline (`SubsystemHealthManager` live ingestion and `SubsystemHealthBackfillWorker` Parquet backfill) through its standard portal SWE outputs:
+
+- **Consumed outputs:** `gammaCounts`, `neutronCounts`, `occupancy`, `speed` (`>100 kph` window artifacts excluded), `dailyFile`, and `connectionStatus`.
+- **Default Layer 2 advisor:** `aspect-rpm-advisor` (`ASPECT_RPM` family).
+- **Extending rules or hardware guidance:** See [SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md](https://github.com/ORNL/osh-oakridge-modules/blob/main/docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md) for the complete SWE field/unit contract, built-in Layer 1 `SubsystemAssessmentRule` catalog, and `ServiceLoader` templates for custom rules and `EquipmentDiagnosticAdvisor` plugins.

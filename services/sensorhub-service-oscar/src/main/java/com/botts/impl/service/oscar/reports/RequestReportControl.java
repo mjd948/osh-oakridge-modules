@@ -28,6 +28,7 @@ import com.botts.impl.service.oscar.reports.types.EventReport;
 import com.botts.impl.service.oscar.reports.types.LaneReport;
 import com.botts.impl.service.oscar.reports.types.RDSReport;
 import com.botts.impl.service.oscar.reports.types.Report;
+import com.botts.impl.service.oscar.reports.types.SubsystemHealthReport;
 import com.botts.impl.service.oscar.reports.types.VehicleIncidentReport;
 import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.botts.impl.service.oscar.vehicle.VehicleIncidentAggregator;
@@ -288,6 +289,8 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
             return out -> new VehicleIncidentReport(out, start, end, laneUIDs, format, module);
         } else if (type == ReportCmdType.RDS_SITE) {
             return out -> new RDSReport(out, start, end, laneUIDs, format, module);
+        } else if (type == ReportCmdType.SUBSYSTEM_HEALTH) {
+            return out -> new SubsystemHealthReport(out, start, end, laneUIDs, format, module);
         }
         return null;
     }

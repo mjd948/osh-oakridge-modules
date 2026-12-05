@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Map;
 import java.util.Objects;
@@ -69,7 +68,7 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     @Override
     public void doGet(RequestContext ctx) throws IOException, SecurityException {
         var bucketName = ctx.getBucketName();
-        var objectKey = Paths.get(ctx.getObjectKey()).toString();
+        var objectKey = normalizeStreamKey(Paths.get(ctx.getObjectKey()).toString());
         checkGetPermission(ctx, bucketName);
 
         long now = System.currentTimeMillis();
@@ -173,17 +172,32 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         return trimmed;
     }
 
-    private String resolveStreamKey(String bucketName, String objectKey) {
-        if (!streamBucketName.equals(bucketName) || objectKey == null || objectKey.isEmpty()) {
+    static String normalizeStreamKey(String key) {
+        if (key == null) {
             return null;
         }
-        if (objectKey.endsWith(M3U8_SUFFIX)) {
-            return objectKey;
+        String normalized = key.replace('\\', '/').trim();
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
         }
-        if (objectKey.endsWith(TS_SUFFIX)) {
-            Path parent = Paths.get(objectKey).getParent();
-            if (parent != null) {
-                String candidate = parent.resolve("live.m3u8").toString();
+        while (normalized.contains("//")) {
+            normalized = normalized.replace("//", "/");
+        }
+        return normalized;
+    }
+
+    private String resolveStreamKey(String bucketName, String objectKey) {
+        String normalizedKey = normalizeStreamKey(objectKey);
+        if (!streamBucketName.equals(bucketName) || normalizedKey == null || normalizedKey.isEmpty()) {
+            return null;
+        }
+        if (normalizedKey.endsWith(M3U8_SUFFIX)) {
+            return normalizedKey;
+        }
+        if (normalizedKey.endsWith(TS_SUFFIX)) {
+            int lastSlash = normalizedKey.lastIndexOf('/');
+            if (lastSlash > 0) {
+                String candidate = normalizedKey.substring(0, lastSlash + 1) + "live.m3u8";
                 if (activeStreams.containsKey(candidate)) {
                     return candidate;
                 }
@@ -234,10 +248,11 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     }
 
     public boolean hasActiveViewers(String streamName, long now) {
-        if (streamName == null || streamName.isBlank() || !activeStreams.containsKey(streamName)) {
+        String normalizedName = normalizeStreamKey(streamName);
+        if (normalizedName == null || normalizedName.isBlank() || !activeStreams.containsKey(normalizedName)) {
             return false;
         }
-        ConcurrentHashMap<String, Long> leases = viewerLeasesByStream.get(streamName);
+        ConcurrentHashMap<String, Long> leases = viewerLeasesByStream.get(normalizedName);
         if (leases == null || leases.isEmpty()) {
             return false;
         }
@@ -251,29 +266,38 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     }
 
     boolean refreshManifestActivity(String bucketName, String objectKey, long accessTime) {
-        if (!streamBucketName.equals(bucketName) || !objectKey.endsWith(M3U8_SUFFIX)) {
+        String normalizedKey = normalizeStreamKey(objectKey);
+        if (!streamBucketName.equals(bucketName) || normalizedKey == null || !normalizedKey.endsWith(M3U8_SUFFIX)) {
             return false;
         }
 
-        return activeStreams.computeIfPresent(objectKey,
+        return activeStreams.computeIfPresent(normalizedKey,
                 (key, stream) -> new ActiveStream(stream.control(), accessTime)) != null;
     }
 
     // Called by ffmpeg hlscontrols
     public void addControl(String streamName, HLSControl<?> control) {
+        String normalizedName = normalizeStreamKey(streamName);
+        if (normalizedName == null || normalizedName.isEmpty()) {
+            return;
+        }
         // Start the timeout at stream creation. A stream that is never requested must not run
         // forever, while authorized manifest polling (including pre-manifest 404s) refreshes it.
-        viewerLeasesByStream.remove(streamName);
-        closedViewersByStream.remove(streamName);
-        activeStreams.put(streamName, new ActiveStream(control, System.currentTimeMillis()));
+        viewerLeasesByStream.remove(normalizedName);
+        closedViewersByStream.remove(normalizedName);
+        activeStreams.put(normalizedName, new ActiveStream(control, System.currentTimeMillis()));
     }
 
     public void removeControl(String stream, HLSControl<?> control) {
-        ActiveStream updated = activeStreams.computeIfPresent(stream,
+        String normalizedName = normalizeStreamKey(stream);
+        if (normalizedName == null || normalizedName.isEmpty()) {
+            return;
+        }
+        ActiveStream updated = activeStreams.computeIfPresent(normalizedName,
                 (key, activeStream) -> activeStream.control() == control ? null : activeStream);
         if (updated == null) {
-            viewerLeasesByStream.remove(stream);
-            closedViewersByStream.remove(stream);
+            viewerLeasesByStream.remove(normalizedName);
+            closedViewersByStream.remove(normalizedName);
         }
     }
 
@@ -313,11 +337,13 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     }
 
     boolean isActiveStream(String streamName) {
-        return activeStreams.containsKey(streamName);
+        String normalizedName = normalizeStreamKey(streamName);
+        return normalizedName != null && activeStreams.containsKey(normalizedName);
     }
 
     long getLastAccessMillis(String streamName) {
-        ActiveStream stream = activeStreams.get(streamName);
+        String normalizedName = normalizeStreamKey(streamName);
+        ActiveStream stream = normalizedName != null ? activeStreams.get(normalizedName) : null;
         return stream != null ? stream.lastAccessMillis() : -1L;
     }
 

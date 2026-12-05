@@ -5,8 +5,18 @@
 package com.botts.impl.service.oscar.uff;
 
 import com.botts.impl.service.bucket.filesystem.FileSystemBucketStore;
+import com.botts.impl.service.oscar.uff.UffSmbConnector.CachedDirState;
+import com.botts.impl.service.oscar.uff.UffSmbConnector.ParsedSmbEndpoint;
+import com.botts.impl.service.oscar.uff.UffSmbConnector.RemoteUffFileEntry;
+import com.botts.impl.service.oscar.uff.UffSmbConnector.SmbSessionHandle;
+import com.botts.impl.service.oscar.uff.UffSmbConnector.UffDiscoveryResult;
 import com.botts.impl.service.oscar.uff.WcoUffModels.UffCaseMetadata;
 import com.botts.impl.service.oscar.uff.WcoUffModels.UffSearchMatch;
+import com.hierynomus.mserref.NtStatus;
+import com.hierynomus.mssmb2.SMB2MessageCommandCode;
+import com.hierynomus.mssmb2.SMBApiException;
+import com.hierynomus.protocol.transport.TransportException;
+import com.hierynomus.smbj.common.SMBRuntimeException;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -14,13 +24,18 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.SocketException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.*;
@@ -314,6 +329,207 @@ public class CargoUffIntegrationTest {
         }
     }
 
+    @Test
+    public void fatalSmbTransportFailureDistinguishesSessionDropFromSingleArchiveErrors() {
+        // Fatal SMB transport / session / share closures
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Failed opening SMB UFF file 'a.uff': DiskShare has already been closed",
+                        new SMBRuntimeException("DiskShare has already been closed"))));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("SMB read failed", new TransportException(new SocketException("Connection reset")))));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Broken transport", new ClosedChannelException())));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Write error: Broken pipe")));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Session has been closed")));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Wrapped TransportException during read")));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Session deleted", new SMBApiException(
+                        NtStatus.STATUS_USER_SESSION_DELETED.getValue(),
+                        SMB2MessageCommandCode.SMB2_CREATE,
+                        "STATUS_USER_SESSION_DELETED",
+                        null))));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Network name deleted", new SMBApiException(
+                        NtStatus.STATUS_NETWORK_NAME_DELETED.getValue(),
+                        SMB2MessageCommandCode.SMB2_CREATE,
+                        "STATUS_NETWORK_NAME_DELETED",
+                        null))));
+
+        IOException withSuppressedDrop = new IOException("Read error");
+        withSuppressedDrop.addSuppressed(new SMBRuntimeException("DiskShare has already been closed"));
+        assertTrue(CargoUffManager.isFatalSmbTransportFailure(withSuppressedDrop));
+
+        // Non-fatal single-file corrupt archive or per-file SMB access/not-found errors
+        assertFalse(CargoUffManager.isFatalSmbTransportFailure(null));
+        assertFalse(CargoUffManager.isFatalSmbTransportFailure(
+                new ZipException("invalid END header (bad central directory offset)")));
+        assertFalse(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Missing required <UFF> XML manifest inside archive")));
+        assertFalse(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Failed opening SMB UFF file 'missing.uff'", new SMBApiException(
+                        NtStatus.STATUS_OBJECT_NAME_NOT_FOUND.getValue(),
+                        SMB2MessageCommandCode.SMB2_CREATE,
+                        "STATUS_OBJECT_NAME_NOT_FOUND",
+                        null))));
+        assertFalse(CargoUffManager.isFatalSmbTransportFailure(
+                new IOException("Failed opening SMB UFF file 'locked.uff'", new SMBApiException(
+                        NtStatus.STATUS_ACCESS_DENIED.getValue(),
+                        SMB2MessageCommandCode.SMB2_CREATE,
+                        "STATUS_ACCESS_DENIED",
+                        null))));
+    }
+
+    @Test
+    public void smbRefreshFailsClosedOnTransportDropSkipsMalformedFileAndExposesLiveDiscoveredTotal() throws Exception {
+        Path tempDir = tempFolder.getRoot().toPath();
+        Path stagingFiles = Files.createDirectories(tempDir.resolve("smb-backing/2026/11/20/SCAN-A"));
+
+        String uuid1 = "aaaaaaaa-1111-4111-8111-111111111111";
+        String uuid2 = "bbbbbbbb-2222-4222-8222-222222222222";
+        String uuidBad = "cccccccc-3333-4333-8333-333333333333";
+        String uuid4 = "dddddddd-4444-4444-8444-444444444444";
+
+        Path goodFile1 = stagingFiles.resolve(uuid1 + ".uff");
+        Path goodFile2 = stagingFiles.resolve(uuid2 + ".uff");
+        Path corruptFile = stagingFiles.resolve(uuidBad + ".uff");
+        Path goodFile4 = stagingFiles.resolve(uuid4 + ".uff");
+        writeSampleUff2Sparse(goodFile1, uuid1, "2026-11-20T10:00:00Z");
+        writeSampleUff2Sparse(goodFile2, uuid2, "2026-11-20T11:00:00Z");
+        Files.writeString(corruptFile, "NOT A VALID ZIP ARCHIVE PAYLOAD", StandardCharsets.UTF_8);
+        writeSampleUff2Sparse(goodFile4, uuid4, "2026-11-20T12:00:00Z");
+
+        String dirKey = "2026/11/20/SCAN-A";
+        RemoteUffFileEntry e1 = new RemoteUffFileEntry(
+                goodFile1.getFileName().toString(), dirKey + "/" + goodFile1.getFileName(),
+                Files.size(goodFile1), 1_700_000_000_000L);
+        RemoteUffFileEntry eBad = new RemoteUffFileEntry(
+                corruptFile.getFileName().toString(), dirKey + "/" + corruptFile.getFileName(),
+                Files.size(corruptFile), 1_700_000_001_000L);
+        RemoteUffFileEntry e2 = new RemoteUffFileEntry(
+                goodFile2.getFileName().toString(), dirKey + "/" + goodFile2.getFileName(),
+                Files.size(goodFile2), 1_700_000_002_000L);
+        RemoteUffFileEntry e4 = new RemoteUffFileEntry(
+                goodFile4.getFileName().toString(), dirKey + "/" + goodFile4.getFileName(),
+                Files.size(goodFile4), 1_700_000_003_000L);
+
+        Map<String, CachedDirState> observedDirs = Map.of(
+                dirKey, new CachedDirState(1_700_000_000_000L, 1_700_000_000_000L, false, 3, System.currentTimeMillis())
+        );
+
+        // 1. Single malformed .uff file is skipped safely AND discoveredTotal is exposed BEFORE loop ends
+        AtomicInteger discoveredTotalSeenMidLoop = new AtomicInteger(-1);
+        CargoUffManager[] healthyMgrHolder = new CargoUffManager[1];
+        CargoUffManager.SmbOperations singleCorruptOps = new CargoUffManager.SmbOperations() {
+            @Override
+            public SmbSessionHandle connect(ParsedSmbEndpoint endpoint, String domain, String username, String password) {
+                return new SmbSessionHandle(null, null, null, null, endpoint);
+            }
+
+            @Override
+            public UffDiscoveryResult discover(
+                    SmbSessionHandle handle,
+                    int maxFiles,
+                    Map<String, CachedDirState> prevDirs,
+                    boolean force,
+                    long nowMs) {
+                return new UffDiscoveryResult(
+                        List.of(e1, eBad, e2), false, maxFiles, 3, observedDirs, Set.of(), Set.of("", dirKey));
+            }
+
+            @Override
+            public UffSeekableSource openFile(SmbSessionHandle handle, RemoteUffFileEntry entry) throws IOException {
+                if (discoveredTotalSeenMidLoop.get() < 0) {
+                    Object liveDiscovered = healthyMgrHolder[0].getPublicActiveInfo().get("discoveredTotal");
+                    discoveredTotalSeenMidLoop.set(liveDiscovered instanceof Number n ? n.intValue() : -1);
+                }
+                return UffSeekableSource.fromLocalPath(stagingFiles.resolve(entry.fileName()));
+            }
+        };
+
+        CargoUffManager healthyMgr = new CargoUffManager(
+                tempDir.resolve("uff-smb-corrupt-skip"),
+                LoggerFactory.getLogger(CargoUffIntegrationTest.class),
+                () -> null,
+                UffShardIndexStore.DEFAULT_HOT_SUMMARY_LIMIT,
+                singleCorruptOps
+        );
+        healthyMgrHolder[0] = healthyMgr;
+        try {
+            Map<String, Object> status = healthyMgr.updateConfig(
+                    true, "smb", "smb://nas.example.test/oscar-uff", "", "", "", "reader", "pass", false, 60, true);
+            assertEquals("discoveredTotal must be updated immediately after discovery before per-file parsing completes",
+                    3, discoveredTotalSeenMidLoop.get());
+            assertEquals("Single malformed .uff must be skipped while healthy siblings index cleanly",
+                    2, status.get("indexedCount"));
+            assertEquals("", status.get("lastError"));
+            assertTrue("Healthy refresh must commit observedDirStates",
+                    healthyMgr.shardStore().dirStates().containsKey(dirKey));
+        } finally {
+            healthyMgr.shutdown();
+        }
+
+        // 2. Mid-loop SMB transport/session drop aborts immediately without poisoning observedDirStates
+        AtomicInteger openAttempts = new AtomicInteger(0);
+        CargoUffManager.SmbOperations droppingOps = new CargoUffManager.SmbOperations() {
+            @Override
+            public SmbSessionHandle connect(ParsedSmbEndpoint endpoint, String domain, String username, String password) {
+                return new SmbSessionHandle(null, null, null, null, endpoint);
+            }
+
+            @Override
+            public UffDiscoveryResult discover(
+                    SmbSessionHandle handle,
+                    int maxFiles,
+                    Map<String, CachedDirState> prevDirs,
+                    boolean force,
+                    long nowMs) {
+                return new UffDiscoveryResult(
+                        List.of(e1, e2, eBad, e4), false, maxFiles, 4, observedDirs, Set.of(), Set.of("", dirKey));
+            }
+
+            @Override
+            public UffSeekableSource openFile(SmbSessionHandle handle, RemoteUffFileEntry entry) throws IOException {
+                int attempt = openAttempts.incrementAndGet();
+                if (attempt == 1) {
+                    return UffSeekableSource.fromLocalPath(goodFile1);
+                }
+                throw new IOException(
+                        "Failed opening SMB UFF file '" + entry.relativePath() + "': DiskShare has already been closed",
+                        new SMBRuntimeException("DiskShare has already been closed"));
+            }
+        };
+
+        CargoUffManager droppingMgr = new CargoUffManager(
+                tempDir.resolve("uff-smb-transport-drop"),
+                LoggerFactory.getLogger(CargoUffIntegrationTest.class),
+                () -> null,
+                UffShardIndexStore.DEFAULT_HOT_SUMMARY_LIMIT,
+                droppingOps
+        );
+        try {
+            IOException thrown = assertThrows(IOException.class, () -> droppingMgr.updateConfig(
+                    true, "smb", "smb://nas.example.test/oscar-uff", "", "", "", "reader", "pass", false, 60, true));
+            assertTrue(thrown.getMessage().contains("DiskShare has already been closed"));
+            assertEquals("Refresh loop must abort immediately on fatal SMB transport failure instead of looping",
+                    2, openAttempts.get());
+            assertTrue("observedDirStates must NOT be poisoned after an aborted SMB refresh",
+                    droppingMgr.shardStore().dirStates().isEmpty());
+            assertEquals("Partial aborted refresh must not commit truncated index state",
+                    0, droppingMgr.shardStore().totalIndexed());
+            String lastError = (String) droppingMgr.getAdminStatus().get("lastError");
+            assertNotNull(lastError);
+            assertTrue("lastError must surface the SMB transport failure",
+                    lastError.contains("DiskShare has already been closed"));
+            assertEquals("Live discoveredTotal must already be exposed even if indexing later aborts",
+                    4, droppingMgr.getPublicActiveInfo().get("discoveredTotal"));
+        } finally {
+            droppingMgr.shutdown();
+        }
+    }
+
     private static void writeSampleUff2Sparse(Path dest, String uffUuid) throws IOException {
         writeSampleUff2Sparse(dest, uffUuid, "2026-11-20T13:47:46Z");
     }
@@ -461,6 +677,64 @@ public class CargoUffIntegrationTest {
             putEntry(zos, scanDir + "/HEMD-TX-LeftRight-1.png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47});
         }
         Files.write(dest, bos.toByteArray());
+    }
+
+    @Test
+    public void adaptiveFreshnessTtlPacesLargeSharesAndExposesInitialIndexingFlag() throws Exception {
+        Path tempDir = tempFolder.getRoot().toPath();
+        Path uffStateDir = tempDir.resolve("extensions/uff-adaptive");
+        Path nasRoot = tempDir.resolve("nas-adaptive/2026/11/20/SCANNER-01");
+        Files.createDirectories(nasRoot);
+        String uuid = "11111111-2222-3333-4444-555555555555";
+        writeSampleUff2Sparse(nasRoot.resolve(uuid + ".uff"), uuid);
+
+        CargoUffManager manager = new CargoUffManager(
+                uffStateDir,
+                LoggerFactory.getLogger(CargoUffIntegrationTest.class),
+                () -> null
+        );
+        manager.updateConfig(
+                true, "local", "", "", tempDir.resolve("nas-adaptive").toString(),
+                "", "", null, false, 60, true
+        );
+        try {
+            // Fast / small shares keep the 15s floor
+            manager.setLastRefreshTimingForTest(System.currentTimeMillis(), 0L);
+            assertEquals(15_000L, manager.effectiveFreshnessTtlMs());
+            manager.setLastRefreshTimingForTest(System.currentTimeMillis(), 2_000L);
+            assertEquals(15_000L, manager.effectiveFreshnessTtlMs());
+
+            // Slow 55k-file SMB shares scale 4x (14s -> 56s, 25s -> 100s) and cap at 120s
+            manager.setLastRefreshTimingForTest(System.currentTimeMillis(), 14_000L);
+            assertEquals(56_000L, manager.effectiveFreshnessTtlMs());
+            manager.setLastRefreshTimingForTest(System.currentTimeMillis(), 25_000L);
+            assertEquals(100_000L, manager.effectiveFreshnessTtlMs());
+            manager.setLastRefreshTimingForTest(System.currentTimeMillis(), 40_000L);
+            assertEquals(120_000L, manager.effectiveFreshnessTtlMs());
+
+            // 30s after a 20s refresh (effective TTL = 80s), non-forced async refresh is suppressed
+            long thirtySecAgo = System.currentTimeMillis() - 30_000L;
+            manager.setLastRefreshTimingForTest(thirtySecAgo, 20_000L);
+            assertFalse("Refresh within 80s adaptive TTL must be skipped", manager.triggerAsyncRefresh(false));
+
+            // Status & search payloads preserve indexing/refreshInProgress and expose initialIndexing=false once indexed
+            Map<String, Object> pub = manager.getPublicActiveInfo();
+            assertEquals(Boolean.FALSE, pub.get("initialIndexing"));
+            assertTrue(pub.containsKey("indexing"));
+            assertTrue(pub.containsKey("refreshInProgress"));
+
+            Map<String, Object> admin = manager.getAdminStatus(true);
+            assertEquals(Boolean.TRUE, admin.get("indexing"));
+            assertEquals(Boolean.TRUE, admin.get("refreshInProgress"));
+            assertEquals("Indexed share undergoing incremental refresh is NOT initialIndexing",
+                    Boolean.FALSE, admin.get("initialIndexing"));
+
+            Map<String, Object> searchResp = manager.search(uuid, null, null, null, null, null, null);
+            assertEquals(Boolean.FALSE, searchResp.get("initialIndexing"));
+            assertTrue(searchResp.containsKey("indexing"));
+        } finally {
+            manager.shutdown();
+        }
     }
 
     private static void putEntry(ZipOutputStream zos, String name, byte[] data) throws IOException {

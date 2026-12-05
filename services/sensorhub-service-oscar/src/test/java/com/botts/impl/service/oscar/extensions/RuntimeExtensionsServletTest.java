@@ -5,6 +5,13 @@
 package com.botts.impl.service.oscar.extensions;
 
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.GatewayTlsCertInspector;
+import com.botts.impl.service.oscar.diagnostics.UpsStatusInspector;
+import com.botts.impl.service.oscar.diagnostics.health.HostHealthStatusInspector;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemDiagnosticsConfig;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
+import com.botts.impl.service.oscar.diagnostics.health.advisor.EquipmentDiagnosticAdvisorRegistry;
+import com.botts.impl.service.oscar.diagnostics.health.rule.BuiltinSubsystemAssessmentRules;
 import com.botts.impl.service.oscar.eml.EmlPluginHandler;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -270,6 +277,171 @@ public class RuntimeExtensionsServletTest {
 
         manager.shutdown();
         upgradedManager.shutdown();
+    }
+
+    @Test
+    public void diagnosticsExtensionEndpointsEnforceRbacCsrfTemplateExportUploadValidationAndReset() throws Exception {
+        tempRoot = Files.createTempDirectory("oscar-ext-diag-servlet-test-");
+        Path extDir = tempRoot.resolve("extensions");
+        Path mapsArchiveDir = tempRoot.resolve("archive-maps");
+        Path emlDir = tempRoot.resolve("eml-plugin");
+        Path stateDir = tempRoot.resolve("health-state");
+
+        ISensorHub hub = buildMockHub(Map.of(
+                "admin", List.of("admin"),
+                "operator1", List.of("operator")
+        ));
+        var logger = LoggerFactory.getLogger(RuntimeExtensionsServletTest.class);
+        OSCARServiceConfig cfg = new OSCARServiceConfig();
+        EmlPluginHandler emlHandler = new EmlPluginHandler(hub, logger, cfg, emlDir);
+
+        SubsystemDiagnosticsConfig diagCfg = new SubsystemDiagnosticsConfig();
+        diagCfg.backfillEnabled = false;
+        java.time.Clock clock = java.time.Clock.fixed(
+                java.time.Instant.parse("2026-12-04T12:00:00Z"), java.time.ZoneOffset.UTC);
+        SubsystemHealthManager healthManager = new SubsystemHealthManager(
+                null, cfg, diagCfg, stateDir,
+                new HostHealthStatusInspector(stateDir.resolve("missing-host.json"), clock),
+                new UpsStatusInspector(stateDir.resolve("missing-ups.json"), clock),
+                new GatewayTlsCertInspector(stateDir.resolve("missing-cert.pem"), clock),
+                new EquipmentDiagnosticAdvisorRegistry(),
+                clock, logger, null);
+
+        RuntimeExtensionsManager manager = new RuntimeExtensionsManager(
+                hub, cfg, emlHandler, logger, extDir, mapsArchiveDir, () -> {});
+        manager.bindSubsystemHealthManager(healthManager);
+        RuntimeExtensionsServlet servlet = new RuntimeExtensionsServlet(hub, manager, logger);
+
+        try {
+            // 1. Unauthenticated requests -> 401
+            assertEquals(401, invoke(servlet, "GET", "/templates/diagnostics-pack.json", null, Map.of(), null, Map.of()).status);
+            assertEquals(401, invoke(servlet, "GET", "/diagnostics/export", null, Map.of(), null, Map.of()).status);
+            assertEquals(401, invoke(servlet, "POST", "/diagnostics/upload", null, Map.of("fileName", "p.json"), "{}".getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(401, invoke(servlet, "POST", "/diagnostics/action", null, Map.of(), "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+
+            // 2. Non-admin operator requests -> 403
+            assertEquals(403, invoke(servlet, "GET", "/templates/diagnostics-pack.json", "operator1", Map.of(), null, Map.of()).status);
+            assertEquals(403, invoke(servlet, "GET", "/diagnostics/export", "operator1", Map.of(), null, Map.of()).status);
+            assertEquals(403, invoke(servlet, "POST", "/diagnostics/upload", "operator1", Map.of("fileName", "p.json"), "{}".getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(403, invoke(servlet, "POST", "/diagnostics/action", "operator1", Map.of(), "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8), Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+
+            // 3. Cross-origin admin POST without X-Requested-With header -> 403 CSRF rejection
+            Map<String, String> crossOriginHeaders = Map.of("Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site");
+            assertEquals(403, invoke(servlet, "POST", "/diagnostics/upload", "admin", Map.of("fileName", "p.json"), "{}".getBytes(StandardCharsets.UTF_8), crossOriginHeaders).status);
+            assertEquals(403, invoke(servlet, "POST", "/diagnostics/action", "admin", Map.of(), "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8), crossOriginHeaders).status);
+
+            // 4. Admin GET /status includes built-in diagnostics status (19 rules / 6 advisors)
+            MockResp initStatus = invoke(servlet, "GET", "/status", "admin", Map.of(), null, Map.of());
+            assertEquals(200, initStatus.status);
+            JsonObject diagInit = JsonParser.parseString(initStatus.bodyString()).getAsJsonObject().getAsJsonObject("diagnostics");
+            assertNotNull(diagInit);
+            assertEquals("builtin", diagInit.get("activeSource").getAsString());
+            assertFalse(diagInit.get("customActive").getAsBoolean());
+            assertEquals("builtin", diagInit.get("packageKind").getAsString());
+            assertEquals(19, diagInit.get("builtinRuleCount").getAsInt());
+            assertEquals(19, diagInit.get("totalRuleCount").getAsInt());
+            assertEquals(6, diagInit.get("builtinAdvisorCount").getAsInt());
+            assertEquals(6, diagInit.get("totalAdvisorCount").getAsInt());
+
+            // 5. Template & Export downloads return proper Content-Disposition attachments + valid JSON
+            MockResp tplResp = invoke(servlet, "GET", "/templates/diagnostics-pack.json", "admin", Map.of(), null, Map.of());
+            assertEquals(200, tplResp.status);
+            assertEquals("attachment; filename=\"oscar-diagnostics-pack-template.json\"", tplResp.headers.get("Content-Disposition"));
+            JsonObject tplJson = JsonParser.parseString(tplResp.bodyString()).getAsJsonObject();
+            assertEquals(DiagnosticsExtensionManager.SCHEMA, tplJson.get("schema").getAsString());
+            assertEquals(1, tplJson.get("version").getAsInt());
+
+            MockResp initExpResp = invoke(servlet, "GET", "/diagnostics/export", "admin", Map.of(), null, Map.of());
+            assertEquals(200, initExpResp.status);
+            assertEquals("attachment; filename=\"oscar-diagnostics-pack.json\"", initExpResp.headers.get("Content-Disposition"));
+            JsonObject initExpJson = JsonParser.parseString(initExpResp.bodyString()).getAsJsonObject();
+            assertEquals(DiagnosticsExtensionManager.SCHEMA, initExpJson.get("schema").getAsString());
+            assertEquals(1, initExpJson.get("version").getAsInt());
+
+            // 6. Admin upload valid JSON pack using camelCase ?fileName=... parameter
+            String customPack = """
+                    {
+                      "schema": "org.oscar.diagnostics-pack",
+                      "version": 1,
+                      "packId": "servlet-tuned-v1",
+                      "packVersion": "1.1.0",
+                      "displayName": "Servlet Tuned Pack",
+                      "disabledRuleIds": ["oscar.builtin.tamper.switch-chatter"],
+                      "ruleParameterOverrides": {
+                        "oscar.builtin.gamma.diurnal-oscillation": {
+                          "diurnalAmplitudeThresholdPct": 13.5
+                        }
+                      }
+                    }
+                    """;
+            MockResp uploadResp = invoke(
+                    servlet, "POST", "/diagnostics/upload", "admin",
+                    Map.of("fileName", "servlet-tuned-v1.json"),
+                    customPack.getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")
+            );
+            assertEquals(200, uploadResp.status);
+            JsonObject diagAfter = JsonParser.parseString(uploadResp.bodyString()).getAsJsonObject().getAsJsonObject("diagnostics");
+            assertEquals("custom", diagAfter.get("activeSource").getAsString());
+            assertTrue(diagAfter.get("customActive").getAsBoolean());
+            assertEquals("json-pack", diagAfter.get("packageKind").getAsString());
+            assertEquals("servlet-tuned-v1", diagAfter.get("packId").getAsString());
+            assertEquals(1, diagAfter.get("disabledRuleCount").getAsInt());
+            assertEquals(1, diagAfter.get("parameterOverrideCount").getAsInt());
+            assertTrue(diagAfter.get("loadedAt").getAsString().contains("T"));
+
+            // Export now reflects active overrides and disabled rule
+            MockResp activeExpResp = invoke(servlet, "GET", "/diagnostics/export", "admin", Map.of(), null, Map.of());
+            assertEquals(200, activeExpResp.status);
+            JsonObject activeExpJson = JsonParser.parseString(activeExpResp.bodyString()).getAsJsonObject();
+            assertEquals("servlet-tuned-v1", activeExpJson.get("packId").getAsString());
+            assertEquals(13.5, activeExpJson.getAsJsonObject("ruleParameterOverrides")
+                    .getAsJsonObject(BuiltinSubsystemAssessmentRules.RULE_GAMMA_DIURNAL)
+                    .get("diurnalAmplitudeThresholdPct").getAsDouble(), 0.001);
+
+            // 7. Out-of-bounds parameter upload using lowercase ?filename=... returns 400 and preserves active pack
+            String outOfBounds = """
+                    {
+                      "schema": "org.oscar.diagnostics-pack",
+                      "version": 1,
+                      "ruleParameterOverrides": {
+                        "oscar.builtin.gamma.diurnal-oscillation": {
+                          "diurnalAmplitudeThresholdPct": 500.0
+                        }
+                      }
+                    }
+                    """;
+            MockResp badResp = invoke(
+                    servlet, "POST", "/diagnostics/upload", "admin",
+                    Map.of("filename", "bad-bounds.json"),
+                    outOfBounds.getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")
+            );
+            assertEquals(400, badResp.status);
+            assertEquals("servlet-tuned-v1", manager.getDiagnosticsExtensionManager().getStatus().get("packId"));
+
+            // 8. Unsupported action -> 400; reset action -> 200 restoring defaults
+            MockResp badAction = invoke(
+                    servlet, "POST", "/diagnostics/action", "admin", Map.of(),
+                    "{\"action\":\"bogus\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")
+            );
+            assertEquals(400, badAction.status);
+
+            MockResp resetResp = invoke(
+                    servlet, "POST", "/diagnostics/action", "admin", Map.of(),
+                    "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")
+            );
+            assertEquals(200, resetResp.status);
+            JsonObject diagReset = JsonParser.parseString(resetResp.bodyString()).getAsJsonObject().getAsJsonObject("diagnostics");
+            assertEquals("builtin", diagReset.get("activeSource").getAsString());
+            assertFalse(diagReset.get("customActive").getAsBoolean());
+            assertEquals(0, diagReset.get("parameterOverrideCount").getAsInt());
+            assertEquals(0, diagReset.get("disabledRuleCount").getAsInt());
+        } finally {
+            manager.shutdown();
+        }
     }
 
     static byte[] buildSyntheticPmTilesV3(

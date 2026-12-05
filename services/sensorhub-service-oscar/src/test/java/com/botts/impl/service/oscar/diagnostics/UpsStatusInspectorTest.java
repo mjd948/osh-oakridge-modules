@@ -20,6 +20,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -32,6 +33,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeNoException;
 
 public class UpsStatusInspectorTest {
 
@@ -69,8 +71,7 @@ public class UpsStatusInspectorTest {
     }
 
     @Test
-    public void rejectsSymlinkOversizedAndCorruptJsonWithoutThrowing() throws Exception {
-        // Symlink rejection
+    public void rejectsSymlinkedStatusFile() throws Exception {
         Path realTarget = tempFolder.newFile("real-ups.json").toPath();
         Files.writeString(realTarget, """
                 {
@@ -82,14 +83,23 @@ public class UpsStatusInspectorTest {
         Path symlink = tempFolder.getRoot().toPath().resolve("ups-link.json");
         try {
             Files.createSymbolicLink(symlink, realTarget);
-            var linkStatus = new UpsStatusInspector(symlink, FIXED_CLOCK).inspect();
-            assertFalse("Symlinked UPS status file must be rejected", linkStatus.configured());
-            assertFalse(linkStatus.available());
-            assertEquals(UpsStatusInspector.STATUS_UNCONFIGURED, linkStatus.status());
-        } catch (UnsupportedOperationException ignored) {
-            // Non-symlink filesystem
+        } catch (UnsupportedOperationException e) {
+            assumeNoException("Symbolic links are unavailable", e);
+        } catch (FileSystemException e) {
+            if (java.io.File.separatorChar != '\\'
+                    || !"A required privilege is not held by the client".equals(e.getReason())) {
+                throw e;
+            }
+            assumeNoException("Windows does not grant symlink creation privileges", e);
         }
+        var linkStatus = new UpsStatusInspector(symlink, FIXED_CLOCK).inspect();
+        assertFalse("Symlinked UPS status file must be rejected", linkStatus.configured());
+        assertFalse(linkStatus.available());
+        assertEquals(UpsStatusInspector.STATUS_UNCONFIGURED, linkStatus.status());
+    }
 
+    @Test
+    public void rejectsOversizedAndCorruptJsonWithoutThrowing() throws Exception {
         // Oversized (> 64 KiB) rejection
         Path oversized = tempFolder.newFile("oversized-ups.json").toPath();
         String pad = "x".repeat(UpsStatusInspector.MAX_STATUS_FILE_BYTES + 1024);

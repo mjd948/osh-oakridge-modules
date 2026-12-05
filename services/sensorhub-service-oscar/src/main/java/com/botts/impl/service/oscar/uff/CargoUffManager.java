@@ -19,6 +19,10 @@ import com.botts.impl.service.oscar.vehicle.VehicleIncidentAggregator;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.stream.JsonReader;
+import com.hierynomus.mserref.NtStatus;
+import com.hierynomus.mssmb2.SMBApiException;
+import com.hierynomus.protocol.transport.TransportException;
+import com.hierynomus.smbj.common.SMBRuntimeException;
 import org.sensorhub.impl.utils.rad.eml.EmlArchiveExtractor;
 import org.slf4j.Logger;
 
@@ -34,6 +38,8 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.SocketException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -44,10 +50,12 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -89,6 +97,7 @@ public final class CargoUffManager {
     public static final int METADATA_LRU_CAPACITY = 256;
 
     private static final long INDEX_FRESHNESS_TTL_MS = 15_000L;
+    private static final long MAX_ADAPTIVE_FRESHNESS_TTL_MS = 120_000L;
     private static final long MAX_STREAM_ENTRY_BYTES = 200L * 1024L * 1024L;
     private static final int MAX_EXTRACT_N42_BYTES = 16 * 1024 * 1024;
     private static final int MAX_EXTRACT_MANIFEST_BYTES = 32 * 1024 * 1024;
@@ -119,10 +128,64 @@ public final class CargoUffManager {
             UffCaseMetadata metadata
     ) {}
 
+    private static final Set<NtStatus> FATAL_SMB_SESSION_STATUSES = EnumSet.of(
+            NtStatus.STATUS_USER_SESSION_DELETED,
+            NtStatus.STATUS_NETWORK_SESSION_EXPIRED,
+            NtStatus.STATUS_NETWORK_NAME_DELETED,
+            NtStatus.STATUS_BAD_NETWORK_NAME,
+            NtStatus.STATUS_CONNECTION_DISCONNECTED,
+            NtStatus.STATUS_CONNECTION_RESET
+    );
+
+    interface SmbOperations {
+        SmbSessionHandle connect(ParsedSmbEndpoint endpoint, String domain, String username, String password)
+                throws IOException;
+
+        UffDiscoveryResult discover(
+                SmbSessionHandle handle,
+                int maxFiles,
+                Map<String, CachedDirState> prevDirs,
+                boolean force,
+                long nowMs) throws IOException;
+
+        UffSeekableSource openFile(SmbSessionHandle handle, RemoteUffFileEntry entry) throws IOException;
+
+        default boolean isShareConnected(SmbSessionHandle handle) {
+            return handle == null || handle.share() == null || handle.share().isConnected();
+        }
+    }
+
+    private static final SmbOperations DEFAULT_SMB_OPERATIONS = new SmbOperations() {
+        @Override
+        public SmbSessionHandle connect(
+                ParsedSmbEndpoint endpoint,
+                String domain,
+                String username,
+                String password) throws IOException {
+            return UffSmbConnector.connectSmb(endpoint, domain, username, password);
+        }
+
+        @Override
+        public UffDiscoveryResult discover(
+                SmbSessionHandle handle,
+                int maxFiles,
+                Map<String, CachedDirState> prevDirs,
+                boolean force,
+                long nowMs) throws IOException {
+            return UffSmbConnector.discoverSmbUffFiles(handle, maxFiles, prevDirs, force, nowMs);
+        }
+
+        @Override
+        public UffSeekableSource openFile(SmbSessionHandle handle, RemoteUffFileEntry entry) throws IOException {
+            return UffSmbConnector.openSmbUffFile(handle, entry.relativePath(), entry.sizeBytes(), false);
+        }
+    };
+
     private final Path uffDir;
     private final Logger logger;
     private final java.util.function.Supplier<IBucketStore> bucketStoreSupplier;
     private final UffShardIndexStore shardStore;
+    private final SmbOperations smbOperations;
     private final Map<String, UffCaseMetadata> metadataLru = Collections.synchronizedMap(
             new LinkedHashMap<String, UffCaseMetadata>(64, 0.75f, true) {
                 @Override
@@ -164,10 +227,21 @@ public final class CargoUffManager {
             java.util.function.Supplier<IBucketStore> bucketStoreSupplier,
             int hotSummaryLimit
     ) {
+        this(uffDir, logger, bucketStoreSupplier, hotSummaryLimit, DEFAULT_SMB_OPERATIONS);
+    }
+
+    CargoUffManager(
+            Path uffDir,
+            Logger logger,
+            java.util.function.Supplier<IBucketStore> bucketStoreSupplier,
+            int hotSummaryLimit,
+            SmbOperations smbOperations
+    ) {
         this.uffDir = Objects.requireNonNull(uffDir, "uffDir").toAbsolutePath().normalize();
         this.logger = Objects.requireNonNull(logger, "logger");
         this.bucketStoreSupplier = bucketStoreSupplier;
         this.shardStore = new UffShardIndexStore(this.uffDir, hotSummaryLimit, this.logger);
+        this.smbOperations = smbOperations != null ? smbOperations : DEFAULT_SMB_OPERATIONS;
     }
 
     UffShardIndexStore shardStore() {
@@ -222,14 +296,16 @@ public final class CargoUffManager {
             return out;
         }
         boolean indexing = indexingInProgress.get();
+        int totalIndexed = shardStore.totalIndexed();
         out.put("sourceType", cfg.sourceType);
         out.put("correlationWindowMinutes", cfg.correlationWindowMinutes);
         out.put("allowFuzzyOcrMatch", cfg.allowFuzzyOcrMatch);
-        out.put("indexedCount", shardStore.totalIndexed());
+        out.put("indexedCount", totalIndexed);
         out.put("hotIndexedCount", shardStore.hotIndexedCount());
         out.put("shardCount", shardStore.shardCount());
         out.put("indexing", indexing);
         out.put("refreshInProgress", indexing);
+        out.put("initialIndexing", indexing && totalIndexed == 0);
         out.put("truncated", lastDiscoveryTruncated);
         out.put("discoveredTotal", lastDiscoveredTotal);
         out.put("maxIndexedFiles", lastMaxFilesLimit);
@@ -261,13 +337,15 @@ public final class CargoUffManager {
         out.put("updatedAt", cfg.updatedAt);
 
         boolean indexing = cfg.enabled && (refreshTriggered || indexingInProgress.get());
-        out.put("indexedCount", shardStore.totalIndexed());
+        int totalIndexed = shardStore.totalIndexed();
+        out.put("indexedCount", totalIndexed);
         out.put("hotIndexedCount", shardStore.hotIndexedCount());
         out.put("shardCount", shardStore.shardCount());
         out.put("uff2Count", shardStore.uff2Count());
         out.put("uff3Count", shardStore.uff3Count());
         out.put("indexing", indexing);
         out.put("refreshInProgress", indexing);
+        out.put("initialIndexing", indexing && totalIndexed == 0);
         out.put("truncated", lastDiscoveryTruncated);
         out.put("discoveredTotal", lastDiscoveredTotal);
         out.put("maxIndexedFiles", lastMaxFilesLimit);
@@ -436,13 +514,23 @@ public final class CargoUffManager {
         return indexingInProgress.get();
     }
 
+    long effectiveFreshnessTtlMs() {
+        long durationMs = Math.max(0L, lastRefreshDurationMs);
+        return Math.max(INDEX_FRESHNESS_TTL_MS, Math.min(MAX_ADAPTIVE_FRESHNESS_TTL_MS, durationMs * 4L));
+    }
+
+    void setLastRefreshTimingForTest(long completedMs, long durationMs) {
+        this.lastRefreshCompletedMs = completedMs;
+        this.lastRefreshDurationMs = Math.max(0L, durationMs);
+    }
+
     public boolean triggerAsyncRefresh(boolean force) {
         PersistedUffConfig cfg = this.currentConfig;
         if (!cfg.enabled) {
             return false;
         }
         long now = System.currentTimeMillis();
-        if (!force && (now - lastRefreshCompletedMs) < INDEX_FRESHNESS_TTL_MS && shardStore.totalIndexed() > 0) {
+        if (!force && (now - lastRefreshCompletedMs) < effectiveFreshnessTtlMs() && shardStore.totalIndexed() > 0) {
             return false;
         }
         if (!indexingInProgress.compareAndSet(false, true)) {
@@ -620,7 +708,7 @@ public final class CargoUffManager {
         if (!cfg.enabled) {
             return;
         }
-        if (!force && (nowMs - lastRefreshCompletedMs) < INDEX_FRESHNESS_TTL_MS && shardStore.totalIndexed() > 0) {
+        if (!force && (nowMs - lastRefreshCompletedMs) < effectiveFreshnessTtlMs() && shardStore.totalIndexed() > 0) {
             return;
         }
         if (!force && !refreshLock.tryLock()) {
@@ -632,7 +720,7 @@ public final class CargoUffManager {
         }
         long t0 = System.nanoTime();
         try {
-            if (!force && (nowMs - lastRefreshCompletedMs) < INDEX_FRESHNESS_TTL_MS && shardStore.totalIndexed() > 0) {
+            if (!force && (nowMs - lastRefreshCompletedMs) < effectiveFreshnessTtlMs() && shardStore.totalIndexed() > 0) {
                 return;
             }
             int maxFiles = UffSmbConnector.resolveMaxDiscoveredFiles();
@@ -648,6 +736,9 @@ public final class CargoUffManager {
             if ("local".equals(cfg.sourceType)) {
                 Path root = UffSmbConnector.validateSafeLocalRoot(cfg.localPath);
                 discovery = UffSmbConnector.discoverLocalUffFiles(root, maxFiles, prevDirs, force, nowMs);
+                this.lastDiscoveredTotal = discovery.discoveredTotal();
+                this.lastDiscoveryTruncated = discovery.truncated();
+                this.lastMaxFilesLimit = discovery.maxFilesLimit();
                 for (RemoteUffFileEntry entry : discovery.entries()) {
                     UffSummaryRecord existing = hotByRelPath.get(entry.relativePath());
                     if (existing == null && shardStore.hasColdShards()) {
@@ -687,8 +778,11 @@ public final class CargoUffManager {
             } else {
                 ParsedSmbEndpoint ep = UffSmbConnector.parseSmbTarget(cfg.shareUrl, cfg.subPath);
                 String pass = decryptSecret(cfg.encryptedPassword);
-                try (SmbSessionHandle handle = UffSmbConnector.connectSmb(ep, cfg.domain, cfg.username, pass)) {
-                    discovery = UffSmbConnector.discoverSmbUffFiles(handle, maxFiles, prevDirs, force, nowMs);
+                try (SmbSessionHandle handle = smbOperations.connect(ep, cfg.domain, cfg.username, pass)) {
+                    discovery = smbOperations.discover(handle, maxFiles, prevDirs, force, nowMs);
+                    this.lastDiscoveredTotal = discovery.discoveredTotal();
+                    this.lastDiscoveryTruncated = discovery.truncated();
+                    this.lastMaxFilesLimit = discovery.maxFilesLimit();
                     for (RemoteUffFileEntry entry : discovery.entries()) {
                         UffSummaryRecord existing = hotByRelPath.get(entry.relativePath());
                         if (existing == null && shardStore.hasColdShards()) {
@@ -706,8 +800,7 @@ public final class CargoUffManager {
                             walkedSummaries.add(existing);
                             continue;
                         }
-                        try (UffSeekableSource src = UffSmbConnector.openSmbUffFile(
-                                handle, entry.relativePath(), entry.sizeBytes(), false)) {
+                        try (UffSeekableSource src = smbOperations.openFile(handle, entry)) {
                             UffCaseMetadata parsed = WcoUffParser.parseArchiveMetadata(
                                     UffZipReader.open(src),
                                     entry.fileName(),
@@ -720,6 +813,14 @@ public final class CargoUffManager {
                             walkedSummaries.add(summary);
                             parsedCount++;
                         } catch (Exception ex) {
+                            if (isFatalSmbTransportFailure(ex) || !smbOperations.isShareConnected(handle)) {
+                                logger.warn("Aborting Cargo UFF SMB refresh after transport/session failure at '{}': {}",
+                                        entry.relativePath(), ex.getMessage());
+                                throw (ex instanceof IOException ioe)
+                                        ? ioe
+                                        : new IOException("SMB session dropped while indexing '"
+                                                + entry.relativePath() + "': " + ex.getMessage(), ex);
+                            }
                             logger.warn("Skipping unreadable SMB UFF file '{}': {}", entry.relativePath(), ex.getMessage());
                         }
                     }
@@ -745,6 +846,61 @@ public final class CargoUffManager {
         }
     }
 
+    /**
+     * Classifies whether an exception thrown while opening or reading an SMB {@code .uff} archive
+     * indicates a broken SMB transport/session/share (which must abort indexing fail-closed without
+     * committing {@code observedDirStates}) versus a single corrupt or inaccessible archive file.
+     */
+    static boolean isFatalSmbTransportFailure(Throwable ex) {
+        if (ex == null) {
+            return false;
+        }
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        ArrayDeque<Throwable> queue = new ArrayDeque<>();
+        queue.add(ex);
+        while (!queue.isEmpty()) {
+            Throwable cur = queue.poll();
+            if (cur == null || !visited.add(cur)) {
+                continue;
+            }
+            if (cur instanceof TransportException
+                    || cur instanceof SocketException
+                    || cur instanceof ClosedChannelException) {
+                return true;
+            }
+            if (cur instanceof SMBApiException apiEx) {
+                NtStatus status = apiEx.getStatus();
+                if (status != null && FATAL_SMB_SESSION_STATUSES.contains(status)) {
+                    return true;
+                }
+            } else if (cur instanceof SMBRuntimeException) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null && !msg.isEmpty()) {
+                String lower = msg.toLowerCase(Locale.ROOT);
+                if (lower.contains("diskshare has already been closed")
+                        || lower.contains("connection reset")
+                        || lower.contains("broken pipe")
+                        || lower.contains("session has been closed")
+                        || lower.contains("transportexception")
+                        || lower.contains("share has already been closed")
+                        || lower.contains("connection has been closed")) {
+                    return true;
+                }
+            }
+            if (cur.getCause() != null) {
+                queue.add(cur.getCause());
+            }
+            for (Throwable sup : cur.getSuppressed()) {
+                if (sup != null) {
+                    queue.add(sup);
+                }
+            }
+        }
+        return false;
+    }
+
     public Map<String, Object> search(
             String uffIdOrPath,
             String vehicleId,
@@ -768,7 +924,7 @@ public final class CargoUffManager {
         }
 
         long now = System.currentTimeMillis();
-        if ((now - lastRefreshCompletedMs) >= INDEX_FRESHNESS_TTL_MS || shardStore.totalIndexed() == 0) {
+        if ((now - lastRefreshCompletedMs) >= effectiveFreshnessTtlMs() || shardStore.totalIndexed() == 0) {
             triggerAsyncRefresh(false);
         }
 
@@ -796,8 +952,11 @@ public final class CargoUffManager {
         resp.put("totalMatches", outcome.totalMatches());
         resp.put("resultsLimit", limit);
         resp.put("resultsTruncated", outcome.totalMatches() > limit);
-        resp.put("totalIndexed", shardStore.totalIndexed());
-        resp.put("indexing", indexingInProgress.get());
+        int totalIndexed = shardStore.totalIndexed();
+        boolean indexing = indexingInProgress.get();
+        resp.put("totalIndexed", totalIndexed);
+        resp.put("indexing", indexing);
+        resp.put("initialIndexing", indexing && totalIndexed == 0);
         resp.put("truncated", lastDiscoveryTruncated);
         resp.put("discoveredTotal", lastDiscoveredTotal);
         resp.put("maxIndexedFiles", lastMaxFilesLimit);

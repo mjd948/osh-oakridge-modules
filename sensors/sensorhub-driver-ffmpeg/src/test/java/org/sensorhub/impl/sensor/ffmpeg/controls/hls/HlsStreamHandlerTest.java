@@ -176,6 +176,46 @@ public class HlsStreamHandlerTest {
         assertFalse(handler.hasActiveViewers(STREAM_KEY, 10_000L + HlsStreamHandler.VIEWER_LEASE_TTL_MS));
     }
 
+    @Test
+    public void normalizesWindowsAndPosixSeparatorsAcrossRegistrationAndRequests() throws Exception {
+        String windowsKey = "streams\\camera\\live.m3u8";
+        String windowsSegment = "streams\\camera\\seg001.ts";
+        String posixSegment = "streams/camera/seg001.ts";
+
+        TestStore store = new TestStore();
+        store.exists = true;
+        store.data = new CloseTrackingInputStream("#EXTM3U\n".getBytes());
+        TestBucketService service = service(store);
+        TestableHlsStreamHandler handler = new TestableHlsStreamHandler(service, "videos");
+        service.shutdown();
+
+        // Simulate Windows HLSControl registering backslash-delimited keys while HTTP requests use '/'.
+        handler.addControl(windowsKey, null);
+        assertTrue(handler.isActiveStream(STREAM_KEY));
+        assertTrue(handler.isActiveStream(windowsKey));
+        assertTrue(handler.refreshManifestActivity("videos", windowsKey, 1L));
+
+        handler.doGet(contextWithHeaders("videos", STREAM_KEY, acceptingResponse(),
+                java.util.Map.of(HlsStreamHandler.VIEWER_ID_HEADER, "viewer-win",
+                        HlsStreamHandler.VIEWER_STATE_HEADER, HlsStreamHandler.VIEWER_STATE_HEARTBEAT)));
+        assertTrue(handler.getLastAccessMillis(STREAM_KEY) > 1L);
+        assertTrue(handler.getLastAccessMillis(windowsKey) > 1L);
+
+        long now = System.currentTimeMillis();
+        assertTrue(handler.hasActiveViewers(STREAM_KEY, now));
+        assertTrue(handler.hasActiveViewers(windowsKey, now));
+
+        // Segment requests in either separator format must resolve back to the registered live.m3u8 stream.
+        handler.recordViewerLease("videos", posixSegment, "viewer-ts-posix", now);
+        handler.recordViewerLease("videos", windowsSegment, "viewer-ts-win", now);
+        handler.releaseViewerLease("videos", STREAM_KEY, "viewer-win", now);
+        assertTrue(handler.hasActiveViewers(STREAM_KEY, now + 50L));
+
+        handler.removeControl(windowsKey, null);
+        assertFalse(handler.isActiveStream(STREAM_KEY));
+        assertFalse(handler.hasActiveViewers(STREAM_KEY, now + 50L));
+    }
+
     private TestBucketService service(TestStore store) {
         TestBucketService service = new TestBucketService(store.proxy());
         services.add(service);

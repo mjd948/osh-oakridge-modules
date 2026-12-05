@@ -53,6 +53,7 @@ import com.botts.impl.sensor.rs350.RS350Outputs;
 import com.botts.impl.service.bucket.BucketServiceConfig;
 import com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemDiagnosticsConfig;
 import com.botts.impl.sensor.wadwaz1.WADWAZ1Config;
 import com.botts.impl.sensor.wapirz1.WAPIRZ1Config;
 import com.botts.impl.sensor.zse18.ZSE18Config;
@@ -94,6 +95,7 @@ public class OakridgeSensorI18nTest
         "/com/botts/impl/service/oscar/siteinfo/i18n/ConfigMessages",
         "/com/botts/impl/service/oscar/video/i18n/ConfigMessages",
         "/com/botts/impl/service/oscar/retention/i18n/ConfigMessages",
+        "/com/botts/impl/service/oscar/diagnostics/health/i18n/ConfigMessages",
         "/com/botts/impl/service/bucket/i18n/ConfigMessages",
         "/com/botts/impl/service/dailyfile/i18n/ConfigMessages",
         "/org/sensorhub/impl/security/session/i18n/ConfigMessages",
@@ -205,6 +207,7 @@ public class OakridgeSensorI18nTest
         SiteDiagramConfig.LatLonLocation.class,
         VideoRetentionConfig.class,
         StoragePressureRetentionConfig.class,
+        SubsystemDiagnosticsConfig.class,
         BucketServiceConfig.class,
         DailyFileJournalServiceConfig.class,
         DailyFileJournalClientConfig.class,

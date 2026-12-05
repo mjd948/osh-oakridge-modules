@@ -21,3 +21,11 @@ The **FFmpeg Video Driver** connects to an IP camera stream (RTSP/HTTP) or recor
 - **Video Frames**: Publishes encoded H.264 video frames used for live MJPEG/WebRTC/HLS viewing and retained 5-frame alarm extraction.
 - **HLS**: Publishes an HTTP Live Streaming playlist when file-backed HLS output is required.
 - Configure stream ID, connection timeout, and automatic reconnection intervals as needed.
+
+## Long-Term Status of Health Telemetry Contract
+
+When attached to a `LaneSystem`, `FFMPEGSensorBase` feeds OSCAR's Predictive Subsystem Health camera and optics monitoring (`DIAG-CAM-OPTICS-OCR`):
+
+- **Consumed outputs:** `connectionStatus` (`isConnected` transitions and cumulative offline duration in 24h) alongside optional nighttime low-luminance ratios (`nightLowLumaPct`) and paired lane `vehicleOcr` confidence trends.
+- **Default Layer 2 advisor:** `camera-ocr-advisor` (`CAMERA_RTSP` family).
+- **Extending rules or hardware guidance:** See [SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md](https://github.com/ORNL/osh-oakridge-modules/blob/main/docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md) for the complete SWE field contract, built-in Layer 1 `SubsystemAssessmentRule` catalog, and `ServiceLoader` templates for custom rules and `EquipmentDiagnosticAdvisor` plugins.

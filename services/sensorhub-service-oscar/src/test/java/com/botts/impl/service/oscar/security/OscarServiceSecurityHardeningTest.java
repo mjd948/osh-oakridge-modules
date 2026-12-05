@@ -241,7 +241,7 @@ public class OscarServiceSecurityHardeningTest {
 
         byte[] unsignedJar = buildUnsignedJarBytes();
 
-        for (String path : List.of("/ocr/upload", "/spectroscopy/upload", "/eml/upload")) {
+        for (String path : List.of("/ocr/upload", "/spectroscopy/upload", "/eml/upload", "/diagnostics/upload")) {
             MockResp resp = invoke(
                     servlet,
                     "POST",
