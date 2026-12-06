@@ -229,6 +229,33 @@ public final class GenericEquipmentDiagnosticAdvisor implements EquipmentDiagnos
                     null,
                     List.of("UPS-POWER-QUALITY", "POWER-AND-BATTERY")
             ));
+            case DIAG_GAMMA_SEASONAL -> {
+                String path = ctx.stringMetric("triggerPath", "");
+                boolean fanoPath = "YOY_FANO_DEGRADATION".equals(path);
+                boolean driftPath = "YOY_BASELINE_DRIFT".equals(path);
+                yield Optional.of(new AdvisorGuidance(
+                        ADVISOR_ID,
+                        fanoPath
+                                ? "Rising year-over-year stationary 1 Hz Fano variance during peak thermal hours indicates growing detector electrical noise that can affect screening reliability."
+                                : driftPath
+                                ? "Sustained year-over-year quiet pre-dawn gamma baseline drift relative to peers may indicate gradual detector aging or persistent local shielding changes affecting sensitivity."
+                                : "Excessive or widening annual seasonal gamma background swings indicate heightened detector thermal sensitivity during seasonal temperature extremes.",
+                        List.of(
+                                fanoPath
+                                        ? "Possible thermally aggravated HV/preamplifier noise, enclosure moisture, or connector degradation during warm peak hours"
+                                        : driftPath
+                                        ? "Possible gradual detector gain/scintillator aging, HV supply drift, or permanent local environment change"
+                                        : "Possible degraded cabinet sun-shielding, ventilation, door seals, or detector thermal gain stability"
+                        ),
+                        List.of(
+                                "Inspect external enclosure ventilation, sun-shielding, door seals, and surrounding lane environment for permanent shielding or thermal-exposure changes.",
+                                "Review the Lane Trends multi-year seasonal and Year-over-Year summary (02:00-05:00 local quiet baseline vs. 12:00-16:00 local peak) against peer lanes.",
+                                "Coordinate with qualified maintenance or reachback personnel to evaluate detector gain, HV stability, and calibration health before opening enclosures."
+                        ),
+                        "Multi-year analysis compares same-calendar-month quiet pre-dawn baselines, peer-normalized annual seasonal amplitude, and stationary within-hour 1 Hz peak Fano variance to isolate hardware aging from benign seasonal background waves.",
+                        List.of("SEASONAL-YOY-STABILITY", "DETECTOR-STABILITY", "QUALIFIED-TECH-REVIEW")
+                ));
+            }
             case DIAG_CONFIG_OR_REBOOT -> Optional.of(new AdvisorGuidance(
                     ADVISOR_ID,
                     ctx.flag("detectorMaskDisabled")

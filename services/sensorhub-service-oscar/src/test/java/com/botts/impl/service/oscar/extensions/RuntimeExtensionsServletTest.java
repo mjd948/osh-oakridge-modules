@@ -330,7 +330,7 @@ public class RuntimeExtensionsServletTest {
             assertEquals(403, invoke(servlet, "POST", "/diagnostics/upload", "admin", Map.of("fileName", "p.json"), "{}".getBytes(StandardCharsets.UTF_8), crossOriginHeaders).status);
             assertEquals(403, invoke(servlet, "POST", "/diagnostics/action", "admin", Map.of(), "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8), crossOriginHeaders).status);
 
-            // 4. Admin GET /status includes built-in diagnostics status (19 rules / 6 advisors)
+            // 4. Admin GET /status includes built-in diagnostics status (20 rules / 6 advisors)
             MockResp initStatus = invoke(servlet, "GET", "/status", "admin", Map.of(), null, Map.of());
             assertEquals(200, initStatus.status);
             JsonObject diagInit = JsonParser.parseString(initStatus.bodyString()).getAsJsonObject().getAsJsonObject("diagnostics");
@@ -338,18 +338,19 @@ public class RuntimeExtensionsServletTest {
             assertEquals("builtin", diagInit.get("activeSource").getAsString());
             assertFalse(diagInit.get("customActive").getAsBoolean());
             assertEquals("builtin", diagInit.get("packageKind").getAsString());
-            assertEquals(19, diagInit.get("builtinRuleCount").getAsInt());
-            assertEquals(19, diagInit.get("totalRuleCount").getAsInt());
+            assertEquals(20, diagInit.get("builtinRuleCount").getAsInt());
+            assertEquals(20, diagInit.get("totalRuleCount").getAsInt());
             assertEquals(6, diagInit.get("builtinAdvisorCount").getAsInt());
             assertEquals(6, diagInit.get("totalAdvisorCount").getAsInt());
 
-            // 5. Template & Export downloads return proper Content-Disposition attachments + valid JSON
+            // 5. Template & Export downloads return proper Content-Disposition attachments + valid JSON with 20-rule catalog
             MockResp tplResp = invoke(servlet, "GET", "/templates/diagnostics-pack.json", "admin", Map.of(), null, Map.of());
             assertEquals(200, tplResp.status);
             assertEquals("attachment; filename=\"oscar-diagnostics-pack-template.json\"", tplResp.headers.get("Content-Disposition"));
             JsonObject tplJson = JsonParser.parseString(tplResp.bodyString()).getAsJsonObject();
             assertEquals(DiagnosticsExtensionManager.SCHEMA, tplJson.get("schema").getAsString());
             assertEquals(1, tplJson.get("version").getAsInt());
+            assertEquals(20, tplJson.getAsJsonArray("activeRuleCatalog").size());
 
             MockResp initExpResp = invoke(servlet, "GET", "/diagnostics/export", "admin", Map.of(), null, Map.of());
             assertEquals(200, initExpResp.status);
@@ -357,6 +358,51 @@ public class RuntimeExtensionsServletTest {
             JsonObject initExpJson = JsonParser.parseString(initExpResp.bodyString()).getAsJsonObject();
             assertEquals(DiagnosticsExtensionManager.SCHEMA, initExpJson.get("schema").getAsString());
             assertEquals(1, initExpJson.get("version").getAsInt());
+            assertEquals(0, initExpJson.getAsJsonObject("ruleParameterOverrides").size());
+            assertEquals(20, initExpJson.getAsJsonArray("activeRuleCatalog").size());
+
+            // 5b. Verbatim round-trip import of EVERY downloadable template across OCR, Spectroscopy, Policy Packs & Diagnostics
+            MockResp ocrTpl = invoke(servlet, "GET", "/templates/ocr-pack.zip", "admin", Map.of(), null, Map.of());
+            assertEquals(200, ocrTpl.status);
+            assertEquals(200, invoke(servlet, "POST", "/ocr/upload", "admin",
+                    Map.of("fileName", "oscar-ocr-pack-template.zip"), ocrTpl.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(200, invoke(servlet, "POST", "/ocr/action", "admin", Map.of(),
+                    "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+
+            MockResp isoTpl = invoke(servlet, "GET", "/templates/isotope-library.json", "admin", Map.of(), null, Map.of());
+            assertEquals(200, isoTpl.status);
+            assertEquals(200, invoke(servlet, "POST", "/spectroscopy/upload", "admin",
+                    Map.of("fileName", "oscar-isotope-library-template.json"), isoTpl.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(200, invoke(servlet, "POST", "/spectroscopy/action", "admin", Map.of(),
+                    "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+
+            MockResp polTpl = invoke(servlet, "GET", "/templates/policy-pack.json", "admin", Map.of(), null, Map.of());
+            assertEquals(200, polTpl.status);
+            assertEquals(200, invoke(servlet, "POST", "/policy-packs/upload", "admin",
+                    Map.of("fileName", "oscar-policy-pack-template.json"), polTpl.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            MockResp polExp = invoke(servlet, "GET", "/policy-packs/export", "admin", Map.of(), null, Map.of());
+            assertEquals(200, polExp.status);
+            assertEquals(200, invoke(servlet, "POST", "/policy-packs/upload", "admin",
+                    Map.of("fileName", "oscar-policy-pack.json"), polExp.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(200, invoke(servlet, "POST", "/policy-packs/action", "admin", Map.of(),
+                    "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+
+            assertEquals(200, invoke(servlet, "POST", "/diagnostics/upload", "admin",
+                    Map.of("fileName", "oscar-diagnostics-pack-template.json"), tplResp.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(200, invoke(servlet, "POST", "/diagnostics/upload", "admin",
+                    Map.of("fileName", "oscar-diagnostics-pack.json"), initExpResp.body.toByteArray(),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
+            assertEquals(200, invoke(servlet, "POST", "/diagnostics/action", "admin", Map.of(),
+                    "{\"action\":\"reset\"}".getBytes(StandardCharsets.UTF_8),
+                    Map.of("X-Requested-With", "OSCAR-Viewer")).status);
 
             // 6. Admin upload valid JSON pack using camelCase ?fileName=... parameter
             String customPack = """

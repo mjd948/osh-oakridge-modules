@@ -26,6 +26,7 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.eml.EmlPluginHandler;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsServlet;
+import com.botts.impl.service.oscar.hostadmin.HostAdminServlet;
 import com.botts.impl.service.oscar.sandbox.TrainingSandboxManager;
 import com.botts.impl.service.oscar.sandbox.TrainingSandboxServlet;
 import com.botts.impl.service.oscar.update.SystemUpdateServlet;
@@ -99,6 +100,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
     TrainingSandboxManager trainingSandboxManager;
     TrainingSandboxServlet trainingSandboxServlet;
     SystemUpdateServlet systemUpdateServlet;
+    HostAdminServlet hostAdminServlet;
     LaneWebRelayServlet laneWebRelayServlet;
     SystemDiagnosticsServlet systemDiagnosticsServlet;
     SubsystemHealthManager subsystemHealthManager;
@@ -1003,6 +1005,10 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
         return subsystemHealthManager;
     }
 
+    public com.botts.impl.service.oscar.diagnostics.health.OperatorAssessmentManager getOperatorAssessmentManager() {
+        return subsystemHealthManager != null ? subsystemHealthManager.getOperatorAssessmentManager() : null;
+    }
+
     private void deployRuntimeExtensionsServlet() {
         if (runtimeExtensionsManager == null || getParentHub() == null || getParentHub().getModuleRegistry() == null) {
             return;
@@ -1031,6 +1037,9 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
                 systemUpdateServlet = new SystemUpdateServlet(getParentHub(), getLogger());
                 server.deployServlet(systemUpdateServlet, SystemUpdateServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemUpdateServlet.ENDPOINT_WILDCARD, true);
+                hostAdminServlet = new HostAdminServlet(getParentHub(), getLogger());
+                server.deployServlet(hostAdminServlet, HostAdminServlet.ENDPOINT_WILDCARD);
+                server.addServletSecurity(HostAdminServlet.ENDPOINT_WILDCARD, true);
                 systemDiagnosticsServlet = new SystemDiagnosticsServlet(getParentHub(), subsystemHealthManager, getLogger());
                 server.deployServlet(systemDiagnosticsServlet, SystemDiagnosticsServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemDiagnosticsServlet.ENDPOINT_WILDCARD, true);
@@ -1047,12 +1056,14 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
         TrainingSandboxServlet sbServlet = trainingSandboxServlet;
         LaneWebRelayServlet wrServlet = laneWebRelayServlet;
         SystemUpdateServlet updServlet = systemUpdateServlet;
+        HostAdminServlet haServlet = hostAdminServlet;
         SystemDiagnosticsServlet diagServlet = systemDiagnosticsServlet;
         extensionsHttpServer = null;
         runtimeExtensionsServlet = null;
         trainingSandboxServlet = null;
         laneWebRelayServlet = null;
         systemUpdateServlet = null;
+        hostAdminServlet = null;
         systemDiagnosticsServlet = null;
         if (server != null && server.isStarted()) {
             if (servlet != null) {
@@ -1070,6 +1081,10 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
             if (updServlet != null) {
                 server.undeployServlet(updServlet);
                 updServlet.destroy();
+            }
+            if (haServlet != null) {
+                server.undeployServlet(haServlet);
+                haServlet.destroy();
             }
             if (diagServlet != null) {
                 server.undeployServlet(diagServlet);

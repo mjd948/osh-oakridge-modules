@@ -297,10 +297,10 @@ public class SubsystemAssessmentRuleSpiTest {
         assertNotNull(resilient);
         Map<String, Object> supportSummary = registry.buildSupportBundleSummary(badJsonCfg);
         assertEquals(Boolean.FALSE, supportSummary.get("parameterOverridesValid"));
-        assertEquals(19, supportSummary.get("totalRegistered"));
+        assertEquals(20, supportSummary.get("totalRegistered"));
 
         List<Map<String, Object>> defaultDescriptors = registry.listRuleDescriptors(new SubsystemDiagnosticsConfig());
-        assertEquals(19, defaultDescriptors.size());
+        assertEquals(20, defaultDescriptors.size());
         assertEquals(Boolean.TRUE, defaultDescriptors.get(0).get("builtIn"));
         assertFalse("JSON contract uses camelCase 'builtIn', never lowercase 'builtin'", defaultDescriptors.get(0).containsKey("builtin"));
     }
@@ -317,7 +317,7 @@ public class SubsystemAssessmentRuleSpiTest {
                 new URL[]{pluginDir.toUri().toURL()},
                 SubsystemAssessmentRuleSpiTest.class.getClassLoader())) {
             List<SubsystemAssessmentRule> loaded = SubsystemAssessmentRegistry.defaultRules(cl);
-            assertEquals("Expected 19 built-ins + 1 ServiceLoader plugin", 20, loaded.size());
+            assertEquals("Expected 20 built-ins + 1 ServiceLoader plugin", 21, loaded.size());
             assertTrue(loaded.stream().anyMatch(r -> ServiceLoadedHarmonicRule.RULE_ID.equals(r.ruleId())));
         }
     }

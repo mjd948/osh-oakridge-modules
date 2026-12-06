@@ -15,6 +15,9 @@
 
 package com.botts.impl.service.oscar.diagnostics;
 
+import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.health.OperatorAssessmentManager;
+import com.botts.impl.system.lane.AdjudicationControl.AdjudicationAuditEvent;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.Rule;
@@ -23,12 +26,19 @@ import org.junit.rules.TemporaryFolder;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.security.ISecurityManager;
 import org.sensorhub.api.security.IUserInfo;
+import org.sensorhub.impl.utils.rad.model.Adjudication;
+import org.sensorhub.impl.utils.rad.model.Adjudication.ProvenanceMetadata;
+import org.sensorhub.impl.utils.rad.model.Adjudication.SecondaryInspectionStatus;
+import org.sensorhub.impl.utils.rad.model.Adjudication.SubmissionMode;
 import org.slf4j.LoggerFactory;
 
+import javax.servlet.ReadListener;
+import javax.servlet.ServletInputStream;
 import javax.servlet.ServletOutputStream;
 import javax.servlet.WriteListener;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -124,6 +134,126 @@ public class SystemDiagnosticsServletTest {
         assertEquals(UpsStatusInspector.STATUS_UNCONFIGURED, uncfgJson.get("status").getAsString());
     }
 
+    @Test
+    public void operatorAssessmentEndpointsEnforceRbacFederationAccessAndCsrf() throws Exception {
+        Instant now = Instant.parse("2026-12-03T15:00:00Z");
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        Path missing = tempFolder.getRoot().toPath().resolve("missing");
+        Path stateDir = tempFolder.newFolder("op-assess-servlet").toPath();
+
+        ISensorHub hub = stubHub(Map.of(
+                "admin", List.of("admin"),
+                "operator", List.of("operator"),
+                "viewer", List.of("viewer"),
+                "svc-fed-hq", List.of("viewer")
+        ));
+        OSCARServiceConfig cfg = new OSCARServiceConfig();
+        cfg.nodeId = "port-delta";
+        cfg.nodeName = "Port Delta";
+        OperatorAssessmentManager opMgr = new OperatorAssessmentManager(
+                hub, cfg, stateDir, clock, LoggerFactory.getLogger(SystemDiagnosticsServletTest.class));
+
+        Adjudication adj = new Adjudication.Builder()
+                .feedback(Adjudication.appendProvenanceMetadata("Bulk clear",
+                        new ProvenanceMetadata(SubmissionMode.BULK_UI, "batch-1", 5, 3.0)))
+                .adjudicationCode(6)
+                .isotopes(List.of())
+                .secondaryInspectionStatus(SecondaryInspectionStatus.NONE)
+                .filePaths(List.of())
+                .occupancyObsId("occ-1")
+                .vehicleId("TRK-1")
+                .build();
+        opMgr.recordLiveAdjudication(new AdjudicationAuditEvent(
+                "urn:osh:lane:l1", "Lane01", "occ-1", "cmd-1", "operator",
+                now.minusSeconds(120), now.minusSeconds(135), true, null, true, false, adj));
+
+        SystemDiagnosticsServlet servlet = new SystemDiagnosticsServlet(
+                hub,
+                new GatewayTlsCertInspector(missing, clock),
+                new UpsStatusInspector(missing, clock),
+                null,
+                opMgr,
+                LoggerFactory.getLogger(SystemDiagnosticsServletTest.class)
+        );
+
+        Map<String, String> rangeParams = Map.of(
+                "start", now.minusSeconds(3600).toString(),
+                "end", now.plusSeconds(60).toString()
+        );
+
+        // 1. Unauthenticated -> 401
+        ResponseCapture unauth = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", null, rangeParams, Map.of(), null), unauth.proxy());
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, unauth.status);
+
+        // 2. Local viewer -> 403
+        ResponseCapture viewer = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", "viewer", rangeParams, Map.of(), null), viewer.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, viewer.status);
+
+        // 3. Local operator -> 403
+        ResponseCapture op = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", "operator", rangeParams, Map.of(), null), op.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, op.status);
+
+        // 4. Local admin -> 200 with no-store & nosniff & full payload
+        ResponseCapture adminResp = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", "admin", rangeParams, Map.of(), null), adminResp.proxy());
+        assertEquals(HttpServletResponse.SC_OK, adminResp.status);
+        assertEquals("no-store", adminResp.headers.get("Cache-Control"));
+        assertEquals("nosniff", adminResp.headers.get("X-Content-Type-Options"));
+        JsonObject adminJson = JsonParser.parseString(adminResp.bodyUtf8()).getAsJsonObject();
+        assertEquals(1, adminJson.get("schemaVersion").getAsInt());
+        assertEquals("Port Delta", adminJson.get("siteName").getAsString());
+        assertEquals(1, adminJson.getAsJsonArray("operators").size());
+        assertEquals(1, adminJson.getAsJsonArray("recentBulkBatches").size());
+
+        // 5. Authenticated federation service account svc-fed-* -> 200 with no-store & nosniff
+        Map<String, String> noBatchParams = new HashMap<>(rangeParams);
+        noBatchParams.put("includeBatches", "false");
+        ResponseCapture fedResp = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", "svc-fed-hq", noBatchParams, Map.of(), null), fedResp.proxy());
+        assertEquals(HttpServletResponse.SC_OK, fedResp.status);
+        assertEquals("no-store", fedResp.headers.get("Cache-Control"));
+        assertEquals("nosniff", fedResp.headers.get("X-Content-Type-Options"));
+        JsonObject fedJson = JsonParser.parseString(fedResp.bodyUtf8()).getAsJsonObject();
+        assertEquals(1, fedJson.getAsJsonArray("operators").size());
+        assertEquals(0, fedJson.getAsJsonArray("recentBulkBatches").size());
+
+        // 6. Unprivileged svc-fed-unknown -> 403
+        ResponseCapture badFed = new ResponseCapture();
+        servlet.doGet(stubRequest("/operator-assessment", "svc-fed-unknown", rangeParams, Map.of(), null), badFed.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, badFed.status);
+
+        // 7. POST /operator-assessment/backfill RBAC + CSRF
+        ResponseCapture bfUnauth = new ResponseCapture();
+        servlet.doPost(stubRequest("/operator-assessment/backfill", null, Map.of(), Map.of("X-Requested-With", "OSCAR-Viewer"), "{}"), bfUnauth.proxy());
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, bfUnauth.status);
+
+        ResponseCapture bfOp = new ResponseCapture();
+        servlet.doPost(stubRequest("/operator-assessment/backfill", "operator", Map.of(), Map.of("X-Requested-With", "OSCAR-Viewer"), "{}"), bfOp.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, bfOp.status);
+
+        ResponseCapture bfFed = new ResponseCapture();
+        servlet.doPost(stubRequest("/operator-assessment/backfill", "svc-fed-hq", Map.of(), Map.of("X-Requested-With", "OSCAR-Viewer"), "{}"), bfFed.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, bfFed.status);
+
+        // Admin without CSRF header -> 403
+        ResponseCapture bfNoCsrf = new ResponseCapture();
+        servlet.doPost(stubRequest("/operator-assessment/backfill", "admin", Map.of(), Map.of(), "{}"), bfNoCsrf.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, bfNoCsrf.status);
+
+        // Admin with X-Requested-With CSRF header -> 200 with backfill status JSON
+        ResponseCapture bfOk = new ResponseCapture();
+        servlet.doPost(stubRequest("/operator-assessment/backfill", "admin", Map.of(), Map.of("X-Requested-With", "OSCAR-Viewer"), "{\"action\":\"start\"}"), bfOk.proxy());
+        assertEquals(HttpServletResponse.SC_OK, bfOk.status);
+        assertEquals("no-store", bfOk.headers.get("Cache-Control"));
+        assertEquals("nosniff", bfOk.headers.get("X-Content-Type-Options"));
+        JsonObject bfJson = JsonParser.parseString(bfOk.bodyUtf8()).getAsJsonObject();
+        assertTrue(bfJson.has("state"));
+        assertEquals("COMPLETED", bfJson.get("state").getAsString());
+    }
+
     private static ISensorHub stubHub(Map<String, Collection<String>> userRoles) {
         ISecurityManager sm = (ISecurityManager) Proxy.newProxyInstance(
                 ISecurityManager.class.getClassLoader(),
@@ -153,6 +283,24 @@ public class SystemDiagnosticsServletTest {
     }
 
     private static HttpServletRequest stubRequest(String pathInfo, String username) {
+        return stubRequest(pathInfo, username, Map.of(), Map.of(), null);
+    }
+
+    private static HttpServletRequest stubRequest(
+            String pathInfo,
+            String username,
+            Map<String, String> params,
+            Map<String, String> headers,
+            String body
+    ) {
+        byte[] bodyBytes = body != null ? body.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        ByteArrayInputStream bais = new ByteArrayInputStream(bodyBytes);
+        ServletInputStream sis = new ServletInputStream() {
+            @Override public boolean isFinished() { return bais.available() == 0; }
+            @Override public boolean isReady() { return true; }
+            @Override public void setReadListener(ReadListener readListener) {}
+            @Override public int read() { return bais.read(); }
+        };
         return (HttpServletRequest) Proxy.newProxyInstance(
                 HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class},
@@ -160,6 +308,23 @@ public class SystemDiagnosticsServletTest {
                     case "getPathInfo" -> pathInfo;
                     case "getRemoteUser" -> username;
                     case "getUserPrincipal" -> username == null ? null : (Principal) () -> username;
+                    case "getParameter" -> args != null && args.length == 1 ? params.get((String) args[0]) : null;
+                    case "getParameterValues" -> {
+                        String v = args != null && args.length == 1 ? params.get((String) args[0]) : null;
+                        yield v != null ? new String[]{v} : null;
+                    }
+                    case "getHeader" -> {
+                        if (args == null || args.length != 1 || args[0] == null) yield null;
+                        String target = ((String) args[0]).toLowerCase();
+                        for (Map.Entry<String, String> e : headers.entrySet()) {
+                            if (e.getKey().toLowerCase().equals(target)) {
+                                yield e.getValue();
+                            }
+                        }
+                        yield null;
+                    }
+                    case "getContentLengthLong" -> (long) bodyBytes.length;
+                    case "getInputStream" -> sis;
                     default -> null;
                 });
     }

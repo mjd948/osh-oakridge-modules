@@ -392,28 +392,45 @@ public final class FleetReliabilityExporter {
             Collection<DiagnosticIndicator> indicators,
             Collection<ServiceAnnotation> annotations
     ) {
-        Map<String, Set<String>> laneUidsByFamily = new LinkedHashMap<>();
-        Map<String, List<LaneHourRollup>> rollupsByFamily = new LinkedHashMap<>();
+        Map<String, String> groupKeyByLaneUid = new LinkedHashMap<>();
+        Map<String, String[]> partsByGroupKey = new LinkedHashMap<>();
+        Map<String, Set<String>> laneUidsByGroup = new LinkedHashMap<>();
+        Map<String, List<LaneHourRollup>> rollupsByGroup = new LinkedHashMap<>();
+        Map<String, Map<String, List<LaneHourRollup>>> perLaneRollupsByGroup = new LinkedHashMap<>();
+        Map<String, String> defaultGroupByFamily = new LinkedHashMap<>();
+
         if (laneRollups != null) {
             for (Map.Entry<String, List<LaneHourRollup>> entry : laneRollups.entrySet()) {
                 List<LaneHourRollup> list = entry.getValue();
                 if (list == null || list.isEmpty()) {
                     continue;
                 }
-                String family = sanitizeEquipmentFamily(list.get(list.size() - 1).equipmentFamily);
-                laneUidsByFamily.computeIfAbsent(family, k -> new LinkedHashSet<>()).add(entry.getKey());
-                rollupsByFamily.computeIfAbsent(family, k -> new ArrayList<>()).addAll(list);
+                LaneHourRollup latest = list.get(list.size() - 1);
+                String family = sanitizeEquipmentFamily(latest.equipmentFamily);
+                String driverModel = sanitizeDriverModel(latest.driverModel, family);
+                String groupKey = family + "|" + driverModel;
+                groupKeyByLaneUid.put(entry.getKey(), groupKey);
+                partsByGroupKey.putIfAbsent(groupKey, new String[]{family, driverModel});
+                defaultGroupByFamily.putIfAbsent(family, groupKey);
+                laneUidsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashSet<>()).add(entry.getKey());
+                rollupsByGroup.computeIfAbsent(groupKey, k -> new ArrayList<>()).addAll(list);
+                perLaneRollupsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashMap<>())
+                        .put(entry.getKey(), list);
             }
         }
 
-        Map<String, Map<String, Integer>> dtcCountsByFamily = new LinkedHashMap<>();
+        Map<String, Map<String, Integer>> dtcCountsByGroup = new LinkedHashMap<>();
         if (indicators != null) {
             for (DiagnosticIndicator ind : indicators) {
                 if (ind == null || !"SENSORS".equals(ind.domain) || "MOBILE".equals(ind.subsystemType)) {
                     continue;
                 }
-                String family = sanitizeEquipmentFamily(ind.equipmentFamily);
-                dtcCountsByFamily.computeIfAbsent(family, k -> new LinkedHashMap<>())
+                String groupKey = ind.targetUid != null ? groupKeyByLaneUid.get(ind.targetUid) : null;
+                if (groupKey == null) {
+                    String family = sanitizeEquipmentFamily(ind.equipmentFamily);
+                    groupKey = defaultGroupByFamily.getOrDefault(family, family + "|" + sanitizeDriverModel(null, family));
+                }
+                dtcCountsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashMap<>())
                         .merge(sanitizeEnumToken(ind.dtcCode, "UNKNOWN"), 1, Integer::sum);
             }
         }
@@ -430,35 +447,75 @@ public final class FleetReliabilityExporter {
         }
 
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<String, List<LaneHourRollup>> entry : rollupsByFamily.entrySet()) {
-            String family = entry.getKey();
+        for (Map.Entry<String, List<LaneHourRollup>> entry : rollupsByGroup.entrySet()) {
+            String groupKey = entry.getKey();
+            String[] parts = partsByGroupKey.get(groupKey);
+            String family = parts[0];
+            String driverModel = parts[1];
             List<LaneHourRollup> list = entry.getValue();
             long totalHours = list.size();
-            long offlineSec = 0L;
+            long rpmOfflineSec = 0L;
+            long camOfflineSec = 0L;
             long occs = 0L;
             long gammaAlarms = 0L;
             List<Double> fanos = new ArrayList<>();
             for (LaneHourRollup r : list) {
-                offlineSec += Math.max(0, r.rpmOfflineSeconds);
+                rpmOfflineSec += Math.max(0, Math.min(3600, r.rpmOfflineSeconds));
+                camOfflineSec += Math.max(0, Math.min(3600, r.cameraOfflineSeconds));
                 occs += Math.max(0, r.occupancyCount);
                 gammaAlarms += Math.max(0, r.gammaAlarmCount);
                 if (r.gammaSampleCount >= 5 && r.gammaFanoRatio > 0.0) {
                     fanos.add(r.gammaFanoRatio);
                 }
             }
-            double availPct = totalHours > 0
-                    ? Math.max(0.0, 100.0 * (1.0 - ((double) offlineSec / (double) (totalHours * 3600L))))
-                    : 100.0;
+            double rpmUptimePct = OperationalAnalyticsEngine.computeUptimePct(totalHours, rpmOfflineSec);
+            double camUptimePct = OperationalAnalyticsEngine.computeUptimePct(totalHours, camOfflineSec);
             double alarmRatePct = occs > 0 ? (100.0 * gammaAlarms) / (double) occs : 0.0;
+
+            List<Double> laneDiurnalSwings = new ArrayList<>();
+            Map<String, List<LaneHourRollup>> groupLanes = perLaneRollupsByGroup.getOrDefault(groupKey, Map.of());
+            for (List<LaneHourRollup> laneSeries : groupLanes.values()) {
+                Double sw = PostMaintenanceVerificationEngine.computeDiurnalSwingPct(laneSeries);
+                if (sw != null && Double.isFinite(sw)) {
+                    laneDiurnalSwings.add(sw);
+                }
+            }
+            Double diurnalSwingP50Pct = laneDiurnalSwings.isEmpty()
+                    ? null
+                    : SubsystemHealthModels.round2(PeerBaselineNormalizer.median(laneDiurnalSwings));
+
+            Map<String, Integer> dtcCounts = dtcCountsByGroup.getOrDefault(groupKey, Map.of());
+            Map<String, Double> dtcRatesPer1000Hours = new LinkedHashMap<>();
+            long totalDtcCount = 0L;
+            for (Map.Entry<String, Integer> de : dtcCounts.entrySet()) {
+                int cnt = Math.max(0, de.getValue());
+                totalDtcCount += cnt;
+                double rate = totalHours > 0L ? SubsystemHealthModels.round2((cnt * 1000.0) / (double) totalHours) : 0.0;
+                dtcRatesPer1000Hours.put(de.getKey(), rate);
+            }
+            double totalDtcRate = totalHours > 0L
+                    ? SubsystemHealthModels.round2((totalDtcCount * 1000.0) / (double) totalHours)
+                    : 0.0;
+            Double estimatedMtbfHours = (totalDtcCount > 0L && totalHours > 0L)
+                    ? SubsystemHealthModels.round1((double) totalHours / (double) totalDtcCount)
+                    : null;
 
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("equipmentFamily", family);
-            m.put("unitCount", laneUidsByFamily.getOrDefault(family, Set.of()).size());
+            m.put("driverModel", driverModel);
+            m.put("unitCount", laneUidsByGroup.getOrDefault(groupKey, Set.of()).size());
+            m.put("operatingHours", totalHours);
             m.put("totalOperatingHours", totalHours);
-            m.put("meanAvailabilityPct", SubsystemHealthModels.round2(availPct));
+            m.put("rpmUptimePct", rpmUptimePct);
+            m.put("cameraUptimePct", camUptimePct);
+            m.put("meanAvailabilityPct", SubsystemHealthModels.round2(rpmUptimePct));
+            m.put("diurnalSwingP50Pct", diurnalSwingP50Pct);
             m.put("medianGammaFanoRatio", SubsystemHealthModels.round3(PeerBaselineNormalizer.median(fanos)));
             m.put("meanGammaAlarmRatePct", SubsystemHealthModels.round2(alarmRatePct));
-            m.put("dtcCountsByCode", dtcCountsByFamily.getOrDefault(family, Map.of()));
+            m.put("dtcCountsByCode", dtcCounts);
+            m.put("dtcRatesPer1000Hours", dtcRatesPer1000Hours);
+            m.put("totalDtcRatePer1000Hours", totalDtcRate);
+            m.put("estimatedMtbfHours", estimatedMtbfHours);
             m.put("serviceAnnotationCountsByCategory", serviceCountsByCategory);
             out.add(m);
         }
@@ -469,52 +526,158 @@ public final class FleetReliabilityExporter {
             Map<String, List<MobileHourRollup>> mobileRollups,
             Collection<DiagnosticIndicator> indicators
     ) {
-        Map<String, Set<String>> unitsByModel = new LinkedHashMap<>();
-        Map<String, List<MobileHourRollup>> rollupsByModel = new LinkedHashMap<>();
+        Map<String, String> groupKeyByDeviceUid = new LinkedHashMap<>();
+        Map<String, String[]> partsByGroupKey = new LinkedHashMap<>();
+        Map<String, Set<String>> unitsByGroup = new LinkedHashMap<>();
+        Map<String, List<MobileHourRollup>> rollupsByGroup = new LinkedHashMap<>();
+        Map<String, Map<String, List<MobileHourRollup>>> perDeviceRollupsByGroup = new LinkedHashMap<>();
+        Map<String, String> defaultGroupByFamily = new LinkedHashMap<>();
+
         if (mobileRollups != null) {
             for (Map.Entry<String, List<MobileHourRollup>> entry : mobileRollups.entrySet()) {
                 List<MobileHourRollup> list = entry.getValue();
                 if (list == null || list.isEmpty()) {
                     continue;
                 }
-                String model = sanitizeMobileModel(list.get(list.size() - 1).deviceModel);
-                unitsByModel.computeIfAbsent(model, k -> new LinkedHashSet<>()).add(entry.getKey());
-                rollupsByModel.computeIfAbsent(model, k -> new ArrayList<>()).addAll(list);
+                MobileHourRollup latest = list.get(list.size() - 1);
+                String model = sanitizeMobileModel(latest.deviceModel);
+                String family = sanitizeMobileFamily(latest.equipmentFamily, model);
+                String firmware = sanitizeFirmwareVersion(latest.firmwareVersion);
+                String groupKey = family + "|" + model + "|" + firmware;
+                groupKeyByDeviceUid.put(entry.getKey(), groupKey);
+                partsByGroupKey.putIfAbsent(groupKey, new String[]{family, model, firmware});
+                defaultGroupByFamily.putIfAbsent(family, groupKey);
+                unitsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashSet<>()).add(entry.getKey());
+                rollupsByGroup.computeIfAbsent(groupKey, k -> new ArrayList<>()).addAll(list);
+                perDeviceRollupsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashMap<>())
+                        .put(entry.getKey(), list);
             }
         }
-        Map<String, Integer> mobileDtcCounts = new LinkedHashMap<>();
+
+        Map<String, Map<String, Integer>> dtcCountsByGroup = new LinkedHashMap<>();
         if (indicators != null) {
             for (DiagnosticIndicator ind : indicators) {
-                if (ind != null && "MOBILE".equals(ind.subsystemType)) {
-                    mobileDtcCounts.merge(sanitizeEnumToken(ind.dtcCode, "UNKNOWN"), 1, Integer::sum);
+                if (ind == null || !"MOBILE".equals(ind.subsystemType)) {
+                    continue;
+                }
+                String groupKey = ind.targetUid != null ? groupKeyByDeviceUid.get(ind.targetUid) : null;
+                if (groupKey == null) {
+                    String fam = sanitizeMobileFamily(ind.equipmentFamily, null);
+                    groupKey = defaultGroupByFamily.get(fam);
+                    if (groupKey == null && !rollupsByGroup.isEmpty()) {
+                        groupKey = rollupsByGroup.keySet().iterator().next();
+                    }
+                }
+                if (groupKey != null) {
+                    dtcCountsByGroup.computeIfAbsent(groupKey, k -> new LinkedHashMap<>())
+                            .merge(sanitizeEnumToken(ind.dtcCode, "UNKNOWN"), 1, Integer::sum);
                 }
             }
         }
 
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<String, List<MobileHourRollup>> entry : rollupsByModel.entrySet()) {
-            String model = entry.getKey();
+        for (Map.Entry<String, List<MobileHourRollup>> entry : rollupsByGroup.entrySet()) {
+            String groupKey = entry.getKey();
+            String[] parts = partsByGroupKey.get(groupKey);
+            String family = parts[0];
+            String model = parts[1];
+            String firmware = parts[2];
+            List<MobileHourRollup> list = entry.getValue();
+            long totalHours = list.size();
+
             List<Double> runtimes = new ArrayList<>();
             List<Double> stabP95 = new ArrayList<>();
             List<Double> k40 = new ArrayList<>();
             List<Double> fwhm = new ArrayList<>();
-            for (MobileHourRollup r : entry.getValue()) {
-                if (r.estimatedFullRuntimeMin != null) runtimes.add(r.estimatedFullRuntimeMin);
-                if (r.coldStartStabP95Sec != null) stabP95.add(r.coldStartStabP95Sec);
-                if (r.k40PeakDriftPct != null) k40.add(Math.abs(r.k40PeakDriftPct));
-                if (r.energyResolutionFwhmPct != null) fwhm.add(r.energyResolutionFwhmPct);
+            for (MobileHourRollup r : list) {
+                if (r.estimatedFullRuntimeMin != null && Double.isFinite(r.estimatedFullRuntimeMin)) {
+                    runtimes.add(r.estimatedFullRuntimeMin);
+                }
+                if (r.coldStartStabP95Sec != null && Double.isFinite(r.coldStartStabP95Sec)) {
+                    stabP95.add(r.coldStartStabP95Sec);
+                }
+                if (r.k40PeakDriftPct != null && Double.isFinite(r.k40PeakDriftPct)) {
+                    k40.add(Math.abs(r.k40PeakDriftPct));
+                }
+                if (r.energyResolutionFwhmPct != null && Double.isFinite(r.energyResolutionFwhmPct)) {
+                    fwhm.add(r.energyResolutionFwhmPct);
+                }
             }
+
+            List<Double> decaySlopesPctPer30d = new ArrayList<>();
+            for (List<MobileHourRollup> devSeries : perDeviceRollupsByGroup.getOrDefault(groupKey, Map.of()).values()) {
+                Double slope = computeBatteryDecaySlopePctPer30d(devSeries);
+                if (slope != null && Double.isFinite(slope)) {
+                    decaySlopesPctPer30d.add(slope);
+                }
+            }
+
+            Map<String, Integer> dtcCounts = dtcCountsByGroup.getOrDefault(groupKey, Map.of());
+            Map<String, Double> dtcRatesPer1000Hours = new LinkedHashMap<>();
+            long totalDtcCount = 0L;
+            for (Map.Entry<String, Integer> de : dtcCounts.entrySet()) {
+                int cnt = Math.max(0, de.getValue());
+                totalDtcCount += cnt;
+                double rate = totalHours > 0L ? SubsystemHealthModels.round2((cnt * 1000.0) / (double) totalHours) : 0.0;
+                dtcRatesPer1000Hours.put(de.getKey(), rate);
+            }
+            double totalDtcRate = totalHours > 0L
+                    ? SubsystemHealthModels.round2((totalDtcCount * 1000.0) / (double) totalHours)
+                    : 0.0;
+
+            Double medStabP95 = stabP95.isEmpty() ? null : SubsystemHealthModels.round1(PeerBaselineNormalizer.median(stabP95));
+            Double medK40 = k40.isEmpty() ? null : SubsystemHealthModels.round2(PeerBaselineNormalizer.median(k40));
+            Double medDecaySlope = decaySlopesPctPer30d.isEmpty()
+                    ? null
+                    : SubsystemHealthModels.round2(PeerBaselineNormalizer.median(decaySlopesPctPer30d));
+
             Map<String, Object> m = new LinkedHashMap<>();
+            m.put("equipmentFamily", family);
             m.put("deviceModel", model);
-            m.put("unitCount", unitsByModel.getOrDefault(model, Set.of()).size());
+            m.put("firmwareVersion", firmware);
+            m.put("unitCount", unitsByGroup.getOrDefault(groupKey, Set.of()).size());
+            m.put("operatingHours", totalHours);
             m.put("medianFullRuntimeMin", runtimes.isEmpty() ? null : SubsystemHealthModels.round1(PeerBaselineNormalizer.median(runtimes)));
-            m.put("medianColdStartStabP95Sec", stabP95.isEmpty() ? null : SubsystemHealthModels.round1(PeerBaselineNormalizer.median(stabP95)));
-            m.put("medianAbsK40DriftPct", k40.isEmpty() ? null : SubsystemHealthModels.round2(PeerBaselineNormalizer.median(k40)));
+            m.put("coldStartStabP95MedianSec", medStabP95);
+            m.put("medianColdStartStabP95Sec", medStabP95);
+            m.put("batteryDecaySlopePctPer30d", medDecaySlope);
+            m.put("k40DriftP50Pct", medK40);
+            m.put("medianAbsK40DriftPct", medK40);
             m.put("medianFwhmPct", fwhm.isEmpty() ? null : SubsystemHealthModels.round2(PeerBaselineNormalizer.median(fwhm)));
-            m.put("dtcCountsByCode", mobileDtcCounts);
+            m.put("dtcCountsByCode", dtcCounts);
+            m.put("dtcRatesPer1000Hours", dtcRatesPer1000Hours);
+            m.put("totalDtcRatePer1000Hours", totalDtcRate);
             out.add(m);
         }
         return out;
+    }
+
+    private static Double computeBatteryDecaySlopePctPer30d(List<MobileHourRollup> series) {
+        if (series == null || series.size() < 2) {
+            return null;
+        }
+        MobileHourRollup first = null;
+        MobileHourRollup last = null;
+        for (MobileHourRollup r : series) {
+            if (r != null && r.estimatedFullRuntimeMin != null
+                    && Double.isFinite(r.estimatedFullRuntimeMin) && r.estimatedFullRuntimeMin > 0.0) {
+                if (first == null || r.bucketHourEpochSec < first.bucketHourEpochSec) {
+                    first = r;
+                }
+                if (last == null || r.bucketHourEpochSec > last.bucketHourEpochSec) {
+                    last = r;
+                }
+            }
+        }
+        if (first == null || last == null || last.bucketHourEpochSec <= first.bucketHourEpochSec) {
+            return null;
+        }
+        double spanDays = (last.bucketHourEpochSec - first.bucketHourEpochSec) / 86_400.0;
+        if (spanDays < 1.0) {
+            return null;
+        }
+        double pctDrop = ((first.estimatedFullRuntimeMin - last.estimatedFullRuntimeMin) / first.estimatedFullRuntimeMin) * 100.0;
+        return pctDrop * (30.0 / spanDays);
     }
 
     private static Map<String, Object> aggregateHostProfile(
@@ -685,6 +848,83 @@ public final class FleetReliabilityExporter {
         if (lower.contains("d5")) return "KROMEK_D5";
         if (lower.contains("d3s")) return "KROMEK_D3S";
         return "GENERIC_MOBILE";
+    }
+
+    private static String sanitizeMobileFamily(String rawFamily, String sanitizedModel) {
+        if (rawFamily != null && !rawFamily.isBlank()) {
+            String upper = rawFamily.trim().toUpperCase(Locale.ROOT);
+            if ("MOBILE_RS350".equals(upper) || "MOBILE_KROMEK_D5".equals(upper) || "MOBILE_SPECTROSCOPIC".equals(upper)) {
+                return upper;
+            }
+        }
+        if ("RS-350".equals(sanitizedModel)) return "MOBILE_RS350";
+        if ("KROMEK_D5".equals(sanitizedModel) || "KROMEK_D3S".equals(sanitizedModel)) return "MOBILE_KROMEK_D5";
+        return "MOBILE_SPECTROSCOPIC";
+    }
+
+    static String sanitizeDriverModel(String raw, String sanitizedFamily) {
+        String fallback = switch (sanitizedFamily != null ? sanitizedFamily : "GENERIC_RPM") {
+            case "RAPISCAN_RPM" -> "Rapiscan-RPM";
+            case "TSA_RPM" -> "TSA-RPM";
+            case "ASPECT_RPM" -> "Aspect-RPM";
+            case "YANTAR_RPM" -> "Yantar-RPM";
+            case "TSM_RPM" -> "TSM-RPM";
+            default -> "Generic-RPM";
+        };
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String trimmed = raw.trim();
+        if (URN_PATTERN.matcher(trimmed).find()
+                || IPV4_PATTERN.matcher(trimmed).find()
+                || IPV6_PATTERN.matcher(trimmed).find()
+                || MAC_PATTERN.matcher(trimmed).find()
+                || URL_OR_HOST_PATTERN.matcher(trimmed).find()
+                || ISO_CONTAINER_PATTERN.matcher(trimmed).find()
+                || MEDIA_OR_PATH_PATTERN.matcher(trimmed).find()) {
+            return fallback;
+        }
+        String clean = trimmed.replaceAll("[^A-Za-z0-9_-]", "");
+        if (clean.length() > 40) {
+            clean = clean.substring(0, 40);
+        }
+        if (clean.isEmpty() || ISO_CONTAINER_PATTERN.matcher(clean).find()) {
+            return fallback;
+        }
+        return clean;
+    }
+
+    static String sanitizeFirmwareVersion(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "unknown";
+        }
+        String trimmed = raw.trim();
+        if (URN_PATTERN.matcher(trimmed).find()
+                || IPV6_PATTERN.matcher(trimmed).find()
+                || MAC_PATTERN.matcher(trimmed).find()
+                || URL_OR_HOST_PATTERN.matcher(trimmed).find()
+                || ISO_CONTAINER_PATTERN.matcher(trimmed).find()
+                || MEDIA_OR_PATH_PATTERN.matcher(trimmed).find()) {
+            return "unknown";
+        }
+        String clean = trimmed.replaceAll("[^A-Za-z0-9._+-]", "");
+        if (clean.length() > 32) {
+            clean = clean.substring(0, 32);
+        }
+        if (clean.isEmpty()) {
+            return "unknown";
+        }
+        // Collapse 4-part dotted numeric versions (e.g. 2.4.1.0 -> 2.4.1-0) so they never resemble IPv4 quads.
+        if (IPV4_PATTERN.matcher(clean).find()) {
+            int lastDot = clean.lastIndexOf('.');
+            if (lastDot > 0) {
+                clean = clean.substring(0, lastDot) + "-" + clean.substring(lastDot + 1);
+            }
+        }
+        if (IPV4_PATTERN.matcher(clean).find() || URL_OR_HOST_PATTERN.matcher(clean).find()) {
+            return "unknown";
+        }
+        return clean;
     }
 
     private static String sanitizeEnumToken(String raw, String fallback) {

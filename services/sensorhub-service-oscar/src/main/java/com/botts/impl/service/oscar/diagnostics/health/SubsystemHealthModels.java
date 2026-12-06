@@ -133,7 +133,7 @@ public final class SubsystemHealthModels {
     }
 
     /**
-     * Complete catalog of 19 OSCAR v4.1.0 Predictive Subsystem Health Diagnostic Trouble Codes (DTCs).
+     * Complete catalog of 20 OSCAR v4.1+ Predictive Subsystem Health Diagnostic Trouble Codes (DTCs).
      */
     public enum DtcCode {
         DIAG_GAMMA_DIURNAL("DIAG-GAMMA-DIURNAL", DiagnosticDomain.SENSORS, Severity.MAINTENANCE, SubsystemType.GAMMA),
@@ -154,7 +154,8 @@ public final class SubsystemHealthModels {
         DIAG_NET_CORRELATED_DROP("DIAG-NET-CORRELATED-DROP", DiagnosticDomain.NETWORK, Severity.MAINTENANCE, SubsystemType.NETWORK),
         DIAG_HOST_STORAGE_THERMAL("DIAG-HOST-STORAGE-THERMAL", DiagnosticDomain.HOST, Severity.MAINTENANCE, SubsystemType.STORAGE),
         DIAG_UPS_POWER_QUALITY("DIAG-UPS-POWER-QUALITY", DiagnosticDomain.HOST, Severity.MAINTENANCE, SubsystemType.UPS),
-        DIAG_CONFIG_OR_REBOOT("DIAG-CONFIG-OR-REBOOT", DiagnosticDomain.SENSORS, Severity.ADVISORY, SubsystemType.GAMMA);
+        DIAG_CONFIG_OR_REBOOT("DIAG-CONFIG-OR-REBOOT", DiagnosticDomain.SENSORS, Severity.ADVISORY, SubsystemType.GAMMA),
+        DIAG_GAMMA_SEASONAL("DIAG-GAMMA-SEASONAL", DiagnosticDomain.SENSORS, Severity.ADVISORY, SubsystemType.GAMMA);
 
         private final String code;
         private final DiagnosticDomain domain;
@@ -289,6 +290,7 @@ public final class SubsystemHealthModels {
         public int speedSampleCount;
         public int speedMissingOrZero;
         public int speedArtifactGt100Count;
+        public int speedAbove8KphCount;
         public Double speedModeKph;
 
         // Tamper & backup-battery survival during AC outage
@@ -354,6 +356,167 @@ public final class SubsystemHealthModels {
             map.put("cameraOfflineSeconds", cameraOfflineSeconds);
             map.put("ocrConfidenceP50", ocrConfidenceP50 != null ? round3(ocrConfidenceP50) : null);
             return map;
+        }
+    }
+
+    /**
+     * Lightweight, immutable monthly seasonal summary (~200 bytes/entry per lane-month) cached per
+     * closed {@code YYYY-MM.ndjson.gz} shard so 10-year (120-month) multi-year seasonal and
+     * Year-over-Year stability diagnostics run in {@code O(1)} RAM without loading raw hourly rollups.
+     */
+    public record LaneMonthSeasonalSummary(
+            String monthKey,
+            int year,
+            int monthOfYear,
+            String laneUid,
+            String laneLabel,
+            String equipmentFamily,
+            String driverModel,
+            String operationalView,
+            int cleanHourCount,
+            Double gammaBgMedian,
+            double[] gammaChannelMedians,
+            int quietHourCount,
+            Double quietGammaBgMedian,
+            Double quietGammaFanoMedian,
+            int peakHourCount,
+            Double peakGammaBgMedian,
+            Double peakGammaFanoMedian,
+            Double peakToQuietDeltaPct,
+            Double gammaFanoMedian,
+            Double worstChannelFanoMedian,
+            Integer worstChannelIndex,
+            int neutronHourCount,
+            Double neutronBgMedian,
+            Double neutronFanoMedian
+    ) {
+        public LaneMonthSeasonalSummary {
+            gammaChannelMedians = gammaChannelMedians != null ? gammaChannelMedians.clone() : null;
+        }
+
+        public LaneMonthSeasonalSummary(
+                String monthKey,
+                int year,
+                int monthOfYear,
+                String laneUid,
+                String laneLabel,
+                int cleanHourCount,
+                Double gammaBgMedian,
+                double[] gammaChannelMedians,
+                int quietHourCount,
+                Double quietGammaBgMedian,
+                Double quietGammaFanoMedian,
+                int peakHourCount,
+                Double peakGammaBgMedian,
+                Double peakGammaFanoMedian,
+                Double peakToQuietDeltaPct,
+                Double gammaFanoMedian,
+                Double worstChannelFanoMedian,
+                Integer worstChannelIndex,
+                int neutronHourCount,
+                Double neutronBgMedian,
+                Double neutronFanoMedian
+        ) {
+            this(
+                    monthKey,
+                    year,
+                    monthOfYear,
+                    laneUid,
+                    laneLabel,
+                    "GENERIC_RPM",
+                    null,
+                    null,
+                    cleanHourCount,
+                    gammaBgMedian,
+                    gammaChannelMedians,
+                    quietHourCount,
+                    quietGammaBgMedian,
+                    quietGammaFanoMedian,
+                    peakHourCount,
+                    peakGammaBgMedian,
+                    peakGammaFanoMedian,
+                    peakToQuietDeltaPct,
+                    gammaFanoMedian,
+                    worstChannelFanoMedian,
+                    worstChannelIndex,
+                    neutronHourCount,
+                    neutronBgMedian,
+                    neutronFanoMedian
+            );
+        }
+
+        @Override
+        public double[] gammaChannelMedians() {
+            return gammaChannelMedians != null ? gammaChannelMedians.clone() : null;
+        }
+    }
+
+    /**
+     * Compact, immutable monthly operational analytics summary persisted per closed
+     * {@code YYYY-MM.ndjson.gz} shard inside {@code operational-analytics-cache.v1.json.gz} so
+     * 10-year (120-month) throughput, alarm, SLA uptime, 24x7 shift heatmap, and speed compliance
+     * analytics run in sub-100ms and {@code O(1)} heap memory without hydrating raw hourly shards.
+     */
+    public record LaneMonthOperationalSummary(
+            String monthKey,
+            String laneUid,
+            String laneLabel,
+            String equipmentFamily,
+            int hourCount,
+            int occupancyCount,
+            int gammaAlarmCount,
+            int neutronAlarmCount,
+            int gammaAndNeutronAlarmCount,
+            int ghostOccupancyLt1s,
+            int gammaHighCount,
+            int gammaLowCount,
+            int neutronHighCount,
+            int tamperTransitionCount,
+            long rpmOfflineSeconds,
+            long cameraOfflineSeconds,
+            int rpmDisconnectCount,
+            int cameraDisconnectCount,
+            int speedSampleCount,
+            int speedMissingOrZero,
+            int speedArtifactGt100Count,
+            int speedAbove8KphCount,
+            int speedModalAbove8KphSampleCount,
+            int speedLegacyFallbackAbove8KphCount,
+            int speedExactBucketCount,
+            int speedLegacyFallbackBucketCount,
+            Map<Integer, Integer> speedModeHistogram,
+            int[] dowHourOccupancies,
+            int[] dowHourAlarms
+    ) {
+        public LaneMonthOperationalSummary {
+            if (speedModeHistogram != null && !speedModeHistogram.isEmpty()) {
+                Map<Integer, Integer> copy = new LinkedHashMap<>();
+                for (Map.Entry<Integer, Integer> e : speedModeHistogram.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null
+                            && e.getKey() >= 1 && e.getKey() <= 100 && e.getValue() > 0) {
+                        copy.put(e.getKey(), e.getValue());
+                    }
+                }
+                speedModeHistogram = Collections.unmodifiableMap(copy);
+            } else {
+                speedModeHistogram = Map.of();
+            }
+            dowHourOccupancies = dowHourOccupancies != null && dowHourOccupancies.length == 168
+                    ? dowHourOccupancies.clone()
+                    : new int[168];
+            dowHourAlarms = dowHourAlarms != null && dowHourAlarms.length == 168
+                    ? dowHourAlarms.clone()
+                    : new int[168];
+        }
+
+        @Override
+        public int[] dowHourOccupancies() {
+            return dowHourOccupancies.clone();
+        }
+
+        @Override
+        public int[] dowHourAlarms() {
+            return dowHourAlarms.clone();
         }
     }
 

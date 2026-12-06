@@ -16,6 +16,8 @@
 package com.botts.impl.service.oscar.reports.types;
 
 import com.botts.impl.service.oscar.OSCARServiceModule;
+import com.botts.impl.service.oscar.diagnostics.health.PostMaintenanceVerificationEngine.MetricDelta;
+import com.botts.impl.service.oscar.diagnostics.health.PostMaintenanceVerificationEngine.PostMaintenanceVerification;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager.ReportSnapshot;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels;
@@ -98,12 +100,16 @@ public class SubsystemHealthReport extends Report {
             throw new DataStoreException("Predictive Subsystem Health manager is not initialized");
         }
         ReportSnapshot snap = healthManager.buildReportSnapshot(start, end, laneUIDs);
+        Map<String, PostMaintenanceVerification> verificationsByAnnId = healthManager.evaluatePostMaintenanceVerifications();
+        if (verificationsByAnnId == null) {
+            verificationsByAnnId = Map.of();
+        }
         try {
             switch (format) {
-                case CSV -> writeCsv(snap);
-                case JSON -> writeJson(snap);
-                case XLSX -> writeXlsx(snap);
-                case PDF -> writePdf(snap);
+                case CSV -> writeCsv(snap, verificationsByAnnId);
+                case JSON -> writeJson(snap, verificationsByAnnId);
+                case XLSX -> writeXlsx(snap, verificationsByAnnId);
+                case PDF -> writePdf(snap, verificationsByAnnId);
             }
         } catch (IOException e) {
             throw new DataStoreException("Failed to generate Subsystem Health report (" + format + ")", e);
@@ -210,7 +216,10 @@ public class SubsystemHealthReport extends Report {
         return rows;
     }
 
-    private void writePdf(ReportSnapshot snap) throws IOException {
+    private void writePdf(
+            ReportSnapshot snap,
+            Map<String, PostMaintenanceVerification> verificationsByAnnId
+    ) throws IOException {
         NumberFormat intFmt = NumberFormat.getIntegerInstance(Locale.US);
         String siteLabel = (snap.nodeName() != null && !snap.nodeName().isBlank())
                 ? snap.nodeName().trim() : snap.nodeId();
@@ -396,11 +405,67 @@ public class SubsystemHealthReport extends Report {
             }
             tableGenerator.drawTable(pdf, aCols, aData, false, 7.2f);
 
+            // Section 5: Post-Maintenance Verification (Before vs. After Service)
+            pdf.drawSectionHeader(
+                    "Post-Maintenance Verification (Before vs. After Service)",
+                    "Automated 7-day pre-service vs. post-service rollup deltas per service annotation (zero DuckDB)",
+                    85f
+            );
+            List<ColumnSpec> vCols = List.of(
+                    new ColumnSpec("Service Time (UTC)", 1.15f, Align.LEFT, true),
+                    new ColumnSpec("Scope / Target", 1.15f, Align.LEFT),
+                    new ColumnSpec("Status", 1.15f, Align.LEFT),
+                    new ColumnSpec("Primary Metric", 1.25f, Align.LEFT),
+                    new ColumnSpec("Pre -> Post (Delta)", 1.35f, Align.RIGHT),
+                    new ColumnSpec("Summary & Escalation", 2.15f, Align.LEFT)
+            );
+            List<List<String>> vData = new ArrayList<>();
+            for (ServiceAnnotation ann : snap.annotations()) {
+                PostMaintenanceVerification v = ann.annotationId != null
+                        ? verificationsByAnnId.get(ann.annotationId) : null;
+                if (v == null) {
+                    continue;
+                }
+                String metricLabel = (v.primaryMetricLabel() != null && !v.primaryMetricLabel().isBlank())
+                        ? v.primaryMetricLabel()
+                        : (v.primaryMetricKey() != null ? v.primaryMetricKey() : "-");
+                String deltaStr = "-";
+                if (v.preValue() != null && v.postValue() != null) {
+                    String unitSuffix = (v.unit() != null && !v.unit().isBlank()) ? " " + v.unit() : "";
+                    String pctStr = v.deltaPct() != null
+                            ? String.format(Locale.US, " (%+.1f%%)", v.deltaPct()) : "";
+                    deltaStr = String.format(Locale.US, "%.2f -> %.2f%s%s",
+                            v.preValue(), v.postValue(), unitSuffix, pctStr);
+                }
+                String statusLine = safeStr(v.status()) + (v.escalateRecommended() ? "\n[ESCALATE]" : "");
+                String summaryLine = safeStr(v.summary())
+                        + String.format(Locale.US, " [pre=%dh, post=%dh, %.1fd elapsed]",
+                        v.preWindowHours(), v.postWindowHours(), v.daysElapsedSinceService());
+                vData.add(List.of(
+                        safeStr(ann.serviceTimeUtc),
+                        safeStr(ann.scopeType) + " / " + safeStr(ann.targetLabel),
+                        statusLine,
+                        metricLabel,
+                        deltaStr,
+                        summaryLine
+                ));
+            }
+            if (vData.isEmpty()) {
+                vData.add(List.of(
+                        "-", "SITE", "NONE", "-", "-",
+                        "No technician service annotations recorded for post-maintenance verification."
+                ));
+            }
+            tableGenerator.drawTable(pdf, vCols, vData, false, 7.2f);
+
             pdf.finishAndSave(out);
         }
     }
 
-    private void writeCsv(ReportSnapshot snap) throws IOException {
+    private void writeCsv(
+            ReportSnapshot snap,
+            Map<String, PostMaintenanceVerification> verificationsByAnnId
+    ) throws IOException {
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
             writeCsvRow(writer, List.of(
                     "RecordType", "CodeOrLane", "StateOrFamily", "SeverityOrStatus", "Target",
@@ -452,11 +517,47 @@ public class SubsystemHealthReport extends Report {
                         safeStr(ann.serviceTimeUtc)
                 ));
             }
+            for (ServiceAnnotation ann : snap.annotations()) {
+                PostMaintenanceVerification v = ann.annotationId != null
+                        ? verificationsByAnnId.get(ann.annotationId) : null;
+                if (v == null) {
+                    continue;
+                }
+                String outcomeFlag = v.escalateRecommended()
+                        ? "ESCALATE"
+                        : (v.improved() ? "IMPROVED" : "TRACKING");
+                String details = String.format(
+                        Locale.US,
+                        "Pre=%s;Post=%s;DeltaPct=%s;Unit=%s;PreHours=%d;PostHours=%d;DaysElapsed=%.2f",
+                        fmtNullable(v.preValue(), "%.2f"),
+                        fmtNullable(v.postValue(), "%.2f"),
+                        fmtNullable(v.deltaPct(), "%+.2f%%"),
+                        safeStr(v.unit()),
+                        v.preWindowHours(),
+                        v.postWindowHours(),
+                        v.daysElapsedSinceService()
+                );
+                writeCsvRow(writer, List.of(
+                        "POST_MAINTENANCE_VERIFICATION",
+                        safeStr(v.status()),
+                        safeStr(ann.scopeType),
+                        outcomeFlag,
+                        XlsxWorkbookWriter.guardSpreadsheetFormulaPrefix(safeStr(ann.targetLabel)),
+                        safeStr(v.primaryMetricKey()),
+                        XlsxWorkbookWriter.guardSpreadsheetFormulaPrefix(details),
+                        XlsxWorkbookWriter.guardSpreadsheetFormulaPrefix(safeStr(v.summary())),
+                        safeStr(ann.annotationId),
+                        safeStr(ann.serviceTimeUtc)
+                ));
+            }
             writer.flush();
         }
     }
 
-    private void writeJson(ReportSnapshot snap) throws IOException {
+    private void writeJson(
+            ReportSnapshot snap,
+            Map<String, PostMaintenanceVerification> verificationsByAnnId
+    ) throws IOException {
         try (JsonWriter jw = new JsonWriter(new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8)))) {
             jw.setIndent("  ");
             jw.setHtmlSafe(false);
@@ -561,7 +662,23 @@ public class SubsystemHealthReport extends Report {
                 jw.name("category").value(ann.category);
                 jw.name("summary").value(ann.summary);
                 jw.name("author").value(ann.author);
+                PostMaintenanceVerification v = ann.annotationId != null
+                        ? verificationsByAnnId.get(ann.annotationId) : null;
+                if (v != null) {
+                    jw.name("verification");
+                    writeVerificationJson(jw, v, null);
+                }
                 jw.endObject();
+            }
+            jw.endArray();
+
+            jw.name("postMaintenanceVerifications").beginArray();
+            for (ServiceAnnotation ann : snap.annotations()) {
+                PostMaintenanceVerification v = ann.annotationId != null
+                        ? verificationsByAnnId.get(ann.annotationId) : null;
+                if (v != null) {
+                    writeVerificationJson(jw, v, ann);
+                }
             }
             jw.endArray();
 
@@ -570,7 +687,64 @@ public class SubsystemHealthReport extends Report {
         }
     }
 
-    private void writeXlsx(ReportSnapshot snap) throws IOException {
+    private static void writeVerificationJson(
+            JsonWriter jw,
+            PostMaintenanceVerification v,
+            ServiceAnnotation ann
+    ) throws IOException {
+        jw.beginObject();
+        jw.name("annotationId").value(v.annotationId());
+        if (ann != null) {
+            jw.name("serviceTimeUtc").value(ann.serviceTimeUtc);
+            jw.name("scopeType").value(ann.scopeType);
+            jw.name("targetUid").value(ann.targetUid);
+            jw.name("targetLabel").value(ann.targetLabel);
+            jw.name("category").value(ann.category);
+            jw.name("annotationSummary").value(ann.summary);
+        }
+        jw.name("status").value(v.status());
+        jw.name("preWindowHours").value(v.preWindowHours());
+        jw.name("postWindowHours").value(v.postWindowHours());
+        jw.name("daysElapsedSinceService").value(SubsystemHealthModels.round2(v.daysElapsedSinceService()));
+        if (v.primaryMetricKey() != null) jw.name("primaryMetricKey").value(v.primaryMetricKey());
+        else jw.name("primaryMetricKey").nullValue();
+        if (v.primaryMetricLabel() != null) jw.name("primaryMetricLabel").value(v.primaryMetricLabel());
+        else jw.name("primaryMetricLabel").nullValue();
+        if (v.preValue() != null) jw.name("preValue").value(v.preValue());
+        else jw.name("preValue").nullValue();
+        if (v.postValue() != null) jw.name("postValue").value(v.postValue());
+        else jw.name("postValue").nullValue();
+        if (v.deltaPct() != null) jw.name("deltaPct").value(v.deltaPct());
+        else jw.name("deltaPct").nullValue();
+        if (v.unit() != null) jw.name("unit").value(v.unit());
+        else jw.name("unit").nullValue();
+        jw.name("improved").value(v.improved());
+        jw.name("escalateRecommended").value(v.escalateRecommended());
+        jw.name("summary").value(v.summary());
+        jw.name("metricDeltas").beginArray();
+        if (v.metricDeltas() != null) {
+            for (MetricDelta md : v.metricDeltas()) {
+                jw.beginObject();
+                jw.name("metricKey").value(md.metricKey());
+                jw.name("label").value(md.label());
+                jw.name("unit").value(md.unit());
+                jw.name("higherIsBetter").value(md.higherIsBetter());
+                jw.name("preValue").value(md.preValue());
+                jw.name("postValue").value(md.postValue());
+                jw.name("deltaAbsolute").value(md.deltaAbsolute());
+                jw.name("deltaPct").value(md.deltaPct());
+                jw.name("outcome").value(md.outcome());
+                jw.endObject();
+            }
+        }
+        jw.endArray();
+        jw.endObject();
+    }
+
+    private void writeXlsx(
+            ReportSnapshot snap,
+            Map<String, PostMaintenanceVerification> verificationsByAnnId
+    ) throws IOException {
         List<List<CellValue>> dtcRows = new ArrayList<>();
         for (DiagnosticIndicator ind : snap.evaluation().indicators()) {
             dtcRows.add(List.of(
@@ -632,6 +806,7 @@ public class SubsystemHealthReport extends Report {
                 snap.tlsStatus() != null && snap.tlsStatus().available() ? String.valueOf(snap.tlsStatus().daysRemaining()) : "-")));
 
         List<List<CellValue>> annRows = new ArrayList<>();
+        List<List<CellValue>> verificationRows = new ArrayList<>();
         for (ServiceAnnotation ann : snap.annotations()) {
             annRows.add(List.of(
                     CellValue.text(safeStr(ann.serviceTimeUtc)),
@@ -641,6 +816,28 @@ public class SubsystemHealthReport extends Report {
                     CellValue.text(safeStr(ann.author)),
                     CellValue.text(safeStr(ann.summary))
             ));
+            PostMaintenanceVerification v = ann.annotationId != null
+                    ? verificationsByAnnId.get(ann.annotationId) : null;
+            if (v != null) {
+                verificationRows.add(List.of(
+                        CellValue.text(safeStr(v.annotationId())),
+                        CellValue.text(safeStr(ann.serviceTimeUtc)),
+                        CellValue.text(safeStr(ann.scopeType)),
+                        CellValue.text(safeStr(ann.targetLabel)),
+                        CellValue.text(safeStr(v.status())),
+                        CellValue.integer(v.preWindowHours()),
+                        CellValue.integer(v.postWindowHours()),
+                        CellValue.decimal(SubsystemHealthModels.round2(v.daysElapsedSinceService())),
+                        CellValue.text(v.primaryMetricLabel() != null ? v.primaryMetricLabel() : safeStr(v.primaryMetricKey())),
+                        CellValue.decimal(v.preValue()),
+                        CellValue.decimal(v.postValue()),
+                        CellValue.decimal(v.deltaPct()),
+                        CellValue.text(safeStr(v.unit())),
+                        CellValue.text(v.improved() ? "YES" : "NO"),
+                        CellValue.text(v.escalateRecommended() ? "YES" : "NO"),
+                        CellValue.text(safeStr(v.summary()))
+                ));
+            }
         }
 
         XlsxWorkbookWriter.writeWorkbook(out, List.of(
@@ -677,6 +874,18 @@ public class SubsystemHealthReport extends Report {
                         List.of("Service Time (UTC)", "Scope", "Target", "Category", "Author", "Summary"),
                         List.of(22.0, 12.0, 20.0, 20.0, 16.0, 48.0),
                         annRows,
+                        true
+                ),
+                new XlsxWorkbookWriter.SheetSpec(
+                        "Post-Maintenance Verification",
+                        List.of(
+                                "Annotation ID", "Service Time (UTC)", "Scope", "Target", "Status",
+                                "Pre Hours", "Post Hours", "Days Elapsed", "Primary Metric",
+                                "Pre Value", "Post Value", "Delta (%)", "Unit",
+                                "Improved", "Escalate", "Summary"
+                        ),
+                        List.of(20.0, 22.0, 12.0, 20.0, 22.0, 11.0, 11.0, 12.0, 26.0, 12.0, 12.0, 12.0, 10.0, 10.0, 10.0, 48.0),
+                        verificationRows,
                         true
                 )
         ));

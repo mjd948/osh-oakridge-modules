@@ -1,6 +1,15 @@
 # OSCAR Service Change Log
 All notable changes to this project will be documented in this file. 
 
+## [4.2.0] - 2026-12-05 (Ramen)
+### Added
+- **Operator Assessment & Oversight (`#178`):** Added compact monthly operator rollups (`OperatorAssessmentManager` / `OperatorAssessmentStore`), bulk-adjudication provenance (`OSCAR_ADJ_META:` sentinel without altering SWE Common DataBlocks) and guardrails, multi-actor initial triage vs. re-adjudication/supervisor review tracking, `GET /sensorhub/oscar/diagnostics/operator-assessment`, `POST /sensorhub/oscar/diagnostics/operator-assessment/backfill`, and streaming 4-format `OPERATOR_ASSESSMENT` reports (`PDF`, `CSV`, `JSON`, `XLSX`).
+- **Instant Multi-Year Operational Analytics (`#159`):** Added `OperationalAnalyticsEngine`, immutable closed-month operational summary cache (`operational-analytics-cache.v1.json.gz`), `GET /sensorhub/oscar/diagnostics/operational-analytics` (1–3,650d windows, exclusive alarm decomposition, 3-decimal `99.x%` RPM/camera uptime SLA, `24×7` shift-staffing heatmap, `1..100 kph` speed distribution strictly excluding `> 100 kph` photo-beam artifacts, and `> 8 kph` compliance), and streaming 4-format `OPERATIONAL_ANALYTICS` reports (zero SQL index growth, zero DuckDB opens).
+- **Automated Post-Maintenance Before/After Verification (`#160`):** Added `PostMaintenanceVerificationEngine` pairing every `ServiceAnnotation` with trailing 7d pre vs. 7d post rollups across `LANE`, `MOBILE`, `HOST`, and `NETWORK` scopes (`VERIFIED_IMPROVED`, `UNCHANGED_ESCALATE`, `WORSENED_ESCALATE`, `PENDING_POST_WINDOW`, `INSUFFICIENT_DATA`), `GET /sensorhub/oscar/diagnostics/service-annotations/verifications`, embedded verification fields on `/subsystems`, and a dedicated section in `SUBSYSTEM_HEALTH` reports.
+- **Cross-Site Equipment & Firmware Reliability Benchmarking (`#161`):** Added offline privacy-gated `FleetBenchmarkAggregator` (`POST /sensorhub/oscar/diagnostics/fleet-benchmark/aggregate`, up to `50` exports, `5 MiB` cap, HTTP `422` on privacy gate rejection) and additive normalized fleet reliability trends in `GET /sensorhub/oscar/diagnostics/national-summary`.
+- **Monte Carlo Poisson Ground-Truth Verifier (`#162`):** Added multi-seed CI precision/recall benchmark (`MonteCarloSubsystemHealthVerifierTest`) across 8 deterministic seeds × 24 lanes × 90 days (+ 180-day slow PMT aging drift) verifying `100%` planted-fault recall across 9 archetypes and `0` clean-lane false positives.
+- **Zero-SSH Admin GUI Parity & Visual 20-Rule Editor (`#177`):** Added detached zero-`docker.sock` `HostAdminBridge` and Administrator-only `HostAdminServlet` (`/sensorhub/oscar/host-admin/*`) bridging 19 allowlisted host operations, plus full 20-rule `activeRuleCatalog` metadata in diagnostics pack exports and starter templates powering the browser Visual 20-Rule Threshold Editor (`/extensions?tab=diagnostics`).
+
 ## [Unreleased]
 ### Changed
 - National Statistics full publications are now serialized and scheduled with fixed delay so an

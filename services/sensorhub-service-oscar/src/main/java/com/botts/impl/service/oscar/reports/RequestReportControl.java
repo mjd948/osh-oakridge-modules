@@ -26,15 +26,19 @@ import com.botts.impl.service.oscar.reports.types.AdjudicationDetailsReport;
 import com.botts.impl.service.oscar.reports.types.AdjudicationReport;
 import com.botts.impl.service.oscar.reports.types.EventReport;
 import com.botts.impl.service.oscar.reports.types.LaneReport;
+import com.botts.impl.service.oscar.reports.types.OperationalAnalyticsReport;
+import com.botts.impl.service.oscar.reports.types.OperatorAssessmentReport;
 import com.botts.impl.service.oscar.reports.types.RDSReport;
 import com.botts.impl.service.oscar.reports.types.Report;
 import com.botts.impl.service.oscar.reports.types.SubsystemHealthReport;
 import com.botts.impl.service.oscar.reports.types.VehicleIncidentReport;
 import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
+import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.botts.impl.service.oscar.vehicle.VehicleIncidentAggregator;
 import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
 import net.opengis.swe.v20.DataRecord;
+import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.CommandResult;
 import org.sensorhub.api.command.CommandStatus;
 import org.sensorhub.api.command.ICommandData;
@@ -42,6 +46,7 @@ import org.sensorhub.api.command.ICommandResult;
 import org.sensorhub.api.command.ICommandStatus;
 import org.sensorhub.api.command.IStreamingControlInterfaceWithResult;
 import org.sensorhub.api.datastore.DataStoreException;
+import org.sensorhub.api.security.ISecurityManager;
 import org.sensorhub.impl.command.AbstractControlInterface;
 import org.vast.swe.SWEHelper;
 
@@ -181,6 +186,12 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
 
         ReportCmdType requestedType = ReportCmdType.valueOf(paramData.getStringValue(0));
         ReportCmdType type = requestedType.baseType();
+        if (type == ReportCmdType.OPERATOR_ASSESSMENT) {
+            String denyReason = checkOperatorAssessmentReportAuthorization(command);
+            if (denyReason != null) {
+                return CommandStatus.failed(command.getID(), denyReason);
+            }
+        }
         Instant start = paramData.getTimeStamp(1);
         Instant end = paramData.getTimeStamp(2);
         String laneUIDs = paramData.getStringValue(3);
@@ -291,6 +302,39 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
             return out -> new RDSReport(out, start, end, laneUIDs, format, module);
         } else if (type == ReportCmdType.SUBSYSTEM_HEALTH) {
             return out -> new SubsystemHealthReport(out, start, end, laneUIDs, format, module);
+        } else if (type == ReportCmdType.OPERATOR_ASSESSMENT) {
+            return out -> new OperatorAssessmentReport(out, start, end, laneUIDs, format, module);
+        } else if (type == ReportCmdType.OPERATIONAL_ANALYTICS) {
+            return out -> new OperationalAnalyticsReport(out, start, end, laneUIDs, format, module);
+        }
+        return null;
+    }
+
+    private String checkOperatorAssessmentReportAuthorization(ICommandData command) {
+        ISensorHub hub = module != null ? module.getParentHub() : null;
+        ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
+        if (sm == null) {
+            return null;
+        }
+        String sender = command != null ? command.getSenderID() : null;
+        if (sender == null || sender.isBlank()) {
+            try {
+                if (sm.isAccessControlEnabled()) {
+                    return "Administrator role required to generate Operator Assessment reports";
+                }
+            } catch (RuntimeException ignored) {
+                // Embedded stubs may not implement isAccessControlEnabled
+            }
+            return null;
+        }
+        try {
+            sm.getUserInfo(sender);
+        } catch (IllegalStateException noUserRegistry) {
+            // Embedded SensorHub without IUserRegistry module
+            return null;
+        }
+        if (!OscarServletSecurity.isAdmin(hub, null, sender)) {
+            return "Administrator role required to generate Operator Assessment reports";
         }
         return null;
     }

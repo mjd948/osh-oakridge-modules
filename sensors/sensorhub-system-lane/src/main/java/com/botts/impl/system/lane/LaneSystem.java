@@ -1295,6 +1295,10 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
         }
     }
 
+    public AdjudicationControl getAdjudicationControl() {
+        return adjudicationControl;
+    }
+
     @Override
     public LaneConfig getConfiguration() {
         return (LaneConfig) this.config;

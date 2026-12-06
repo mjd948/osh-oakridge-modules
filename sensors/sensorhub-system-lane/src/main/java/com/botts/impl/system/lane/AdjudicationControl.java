@@ -21,15 +21,37 @@ import org.vast.swe.SWEHelper;
 import org.vast.util.TimeExtent;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class AdjudicationControl extends AbstractSensorControl<LaneSystem> implements IStreamingControlInterfaceWithResult {
 
     public record AdjudicationResultSummary(String occupancyObsId, int adjudicationCode) {}
+
+    public record AdjudicationAuditEvent(
+            String laneUid,
+            String laneName,
+            String occupancyObsId,
+            String commandId,
+            String username,
+            Instant adjudicationTime,
+            Instant occupancyEndTime,
+            boolean isInitial,
+            Integer priorAdjudicationCode,
+            boolean hasGammaAlarm,
+            boolean hasNeutronAlarm,
+            Adjudication adjudication
+    ) {}
+
+    @FunctionalInterface
+    public interface AdjudicationAuditListener {
+        void onAdjudicationRecorded(AdjudicationAuditEvent event);
+    }
 
     public static final String NAME = "adjudicationControl";
     public static final String LABEL = "Adjudication Control";
@@ -50,6 +72,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
     IObsStore obsStore;
     private final Object[] observationLocks = new Object[OBSERVATION_LOCK_STRIPES];
     private final Object resultStructureLock = new Object();
+    private final CopyOnWriteArrayList<AdjudicationAuditListener> auditListeners = new CopyOnWriteArrayList<>();
 
     protected AdjudicationControl(LaneSystem parentSensor) {
         super(NAME, parentSensor);
@@ -79,6 +102,56 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
 
     public void setObsStore(IObsStore obsStore) {
         this.obsStore = obsStore;
+    }
+
+    public void addAuditListener(AdjudicationAuditListener listener) {
+        if (listener != null) {
+            auditListeners.addIfAbsent(listener);
+        }
+    }
+
+    public void removeAuditListener(AdjudicationAuditListener listener) {
+        if (listener != null) {
+            auditListeners.remove(listener);
+        }
+    }
+
+    private void notifyAuditListeners(AdjudicationAuditEvent event) {
+        if (event == null || auditListeners.isEmpty()) {
+            return;
+        }
+        for (AdjudicationAuditListener listener : auditListeners) {
+            try {
+                listener.onAdjudicationRecorded(event);
+            } catch (Throwable t) {
+                getLogger().debug("Ignoring adjudication audit listener failure: {}", t.getMessage());
+            }
+        }
+    }
+
+    static boolean isFirstNonSyntheticAdjudication(List<String> existingIds) {
+        if (existingIds == null || existingIds.isEmpty()) {
+            return true;
+        }
+        for (String id : existingIds) {
+            if (id != null && !id.isBlank() && !Adjudication.isSyntheticMarker(id)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static Instant epochSecondsToInstant(double epochSec, Instant fallback) {
+        if (Double.isFinite(epochSec) && epochSec > 0.0) {
+            long wholeSec = (long) Math.floor(epochSec);
+            long nanos = Math.round((epochSec - wholeSec) * 1_000_000_000.0);
+            if (nanos >= 1_000_000_000L) {
+                wholeSec++;
+                nanos -= 1_000_000_000L;
+            }
+            return Instant.ofEpochSecond(wholeSec, Math.max(0L, nanos));
+        }
+        return fallback;
     }
 
     @Override
@@ -120,6 +193,8 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                if (obsStore == null)
                    return CommandStatus.failed(command.getID(), "Please attach this lane to a database, or restart the lane");
 
+               AdjudicationAuditEvent auditEvent;
+
                // ----------------------------------------------------------------------------------------------------------
                // Append this immutable adjudication command ID to the occupancy's adjudication list.
                // Lock per observation stripe so distinct alarms on the same lane adjudicate concurrently
@@ -149,6 +224,20 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                    var occupancyRecord = ds.getRecordStructure();
                    var occupancy = OccupancyExtended.readOccupancy(occupancyRecord, result);
 
+                   // Capture initial vs. follow-up state strictly before mutating occupancy.
+                   boolean isInitial = isFirstNonSyntheticAdjudication(occupancy.getAdjudicatedIds());
+                   Integer priorAdjudicationCode = null;
+                   if (!isInitial) {
+                       var latestCode = occupancy.getLatestAdjudicationCode();
+                       if (latestCode.isPresent()) {
+                           priorAdjudicationCode = latestCode.getAsInt();
+                       }
+                   }
+                   Instant fallbackOccTime = obs.getResultTime() != null ? obs.getResultTime() : obs.getPhenomenonTime();
+                   Instant occupancyEndTime = epochSecondsToInstant(occupancy.getEndTime(), fallbackOccTime);
+                   boolean hasGammaAlarm = occupancy.hasGammaAlarm();
+                   boolean hasNeutronAlarm = occupancy.hasNeutronAlarm();
+
                    if (!occupancy.getAdjudicatedIds().contains(commandId)) {
                        occupancy.addAdjudicatedId(commandId);
                    }
@@ -163,7 +252,28 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                    var obsDb = getParentProducer().getParentHub().getSystemDriverRegistry().getDatabase(systemUID);
 
                    obsDb.getObservationStore().put(decodedObsId, obs);
+
+                   String laneUid = getParentProducer().getUniqueIdentifier();
+                   String laneName = getParentProducer().getName() != null && !getParentProducer().getName().isBlank()
+                           ? getParentProducer().getName()
+                           : laneUid;
+                   auditEvent = new AdjudicationAuditEvent(
+                           laneUid,
+                           laneName,
+                           occupancyObsId,
+                           commandId,
+                           command.getSenderID(),
+                           start,
+                           occupancyEndTime,
+                           isInitial,
+                           priorAdjudicationCode,
+                           hasGammaAlarm,
+                           hasNeutronAlarm,
+                           adj
+                   );
                }
+
+               notifyAuditListeners(auditEvent);
 
                DataBlock resultData;
                synchronized (resultStructureLock) {

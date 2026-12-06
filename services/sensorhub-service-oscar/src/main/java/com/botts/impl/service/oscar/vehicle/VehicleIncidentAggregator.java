@@ -815,26 +815,26 @@ public final class VehicleIncidentAggregator {
                 }
             }
 
-            // 2. Scan completed Adjudications across candidate lanes in a single CommandStatusStore pass
-            // without issuing per-row CommandStore SQL queries or JSON parses on non-matching rows
-            scanAdjudicationsSinglePass(
+            // 2a. Query BOTH rolling 30-day in-memory hot caches (adjudications + vehicleOcr) FIRST
+            // (< 50 ms) before running any pre-hot multi-year PostgreSQL or cold Parquet DuckDB scan.
+            Instant sharedNowWall = Instant.now();
+            Map<String, Instant> matchedRecencyByObsId = new HashMap<>();
+            AdjudicationHotContext adjHotCtx = scanAdjudicationsHotCache(
                     db,
-                    module.getParentHub().getDatabaseRegistry(),
                     candidateLanes,
                     laneTopology,
                     start,
                     end,
                     spec,
-                    cappedLimit,
+                    sharedNowWall,
                     rawAdjudicationsByObsId,
                     cmdStreamToLaneByKey,
                     cmdStreamIdsByLaneUid,
                     adjMatchedObsIds,
-                    adjHitCap
+                    matchedRecencyByObsId
             );
 
-            // 3. Scan vehicleOcr observations across candidate lanes (with CQL2 pushdown / bounded wildcard scan)
-            scanVehicleOcrObservations(
+            OcrHotContext ocrHotCtx = scanVehicleOcrHotCache(
                     db,
                     obsStore,
                     explicitLanes,
@@ -843,12 +843,35 @@ public final class VehicleIncidentAggregator {
                     start,
                     end,
                     spec,
+                    sharedNowWall,
+                    ocrByObsId,
+                    ocrLaneByObsId,
+                    ocrMatchedObsIds,
+                    matchedRecencyByObsId
+            );
+
+            // 2b. Coordinate pre-hot / fallback scans across adjudications and vehicleOcr using
+            // combined hot-window coverage (short-circuiting both stores when > cappedLimit hot
+            // matches exist, probing with limit=1 on exact ties, and chunking active prefixes).
+            executePreHotOrFallbackScans(
+                    db,
+                    module.getParentHub().getDatabaseRegistry(),
+                    obsStore,
+                    start,
+                    end,
+                    spec,
                     cappedLimit,
+                    adjHotCtx,
+                    ocrHotCtx,
+                    rawAdjudicationsByObsId,
+                    adjMatchedObsIds,
+                    adjHitCap,
                     ocrByObsId,
                     ocrLaneByObsId,
                     ocrMatchedObsIds,
                     skippedPreHotOcrCount,
-                    ocrPreHotTruncated
+                    ocrPreHotTruncated,
+                    matchedRecencyByObsId
             );
 
             // Union matched occupancy observation IDs according to MatchMode
@@ -1768,23 +1791,118 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private static void scanAdjudicationsSinglePass(
+    private static final long[] BOUNDED_ADJ_CHUNK_DAYS = {90L, 365L, 1095L};
+
+    private record AdjudicationHotContext(
+            Set<BigId> cmdStreamBigIds,
+            Instant widenedEnd,
+            boolean cacheReady,
+            Instant slotHotStart,
+            Set<String> seenCmdKeys
+    ) {
+        static final AdjudicationHotContext EMPTY = new AdjudicationHotContext(
+                Set.of(), null, false, null, Set.of());
+
+        boolean hasStreams() {
+            return cmdStreamBigIds != null && !cmdStreamBigIds.isEmpty();
+        }
+    }
+
+    private record OcrHotContext(
+            Map<BigId, String> ocrStreamToLane,
+            Map<String, String> ocrStreamToLaneByKey,
+            Instant widenedStart,
+            Instant widenedEnd,
+            Instant warmupEnd,
+            boolean cacheReady,
+            Instant slotHotStart
+    ) {
+        static final OcrHotContext EMPTY = new OcrHotContext(
+                Map.of(), Map.of(), null, null, null, false, null);
+
+        boolean hasStreams() {
+            return ocrStreamToLane != null && !ocrStreamToLane.isEmpty();
+        }
+    }
+
+    private static Instant maxInstant(Instant a, Instant b) {
+        if (a == null) {
+            return b;
+        }
+        if (b == null) {
+            return a;
+        }
+        return a.isAfter(b) ? a : b;
+    }
+
+    private static int countMatchesAtOrAfter(Map<String, Instant> matchedRecencyByObsId, Instant floor) {
+        if (matchedRecencyByObsId == null || matchedRecencyByObsId.isEmpty()) {
+            return 0;
+        }
+        if (floor == null) {
+            return matchedRecencyByObsId.size();
+        }
+        int count = 0;
+        for (Instant ts : matchedRecencyByObsId.values()) {
+            if (ts != null && !ts.isBefore(floor)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static Instant kthNewestInstant(Map<String, Instant> matchedRecencyByObsId, int k) {
+        if (matchedRecencyByObsId == null || k <= 0 || matchedRecencyByObsId.size() < k) {
+            return null;
+        }
+        List<Instant> times = new ArrayList<>(matchedRecencyByObsId.size());
+        for (Instant ts : matchedRecencyByObsId.values()) {
+            times.add(ts != null ? ts : Instant.EPOCH);
+        }
+        times.sort(Comparator.reverseOrder());
+        return times.get(k - 1);
+    }
+
+    private static Instant computeBoundedPreHotEnd(Instant widenedEnd, Instant slotHotStart) {
+        if (widenedEnd != null && widenedEnd.isBefore(slotHotStart)) {
+            return widenedEnd;
+        }
+        return slotHotStart.isAfter(Instant.EPOCH) ? slotHotStart.minusMillis(1L) : slotHotStart;
+    }
+
+    private static CommandStatusFilter buildAdjudicationRangeFilter(
+            Set<BigId> cmdStreamBigIds,
+            Instant effectiveStart,
+            Instant effectiveEnd
+    ) {
+        Instant preIssueStart = subtractSecondsClamped(effectiveStart, 86_400L);
+        Instant preIssueEnd = addSecondsClamped(effectiveEnd, 3_600L);
+        return new CommandStatusFilter.Builder()
+                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
+                .withReportTimeDuring(effectiveStart, clampSqlEnd(effectiveEnd))
+                .withCommands(new CommandFilter.Builder()
+                        .withCommandStreams(cmdStreamBigIds)
+                        .withIssueTimeDuring(preIssueStart, preIssueEnd)
+                        .build())
+                .build();
+    }
+
+    private static AdjudicationHotContext scanAdjudicationsHotCache(
             IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
             Set<String> candidateLanes,
             LaneTopology laneTopology,
             Instant start,
             Instant end,
             VehicleIncidentSpec spec,
-            int cappedLimit,
+            Instant nowWall,
             Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
             Map<String, String> cmdStreamToLaneByKey,
             Map<String, Set<BigId>> cmdStreamIdsByLaneUid,
             Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap
+            Map<String, Instant> matchedRecencyByObsId
     ) {
         if (db.getCommandStatusStore() == null || db.getCommandStore() == null || candidateLanes.isEmpty()) {
-            return;
+            return AdjudicationHotContext.EMPTY;
         }
         Set<BigId> cmdStreamBigIds = new LinkedHashSet<>();
         try (var csEntries = db.getCommandStore().getCommandStreams().selectEntries(
@@ -1815,7 +1933,7 @@ public final class VehicleIncidentAggregator {
         } catch (Exception ignored) {
         }
         if (cmdStreamBigIds.isEmpty()) {
-            return;
+            return AdjudicationHotContext.EMPTY;
         }
 
         Instant widenedEnd = end != null ? addSecondsClamped(end, 86_400L * 30L) : null;
@@ -1830,7 +1948,6 @@ public final class VehicleIncidentAggregator {
         AdjudicationSearchCacheSlot slot = ADJ_CACHE_BY_KEY.compute(cacheKey, (k, existing) ->
                 (existing == null || existing.dbRef.get() != db) ? new AdjudicationSearchCacheSlot(db) : existing);
 
-        Instant nowWall = Instant.now();
         Instant anchorEnd = (end != null && end.isBefore(MAX_SAFE_SQL_INSTANT) && end.isAfter(nowWall))
                 ? end
                 : nowWall;
@@ -1993,68 +2110,244 @@ public final class VehicleIncidentAggregator {
                 String normVehicle = normalizeVehicleId(parsed.vehicleId());
                 if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
                     adjMatchedObsIds.add(parsed.occupancyObsId());
+                    if (matchedRecencyByObsId != null) {
+                        matchedRecencyByObsId.merge(
+                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
+                    }
                 }
             }
+            return new AdjudicationHotContext(cmdStreamBigIds, widenedEnd, true, slotHotStart, seenCmdKeys);
+        }
 
-            boolean isWarmupProbe = "__WARMUP__".equals(spec.rawVehicleId());
-            boolean needsPreHotScan = !isWarmupProbe
-                    && (start == null || start.equals(Instant.EPOCH) || start.isBefore(slotHotStart));
-            if (needsPreHotScan) {
-                Instant effectiveStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                Instant effectiveEnd = (widenedEnd != null && widenedEnd.isBefore(slotHotStart))
-                        ? widenedEnd
-                        : slotHotStart;
-                if (!effectiveEnd.isBefore(effectiveStart)) {
-                    Instant preIssueStart = subtractSecondsClamped(effectiveStart, 86_400L);
-                    Instant preIssueEnd = addSecondsClamped(effectiveEnd, 3_600L);
-                    CommandStatusFilter preFilter = new CommandStatusFilter.Builder()
-                            .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                            .withReportTimeDuring(effectiveStart, clampSqlEnd(effectiveEnd))
-                            .withCommands(new CommandFilter.Builder()
-                                    .withCommandStreams(cmdStreamBigIds)
-                                    .withIssueTimeDuring(preIssueStart, preIssueEnd)
-                                    .build())
-                            .build();
-                    String singleStreamKey = cmdStreamBigIds.size() == 1
-                            ? bigIdLookupKey(cmdStreamBigIds.iterator().next())
-                            : "";
-                    int adjMaxRows = supportsNonEmptyJsonFieldPushdown(spec)
-                            ? computeNonEmptyAdjudicationRowCap(cappedLimit)
-                            : 0;
-                    int sqlMaxRows = adjMaxRows > 0 ? adjMaxRows + 1 : 0;
-                    int preSeq = 1;
-                    int returnedRows = 0;
-                    CommandStatusSelection selection = selectCommandStatusesForSpec(
-                            db, dbRegistry, preFilter, spec, sqlMaxRows);
-                    try (var stream = selection.stream()) {
-                        var it = stream.iterator();
-                        while (it.hasNext()) {
-                            ICommandStatus st = it.next();
-                            if (selection.boundedNonEmptyPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
-                                if (adjHitCap != null) {
-                                    adjHitCap.set(true);
-                                }
-                                break;
-                            }
-                            returnedRows++;
-                            RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
-                                    st, "pre-" + preSeq, preSeq, singleStreamKey);
-                            preSeq++;
-                            if (parsed == null) {
-                                continue;
-                            }
-                            String normVehicle = normalizeVehicleId(parsed.vehicleId());
-                            if (normVehicle.isEmpty()) {
-                                continue;
-                            }
-                            if (parsed.commandId() != null && !seenCmdKeys.add(bigIdLookupKey(parsed.commandId()))) {
-                                continue;
-                            }
-                            rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
-                                    .add(parsed);
-                            if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
-                                adjMatchedObsIds.add(parsed.occupancyObsId());
-                            }
+        return new AdjudicationHotContext(cmdStreamBigIds, widenedEnd, false, null, Set.of());
+    }
+
+    private static void executePreHotOrFallbackScans(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            IObsStore obsStore,
+            Instant start,
+            Instant end,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            AdjudicationHotContext adjHotCtx,
+            OcrHotContext ocrHotCtx,
+            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
+            Set<String> adjMatchedObsIds,
+            AtomicBoolean adjHitCap,
+            Map<String, OcrMatchSummary> ocrByObsId,
+            Map<String, String> ocrLaneByObsId,
+            Set<String> ocrMatchedObsIds,
+            AtomicLong skippedPreHotOcrCount,
+            AtomicBoolean ocrPreHotTruncated,
+            Map<String, Instant> matchedRecencyByObsId
+    ) {
+        boolean isWarmupProbe = "__WARMUP__".equals(spec.rawVehicleId());
+        boolean adjNeedsFallback = adjHotCtx.hasStreams() && !adjHotCtx.cacheReady();
+        boolean ocrNeedsFallback = ocrHotCtx.hasStreams() && !ocrHotCtx.cacheReady();
+        boolean adjNeedsPreHot = adjHotCtx.hasStreams() && adjHotCtx.cacheReady() && !isWarmupProbe
+                && (start == null || start.equals(Instant.EPOCH) || start.isBefore(adjHotCtx.slotHotStart()));
+        boolean ocrNeedsPreHot = ocrHotCtx.hasStreams() && ocrHotCtx.cacheReady() && !isWarmupProbe
+                && (start == null || start.equals(Instant.EPOCH) || start.isBefore(ocrHotCtx.slotHotStart()));
+
+        // If either active store could not serve from its rolling hot cache, execute fallback scans
+        // independently without cross-store hot short-circuiting so uncached recent passes are never missed.
+        if (adjNeedsFallback || ocrNeedsFallback) {
+            if (adjNeedsFallback) {
+                scanAdjudicationsFallback(
+                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
+                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap);
+            } else if (adjNeedsPreHot) {
+                scanAdjudicationsPreHotSinglePass(
+                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
+                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
+            }
+            if (ocrNeedsFallback) {
+                scanVehicleOcrFallback(
+                        obsStore, ocrHotCtx, start, spec, cappedLimit,
+                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
+                        skippedPreHotOcrCount, ocrPreHotTruncated);
+            } else if (ocrNeedsPreHot) {
+                scanVehicleOcrPreHotStandard(
+                        obsStore, ocrHotCtx, start, spec, cappedLimit,
+                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
+                        skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
+            }
+            return;
+        }
+
+        if (!adjNeedsPreHot && !ocrNeedsPreHot) {
+            return;
+        }
+
+        // Case 4 (IS_NOT_EMPTY) and Case 5 (NOT_EQUALS / IS_EMPTY): preserve existing behavior,
+        // including IS_NOT_EMPTY non-empty JSON pushdown and metadata-counted OCR truncation.
+        boolean isPositiveFilterMode = spec.matchMode() == MatchMode.STARTS_WITH
+                || spec.matchMode() == MatchMode.CONTAINS
+                || spec.matchMode() == MatchMode.EQUALS;
+        if (!isPositiveFilterMode || cappedLimit <= 0) {
+            if (adjNeedsPreHot) {
+                scanAdjudicationsPreHotSinglePass(
+                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
+                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
+            }
+            if (ocrNeedsPreHot) {
+                scanVehicleOcrPreHotStandard(
+                        obsStore, ocrHotCtx, start, spec, cappedLimit,
+                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
+                        skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
+            }
+            return;
+        }
+
+        // Compute the effective hot-window floor covering all active stores so cross-store
+        // hot-first decisions only count matches strictly newer than every pre-hot scan range.
+        Instant effectiveHotFloor = null;
+        if (adjHotCtx.hasStreams()) {
+            effectiveHotFloor = maxInstant(effectiveHotFloor, adjHotCtx.slotHotStart());
+        }
+        if (ocrHotCtx.hasStreams()) {
+            effectiveHotFloor = maxInstant(effectiveHotFloor, ocrHotCtx.slotHotStart());
+        }
+        boolean endCoversHotWindow = effectiveHotFloor != null
+                && (end == null || !end.isBefore(effectiveHotFloor));
+
+        int combinedHotMatches = 0;
+        if (endCoversHotWindow) {
+            for (Instant ts : matchedRecencyByObsId.values()) {
+                if (ts != null && !ts.isBefore(effectiveHotFloor) && (end == null || !ts.isAfter(end))) {
+                    combinedHotMatches++;
+                }
+            }
+        }
+
+        // Case 1: combined hot matches > cappedLimit -> every pre-hot adjudication and pre-hot OCR
+        // read is strictly older than all combinedHotMatches hot passes, and truncated=true is
+        // already guaranteed. Skip BOTH pre-hot SQL and pre-hot cold Parquet scans completely!
+        if (combinedHotMatches > cappedLimit) {
+            return;
+        }
+
+        // Case 2: combined hot matches == cappedLimit -> top cappedLimit newest passes are already
+        // in RAM; run at most one cheap limit=1 truncation probe per active pre-hot store.
+        if (combinedHotMatches == cappedLimit) {
+            Set<String> alreadyMatched = matchedRecencyByObsId.keySet();
+            if (ocrNeedsPreHot) {
+                Instant ocrPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+                Instant ocrPreEnd = computeBoundedPreHotEnd(ocrHotCtx.widenedEnd(), ocrHotCtx.slotHotStart());
+                if (!ocrPreEnd.isBefore(ocrPreStart)
+                        && hasMatchingOcrInRange(
+                                obsStore, ocrHotCtx.ocrStreamToLane().keySet(),
+                                ocrPreStart, ocrPreEnd, spec, alreadyMatched)) {
+                    ocrPreHotTruncated.set(true);
+                }
+            }
+            if (adjNeedsPreHot && !ocrPreHotTruncated.get()) {
+                Instant adjPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+                Instant adjPreEnd = computeBoundedPreHotEnd(adjHotCtx.widenedEnd(), adjHotCtx.slotHotStart());
+                if (!adjPreEnd.isBefore(adjPreStart)
+                        && hasMatchingAdjudicationInRange(
+                                db, dbRegistry, adjHotCtx.cmdStreamBigIds(),
+                                adjPreStart, adjPreEnd, spec, adjHotCtx.seenCmdKeys(), alreadyMatched)) {
+                    adjHitCap.set(true);
+                }
+            }
+            return;
+        }
+
+        // Case 3: STARTS_WITH / CONTAINS with 0 < combinedHotMatches < cappedLimit -> hot cache
+        // already proved this prefix/substring is active in recent data. When the backing store
+        // supports field-scoped JSON pushdown (selectEntriesMatchingNormalizedJsonField), execute
+        // ONE single bounded Parallel Seq Scan across [adjPreStart, adjPreEnd] with
+        // sqlMaxRows = adjMaxRows + 1 (since commandstatus has no leading reportTime index, 4
+        // time-chunked Seq Scans would cost 4x as much). Otherwise fall back to walking pre-hot
+        // adjudications backward in expanding time chunks ({90d, 365d, 1095d}).
+        boolean isPrefixOrContains = spec.matchMode() == MatchMode.STARTS_WITH
+                || spec.matchMode() == MatchMode.CONTAINS;
+        if (isPrefixOrContains && combinedHotMatches > 0) {
+            Instant adjSatisfiedHorizon = null;
+            if (adjNeedsPreHot) {
+                Instant adjPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+                Instant adjPreEnd = computeBoundedPreHotEnd(adjHotCtx.widenedEnd(), adjHotCtx.slotHotStart());
+                if (!adjPreEnd.isBefore(adjPreStart)) {
+                    CommandStatusFilter preFilter = buildAdjudicationRangeFilter(
+                            adjHotCtx.cmdStreamBigIds(), adjPreStart, adjPreEnd);
+                    if (supportsFieldScopedJsonPushdown(db, dbRegistry, preFilter)) {
+                        scanAdjudicationsPreHotSinglePassWithFilter(
+                                db,
+                                dbRegistry,
+                                adjHotCtx,
+                                preFilter,
+                                spec,
+                                cappedLimit,
+                                rawAdjudicationsByObsId,
+                                adjMatchedObsIds,
+                                adjHitCap,
+                                matchedRecencyByObsId
+                        );
+                        if (cappedLimit > 0 && matchedRecencyByObsId.size() >= cappedLimit) {
+                            adjSatisfiedHorizon = kthNewestInstant(matchedRecencyByObsId, cappedLimit);
+                        }
+                    } else {
+                        adjSatisfiedHorizon = scanBoundedFilteredAdjudicationsBackward(
+                                db,
+                                dbRegistry,
+                                adjHotCtx,
+                                adjPreStart,
+                                adjPreEnd,
+                                cappedLimit,
+                                spec,
+                                rawAdjudicationsByObsId,
+                                adjMatchedObsIds,
+                                adjHitCap,
+                                matchedRecencyByObsId
+                        );
+                    }
+                }
+            }
+            if (ocrNeedsPreHot) {
+                Instant ocrPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+                Instant ocrPreEnd = computeBoundedPreHotEnd(ocrHotCtx.widenedEnd(), ocrHotCtx.slotHotStart());
+                if (!ocrPreEnd.isBefore(ocrPreStart)) {
+                    Instant tightenedOcrStart = ocrPreStart;
+                    boolean tightenedByAdj = false;
+                    if (adjSatisfiedHorizon != null) {
+                        Instant kthCutoff = kthNewestInstant(matchedRecencyByObsId, cappedLimit);
+                        Instant floorCandidate = kthCutoff != null
+                                ? subtractSecondsClamped(kthCutoff, 3_600L)
+                                : adjSatisfiedHorizon;
+                        if (floorCandidate.isAfter(ocrPreStart)) {
+                            tightenedOcrStart = floorCandidate;
+                            tightenedByAdj = true;
+                        }
+                    }
+                    if (!ocrPreEnd.isBefore(tightenedOcrStart)) {
+                        scanBoundedFilteredOcrRangeBackward(
+                                obsStore,
+                                ocrHotCtx.ocrStreamToLane().keySet(),
+                                tightenedOcrStart,
+                                ocrPreEnd,
+                                cappedLimit,
+                                spec,
+                                ocrHotCtx.ocrStreamToLaneByKey(),
+                                ocrByObsId,
+                                ocrLaneByObsId,
+                                ocrMatchedObsIds,
+                                ocrPreHotTruncated,
+                                matchedRecencyByObsId,
+                                adjHitCap
+                        );
+                    }
+                    if (tightenedByAdj
+                            && matchedRecencyByObsId.size() == cappedLimit
+                            && !adjHitCap.get()
+                            && !ocrPreHotTruncated.get()) {
+                        Instant probeEnd = tightenedOcrStart.minusMillis(1L);
+                        if (!probeEnd.isBefore(ocrPreStart)
+                                && hasMatchingOcrInRange(
+                                        obsStore, ocrHotCtx.ocrStreamToLane().keySet(),
+                                        ocrPreStart, probeEnd, spec, matchedRecencyByObsId.keySet())) {
+                            ocrPreHotTruncated.set(true);
                         }
                     }
                 }
@@ -2062,33 +2355,378 @@ public final class VehicleIncidentAggregator {
             return;
         }
 
+        // combinedHotMatches == 0 (or EQUALS with < cappedLimit hot matches):
+        // Execute a single selectCommandStatusesForSpec pre-hot scan for adjudications
+        // (bounded at adjMaxRows + 1 for field-scoped STARTS_WITH/CONTAINS, or maxRows = 0 for
+        // EQUALS / legacy result-text pushdown) and standard bounded/CQL pre-hot scan for OCR.
+        if (adjNeedsPreHot) {
+            scanAdjudicationsPreHotSinglePass(
+                    db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
+                    rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
+        }
+        if (ocrNeedsPreHot) {
+            scanVehicleOcrPreHotStandard(
+                    obsStore, ocrHotCtx, start, spec, cappedLimit,
+                    ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
+                    skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
+        }
+    }
+
+    private static void scanAdjudicationsPreHotSinglePass(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            AdjudicationHotContext adjHotCtx,
+            Instant start,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
+            Set<String> adjMatchedObsIds,
+            AtomicBoolean adjHitCap,
+            Map<String, Instant> matchedRecencyByObsId
+    ) {
+        Instant effectiveStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+        Instant effectiveEnd = (adjHotCtx.widenedEnd() != null && adjHotCtx.widenedEnd().isBefore(adjHotCtx.slotHotStart()))
+                ? adjHotCtx.widenedEnd()
+                : adjHotCtx.slotHotStart();
+        if (effectiveEnd.isBefore(effectiveStart)) {
+            return;
+        }
+        CommandStatusFilter preFilter = buildAdjudicationRangeFilter(
+                adjHotCtx.cmdStreamBigIds(), effectiveStart, effectiveEnd);
+        scanAdjudicationsPreHotSinglePassWithFilter(
+                db, dbRegistry, adjHotCtx, preFilter, spec, cappedLimit,
+                rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
+    }
+
+    private static void scanAdjudicationsPreHotSinglePassWithFilter(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            AdjudicationHotContext adjHotCtx,
+            CommandStatusFilter preFilter,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
+            Set<String> adjMatchedObsIds,
+            AtomicBoolean adjHitCap,
+            Map<String, Instant> matchedRecencyByObsId
+    ) {
+        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
+                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
+                : "";
+        boolean boundRowCap = supportsNonEmptyJsonFieldPushdown(spec)
+                || supportsBoundedFieldScopedTokenScan(db, dbRegistry, preFilter, spec, cappedLimit);
+        int adjMaxRows = boundRowCap
+                ? computeNonEmptyAdjudicationRowCap(cappedLimit)
+                : 0;
+        int sqlMaxRows = adjMaxRows > 0 ? adjMaxRows + 1 : 0;
+        int preSeq = 1;
+        int returnedRows = 0;
+        CommandStatusSelection selection = selectCommandStatusesForSpec(
+                db, dbRegistry, preFilter, spec, sqlMaxRows);
+        try (var stream = selection.stream()) {
+            var it = stream.iterator();
+            while (it.hasNext()) {
+                ICommandStatus st = it.next();
+                if (selection.isBoundedRowCapPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
+                    if (adjHitCap != null) {
+                        adjHitCap.set(true);
+                    }
+                    break;
+                }
+                returnedRows++;
+                RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
+                        st, "pre-" + preSeq, preSeq, singleStreamKey);
+                preSeq++;
+                if (parsed == null) {
+                    continue;
+                }
+                String normVehicle = normalizeVehicleId(parsed.vehicleId());
+                if (normVehicle.isEmpty()) {
+                    continue;
+                }
+                if (parsed.commandId() != null && !adjHotCtx.seenCmdKeys().add(bigIdLookupKey(parsed.commandId()))) {
+                    continue;
+                }
+                rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
+                        .add(parsed);
+                if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
+                    adjMatchedObsIds.add(parsed.occupancyObsId());
+                    if (matchedRecencyByObsId != null) {
+                        matchedRecencyByObsId.merge(
+                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Walks pre-hot adjudications backward in expanding time chunks ({@code 90d}, {@code 365d},
+     * {@code 1095d}, then remaining tail) for active {@code STARTS_WITH} / {@code CONTAINS}
+     * queries that already matched in the hot window ({@code 0 < combinedHotMatches < cappedLimit}),
+     * stopping as soon as {@code >= cappedLimit} matches at or after the chunk floor are collected.
+     *
+     * @return the chunk floor instant at which {@code >= cappedLimit} matches were proven, or
+     *         {@code null} if the entire pre-hot range was scanned without reaching {@code cappedLimit}
+     */
+    private static Instant scanBoundedFilteredAdjudicationsBackward(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            AdjudicationHotContext adjHotCtx,
+            Instant rangeStart,
+            Instant rangeEnd,
+            int cappedLimit,
+            VehicleIncidentSpec spec,
+            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
+            Set<String> adjMatchedObsIds,
+            AtomicBoolean adjHitCap,
+            Map<String, Instant> matchedRecencyByObsId
+    ) {
+        if (rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
+            return null;
+        }
+        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
+                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
+                : "";
+        Instant chunkEnd = rangeEnd;
+        int chunkIndex = 0;
+        int preSeq = 1;
+        while (!chunkEnd.isBefore(rangeStart)) {
+            Instant chunkStart;
+            if (chunkIndex < BOUNDED_ADJ_CHUNK_DAYS.length) {
+                Instant proposedStart = subtractSecondsClamped(chunkEnd, BOUNDED_ADJ_CHUNK_DAYS[chunkIndex] * 86_400L);
+                chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
+                if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
+                    chunkStart = rangeStart;
+                }
+            } else {
+                chunkStart = rangeStart;
+            }
+
+            CommandStatusFilter chunkFilter = buildAdjudicationRangeFilter(
+                    adjHotCtx.cmdStreamBigIds(), chunkStart, chunkEnd);
+            CommandStatusSelection selection = selectCommandStatusesForSpec(
+                    db, dbRegistry, chunkFilter, spec, 0);
+            try (var stream = selection.stream()) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    ICommandStatus st = it.next();
+                    RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
+                            st, "pre-" + preSeq, preSeq, singleStreamKey);
+                    preSeq++;
+                    if (parsed == null) {
+                        continue;
+                    }
+                    String normVehicle = normalizeVehicleId(parsed.vehicleId());
+                    if (normVehicle.isEmpty()) {
+                        continue;
+                    }
+                    if (parsed.commandId() != null && !adjHotCtx.seenCmdKeys().add(bigIdLookupKey(parsed.commandId()))) {
+                        continue;
+                    }
+                    rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
+                            .add(parsed);
+                    if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
+                        adjMatchedObsIds.add(parsed.occupancyObsId());
+                        matchedRecencyByObsId.merge(
+                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
+                    }
+                }
+            }
+
+            if (!chunkStart.isAfter(rangeStart)) {
+                break;
+            }
+
+            Instant remainingEnd = chunkStart.minusMillis(1L);
+            if (remainingEnd.isBefore(rangeStart)) {
+                break;
+            }
+
+            int matchesAtOrAfterChunkStart = countMatchesAtOrAfter(matchedRecencyByObsId, chunkStart);
+            if (matchesAtOrAfterChunkStart > cappedLimit) {
+                return chunkStart;
+            }
+            if (matchesAtOrAfterChunkStart == cappedLimit) {
+                if (matchedRecencyByObsId.size() <= cappedLimit
+                        && hasMatchingAdjudicationInRange(
+                                db, dbRegistry, adjHotCtx.cmdStreamBigIds(),
+                                rangeStart, remainingEnd, spec, adjHotCtx.seenCmdKeys(),
+                                matchedRecencyByObsId.keySet())) {
+                    if (adjHitCap != null) {
+                        adjHitCap.set(true);
+                    }
+                }
+                return chunkStart;
+            }
+
+            chunkEnd = remainingEnd;
+            chunkIndex++;
+        }
+        return null;
+    }
+
+    private static boolean matchesAdjudicationStatusForSpec(
+            ICommandStatus status,
+            VehicleIncidentSpec spec,
+            Set<String> seenCmdKeys,
+            Set<String> alreadyMatchedObsIds
+    ) {
+        RawAdjudicationEntry parsed = parseRawAdjudicationStatus(status, "probe", 0, "");
+        if (parsed == null) {
+            return false;
+        }
+        if (parsed.commandId() != null && seenCmdKeys != null
+                && seenCmdKeys.contains(bigIdLookupKey(parsed.commandId()))) {
+            return false;
+        }
+        if (alreadyMatchedObsIds != null && alreadyMatchedObsIds.contains(parsed.occupancyObsId())) {
+            return false;
+        }
+        String normVehicle = normalizeVehicleId(parsed.vehicleId());
+        if (normVehicle.isEmpty()) {
+            return false;
+        }
+        return spec.matchMode().matches(normVehicle, spec.normalizedVehicleId());
+    }
+
+    /**
+     * Bounded existence probe ({@code sqlMaxRows = 1} pushdown) checking whether any pre-hot
+     * adjudication in {@code [rangeStart, rangeEnd]} matches {@code spec} for an occupancy not
+     * already in {@code alreadyMatchedObsIds}.
+     */
+    private static boolean hasMatchingAdjudicationInRange(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            Set<BigId> cmdStreamBigIds,
+            Instant rangeStart,
+            Instant rangeEnd,
+            VehicleIncidentSpec spec,
+            Set<String> seenCmdKeys,
+            Set<String> alreadyMatchedObsIds
+    ) {
+        if (db == null || db.getCommandStatusStore() == null || cmdStreamBigIds == null || cmdStreamBigIds.isEmpty()
+                || rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
+            return false;
+        }
+        CommandStatusFilter probeFilter = buildAdjudicationRangeFilter(cmdStreamBigIds, rangeStart, rangeEnd);
+        CommandStatusSelection selection = selectCommandStatusesForSpec(db, dbRegistry, probeFilter, spec, 1);
+        boolean sawFalsePositivePushdownRow = false;
+        try (var stream = selection.stream()) {
+            var it = stream.iterator();
+            while (it.hasNext()) {
+                ICommandStatus st = it.next();
+                if (matchesAdjudicationStatusForSpec(st, spec, seenCmdKeys, alreadyMatchedObsIds)) {
+                    return true;
+                }
+                if (selection.isTokenPushdown()) {
+                    sawFalsePositivePushdownRow = true;
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+            return true;
+        }
+        if (!sawFalsePositivePushdownRow) {
+            return false;
+        }
+
+        // Rare fallback when the newest SQL superset row was a false positive (e.g., substring hit
+        // for STARTS_WITH/EQUALS or duplicate obsId). When field-scoped JSON pushdown is active,
+        // execute ONE single Parallel Seq Scan across [rangeStart, rangeEnd] (stopping immediately
+        // on the first genuine match) instead of multiple time-chunked Seq Scans.
+        if (selection.fieldScopedPushdown()) {
+            CommandStatusSelection fullSel = selectCommandStatusesForSpec(db, dbRegistry, probeFilter, spec, 0);
+            try (var stream = fullSel.stream()) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    if (matchesAdjudicationStatusForSpec(it.next(), spec, seenCmdKeys, alreadyMatchedObsIds)) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+                return true;
+            }
+            return false;
+        }
+
+        // Legacy result::text fallback without field-scoped JSON pushdown: walk backward in
+        // expanding chunks and stop immediately on the first genuine match.
+        Instant chunkEnd = rangeEnd;
+        int chunkIndex = 0;
+        while (!chunkEnd.isBefore(rangeStart)) {
+            Instant chunkStart;
+            if (chunkIndex < BOUNDED_ADJ_CHUNK_DAYS.length) {
+                Instant proposedStart = subtractSecondsClamped(chunkEnd, BOUNDED_ADJ_CHUNK_DAYS[chunkIndex] * 86_400L);
+                chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
+                if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
+                    chunkStart = rangeStart;
+                }
+            } else {
+                chunkStart = rangeStart;
+            }
+            CommandStatusFilter chunkFilter = buildAdjudicationRangeFilter(cmdStreamBigIds, chunkStart, chunkEnd);
+            CommandStatusSelection chunkSel = selectCommandStatusesForSpec(db, dbRegistry, chunkFilter, spec, 0);
+            try (var stream = chunkSel.stream()) {
+                var it = stream.iterator();
+                while (it.hasNext()) {
+                    if (matchesAdjudicationStatusForSpec(it.next(), spec, seenCmdKeys, alreadyMatchedObsIds)) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {
+                return true;
+            }
+            if (!chunkStart.isAfter(rangeStart)) {
+                break;
+            }
+            chunkEnd = chunkStart.minusMillis(1L);
+            chunkIndex++;
+        }
+        return false;
+    }
+
+    private static void scanAdjudicationsFallback(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            AdjudicationHotContext adjHotCtx,
+            Instant start,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
+            Set<String> adjMatchedObsIds,
+            AtomicBoolean adjHitCap
+    ) {
         CommandFilter.Builder fallbackCmdFilter = new CommandFilter.Builder()
-                .withCommandStreams(cmdStreamBigIds);
+                .withCommandStreams(adjHotCtx.cmdStreamBigIds());
         CommandStatusFilter.Builder statusFilter = new CommandStatusFilter.Builder()
                 .withStatus(ICommandStatus.CommandStatusCode.COMPLETED);
-        if (start != null && widenedEnd != null) {
-            Instant safeEnd = clampSqlEnd(widenedEnd);
+        if (start != null && adjHotCtx.widenedEnd() != null) {
+            Instant safeEnd = clampSqlEnd(adjHotCtx.widenedEnd());
             fallbackCmdFilter.withIssueTimeDuring(subtractSecondsClamped(start, 86_400L), addSecondsClamped(safeEnd, 3_600L));
             statusFilter.withReportTimeDuring(start, safeEnd);
         }
         statusFilter.withCommands(fallbackCmdFilter.build());
 
-        String singleStreamKey = cmdStreamBigIds.size() == 1
-                ? bigIdLookupKey(cmdStreamBigIds.iterator().next())
+        CommandStatusFilter fallbackFilter = statusFilter.build();
+        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
+                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
                 : "";
-        int adjMaxRows = supportsNonEmptyJsonFieldPushdown(spec)
+        boolean boundRowCap = supportsNonEmptyJsonFieldPushdown(spec)
+                || supportsBoundedFieldScopedTokenScan(db, dbRegistry, fallbackFilter, spec, cappedLimit);
+        int adjMaxRows = boundRowCap
                 ? computeNonEmptyAdjudicationRowCap(cappedLimit)
                 : 0;
         int sqlMaxRows = adjMaxRows > 0 ? adjMaxRows + 1 : 0;
         int seq = 1;
         int returnedRows = 0;
         CommandStatusSelection selection = selectCommandStatusesForSpec(
-                db, dbRegistry, statusFilter.build(), spec, sqlMaxRows);
+                db, dbRegistry, fallbackFilter, spec, sqlMaxRows);
         try (var stream = selection.stream()) {
             var it = stream.iterator();
             while (it.hasNext()) {
                 ICommandStatus st = it.next();
-                if (selection.boundedNonEmptyPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
+                if (selection.isBoundedRowCapPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
                     if (adjHitCap != null) {
                         adjHitCap.set(true);
                     }
@@ -2113,31 +2751,57 @@ public final class VehicleIncidentAggregator {
 
     private static final String RESULT_TEXT_PUSHDOWN_METHOD_NAME = "selectEntriesMatchingResultText";
     private static final String NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_NAME = "selectEntriesWithNonEmptyJsonField";
+    private static final String NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_NAME = "selectEntriesMatchingNormalizedJsonField";
     private static final String ADJUDICATION_VEHICLE_ID_JSON_FIELD = "vehicleId";
     private static final int MAX_NON_EMPTY_ADJUDICATION_ROWS = 5_000;
 
     private static final ClassValue<Optional<Method>> RESULT_TEXT_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
         @Override
         protected Optional<Method> computeValue(Class<?> type) {
-            return lookupCommandStatusPushdownMethod(type, RESULT_TEXT_PUSHDOWN_METHOD_NAME);
+            return lookupCommandStatusPushdownMethod(
+                    type,
+                    RESULT_TEXT_PUSHDOWN_METHOD_NAME,
+                    CommandStatusFilter.class,
+                    String.class,
+                    boolean.class,
+                    int.class);
         }
     };
 
     private static final ClassValue<Optional<Method>> NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
         @Override
         protected Optional<Method> computeValue(Class<?> type) {
-            return lookupCommandStatusPushdownMethod(type, NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_NAME);
-        }
-    };
-
-    private static Optional<Method> lookupCommandStatusPushdownMethod(Class<?> type, String methodName) {
-        try {
-            Method method = type.getMethod(
-                    methodName,
+            return lookupCommandStatusPushdownMethod(
+                    type,
+                    NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_NAME,
                     CommandStatusFilter.class,
                     String.class,
                     boolean.class,
                     int.class);
+        }
+    };
+
+    private static final ClassValue<Optional<Method>> NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
+        @Override
+        protected Optional<Method> computeValue(Class<?> type) {
+            return lookupCommandStatusPushdownMethod(
+                    type,
+                    NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_NAME,
+                    CommandStatusFilter.class,
+                    String.class,
+                    String.class,
+                    boolean.class,
+                    int.class);
+        }
+    };
+
+    private static Optional<Method> lookupCommandStatusPushdownMethod(
+            Class<?> type,
+            String methodName,
+            Class<?>... parameterTypes
+    ) {
+        try {
+            Method method = type.getMethod(methodName, parameterTypes);
             if (!Stream.class.isAssignableFrom(method.getReturnType())) {
                 return Optional.empty();
             }
@@ -2158,13 +2822,36 @@ public final class VehicleIncidentAggregator {
 
     record CommandStatusSelection(
             Stream<ICommandStatus> stream,
-            boolean boundedNonEmptyPushdown
-    ) {}
+            boolean boundedNonEmptyPushdown,
+            boolean resultTextPushdown,
+            boolean fieldScopedPushdown,
+            boolean boundedFieldScopedPushdown
+    ) {
+        CommandStatusSelection(Stream<ICommandStatus> stream, boolean boundedNonEmptyPushdown) {
+            this(stream, boundedNonEmptyPushdown, false, false, false);
+        }
+
+        CommandStatusSelection(
+                Stream<ICommandStatus> stream,
+                boolean boundedNonEmptyPushdown,
+                boolean resultTextPushdown
+        ) {
+            this(stream, boundedNonEmptyPushdown, resultTextPushdown, false, false);
+        }
+
+        boolean isBoundedRowCapPushdown() {
+            return boundedNonEmptyPushdown || boundedFieldScopedPushdown;
+        }
+
+        boolean isTokenPushdown() {
+            return resultTextPushdown || fieldScopedPushdown;
+        }
+    }
 
     /**
      * Returns {@code true} when {@code spec} expresses a positive alphanumeric vehicle-ID predicate
      * whose matching adjudication rows are a guaranteed subset of a case-insensitive SQL result-text
-     * pre-filter on {@code normalizedVehicleId}.
+     * or normalized JSON-field pre-filter on {@code normalizedVehicleId}.
      */
     static boolean supportsResultTextPushdown(VehicleIncidentSpec spec) {
         if (spec == null || spec.matchMode() == null) {
@@ -2190,8 +2877,41 @@ public final class VehicleIncidentAggregator {
     }
 
     /**
-     * Computes the bounded row cap for {@link MatchMode#IS_NOT_EMPTY} adjudication pushdown so
-     * 10-year wildcard searches never stream hundreds of thousands of rows into JVM heap.
+     * Returns {@code true} when all active backing command-status stores expose zero-index
+     * field-scoped {@code selectEntriesMatchingNormalizedJsonField} pushdown via reflection.
+     */
+    static boolean supportsFieldScopedJsonPushdown(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            CommandStatusFilter filter
+    ) {
+        if (db == null || db.getCommandStatusStore() == null) {
+            return false;
+        }
+        List<ResultTextPushdownTarget> targets = resolvePushdownTargets(
+                db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingNormalizedJsonFieldMethod);
+        return targets != null && !targets.isEmpty();
+    }
+
+    private static boolean supportsBoundedFieldScopedTokenScan(
+            IObsSystemDatabase db,
+            IDatabaseRegistry dbRegistry,
+            CommandStatusFilter filter,
+            VehicleIncidentSpec spec,
+            int cappedLimit
+    ) {
+        if (cappedLimit <= 0 || !supportsResultTextPushdown(spec)) {
+            return false;
+        }
+        boolean isPrefixOrContains = spec.matchMode() == MatchMode.STARTS_WITH
+                || spec.matchMode() == MatchMode.CONTAINS;
+        return isPrefixOrContains && supportsFieldScopedJsonPushdown(db, dbRegistry, filter);
+    }
+
+    /**
+     * Computes the bounded row cap for {@link MatchMode#IS_NOT_EMPTY} and field-scoped
+     * {@link MatchMode#STARTS_WITH}/{@link MatchMode#CONTAINS} adjudication pushdown so
+     * 10-year searches never stream hundreds of thousands of rows into JVM heap.
      */
     static int computeNonEmptyAdjudicationRowCap(int cappedLimit) {
         if (cappedLimit <= 0) {
@@ -2201,12 +2921,17 @@ public final class VehicleIncidentAggregator {
     }
 
     /**
-     * Selects completed adjudication command statuses using PostgreSQL zero-index pushdown
-     * ({@code PostgisCommandStatusStore.selectEntriesMatchingResultText} for positive token queries
-     * or {@code PostgisCommandStatusStore.selectEntriesWithNonEmptyJsonField} for
-     * {@link MatchMode#IS_NOT_EMPTY}) via reflection when available across all active backing
-     * command-status stores, falling back seamlessly to {@code db.getCommandStatusStore().select(filter)}
-     * otherwise.
+     * Selects completed adjudication command statuses using PostgreSQL zero-index pushdown via
+     * reflection when available across all active backing command-status stores:
+     * <ol>
+     *   <li>For positive token queries ({@link MatchMode#EQUALS}, {@link MatchMode#CONTAINS},
+     *       {@link MatchMode#STARTS_WITH}), prefers field-scoped
+     *       {@code selectEntriesMatchingNormalizedJsonField(filter, "vehicleId", token, true, maxRows)},
+     *       falling back cleanly to {@code selectEntriesMatchingResultText(filter, token, true, maxRows)}.</li>
+     *   <li>For {@link MatchMode#IS_NOT_EMPTY}, uses
+     *       {@code selectEntriesWithNonEmptyJsonField(filter, "vehicleId", true, maxRows)}.</li>
+     *   <li>Otherwise falls back seamlessly to {@code db.getCommandStatusStore().select(filter)}.</li>
+     * </ol>
      */
     static Stream<ICommandStatus> selectCommandStatusesForSpec(
             IObsSystemDatabase db,
@@ -2229,13 +2954,29 @@ public final class VehicleIncidentAggregator {
             return new CommandStatusSelection(Stream.empty(), false);
         }
         if (supportsResultTextPushdown(spec)) {
+            int effectiveMaxRows = Math.max(0, maxRows);
             String normalizedAlnumToken = normalizeVehicleId(spec.normalizedVehicleId());
-            List<ResultTextPushdownTarget> targets = resolvePushdownTargets(
-                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingResultTextMethod);
-            if (targets != null && !targets.isEmpty()) {
-                Stream<ICommandStatus> pushed = invokeCommandStatusPushdown(targets, normalizedAlnumToken, 0);
+            List<ResultTextPushdownTarget> fieldTargets = resolvePushdownTargets(
+                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingNormalizedJsonFieldMethod);
+            boolean attemptedFieldScoped = fieldTargets != null && !fieldTargets.isEmpty();
+            if (attemptedFieldScoped) {
+                Stream<ICommandStatus> pushed = invokeNormalizedJsonFieldPushdown(
+                        fieldTargets, ADJUDICATION_VEHICLE_ID_JSON_FIELD, normalizedAlnumToken, effectiveMaxRows);
                 if (pushed != null) {
-                    return new CommandStatusSelection(pushed, false);
+                    return new CommandStatusSelection(pushed, false, false, true, effectiveMaxRows > 0);
+                }
+            }
+            List<ResultTextPushdownTarget> resultTextTargets = resolvePushdownTargets(
+                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingResultTextMethod);
+            if (resultTextTargets != null && !resultTextTargets.isEmpty()) {
+                // If field-scoped pushdown was attempted with a row cap (adjMaxRows + 1) and failed
+                // at runtime, do not pass that cap to result::text pushdown (which can produce
+                // non-vehicleId false positives); keep maxRows = 1 for existence probes only.
+                int fallbackMaxRows = attemptedFieldScoped && effectiveMaxRows > 1 ? 0 : effectiveMaxRows;
+                Stream<ICommandStatus> pushed = invokeCommandStatusPushdown(
+                        resultTextTargets, normalizedAlnumToken, fallbackMaxRows);
+                if (pushed != null) {
+                    return new CommandStatusSelection(pushed, false, true);
                 }
             }
         } else if (supportsNonEmptyJsonFieldPushdown(spec)) {
@@ -2382,6 +3123,10 @@ public final class VehicleIncidentAggregator {
         return storeClass != null ? NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_CACHE.get(storeClass).orElse(null) : null;
     }
 
+    private static Method findSelectEntriesMatchingNormalizedJsonFieldMethod(Class<?> storeClass) {
+        return storeClass != null ? NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_CACHE.get(storeClass).orElse(null) : null;
+    }
+
     @SuppressWarnings("unchecked")
     private static Stream<ICommandStatus> invokeCommandStatusPushdown(
             List<ResultTextPushdownTarget> targets,
@@ -2408,7 +3153,44 @@ public final class VehicleIncidentAggregator {
             closeAllQuietly(opened);
             return null;
         }
+        return mergePushdownStreams(opened, effectiveMaxRows);
+    }
 
+    @SuppressWarnings("unchecked")
+    private static Stream<ICommandStatus> invokeNormalizedJsonFieldPushdown(
+            List<ResultTextPushdownTarget> targets,
+            String jsonFieldName,
+            String normalizedAlnumToken,
+            int maxRows
+    ) {
+        int effectiveMaxRows = Math.max(0, maxRows);
+        List<Stream<Map.Entry<BigId, ICommandStatus>>> opened = new ArrayList<>(targets.size());
+        try {
+            for (ResultTextPushdownTarget target : targets) {
+                Object raw = target.method().invoke(
+                        target.store(),
+                        target.filter(),
+                        jsonFieldName,
+                        normalizedAlnumToken,
+                        true,
+                        effectiveMaxRows);
+                if (!(raw instanceof Stream<?> stream)) {
+                    closeAllQuietly(opened);
+                    return null;
+                }
+                opened.add((Stream<Map.Entry<BigId, ICommandStatus>>) stream);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            closeAllQuietly(opened);
+            return null;
+        }
+        return mergePushdownStreams(opened, effectiveMaxRows);
+    }
+
+    private static Stream<ICommandStatus> mergePushdownStreams(
+            List<Stream<Map.Entry<BigId, ICommandStatus>>> opened,
+            int effectiveMaxRows
+    ) {
         if (opened.size() == 1) {
             Stream<ICommandStatus> single = opened.get(0)
                     .filter(Objects::nonNull)
@@ -2987,7 +3769,8 @@ public final class VehicleIncidentAggregator {
             Map<String, String> ocrStreamToLaneByKey,
             Map<String, OcrMatchSummary> ocrByObsId,
             Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds
+            Set<String> ocrMatchedObsIds,
+            Map<String, Instant> matchedRecencyByObsId
     ) {
         try (var stream = obsStore.select(filter)) {
             stream.forEach(obs -> {
@@ -3016,6 +3799,12 @@ public final class VehicleIncidentAggregator {
                         ocrLaneByObsId.putIfAbsent(occObsId, laneUid);
                     }
                     ocrMatchedObsIds.add(occObsId);
+                    if (matchedRecencyByObsId != null) {
+                        Instant obsTime = obs.getResultTime() != null
+                                ? obs.getResultTime()
+                                : (obs.getPhenomenonTime() != null ? obs.getPhenomenonTime() : Instant.EPOCH);
+                        matchedRecencyByObsId.merge(occObsId, obsTime, VehicleIncidentAggregator::maxInstant);
+                    }
                 } catch (Exception ignored) {
                 }
             });
@@ -3023,6 +3812,7 @@ public final class VehicleIncidentAggregator {
     }
 
     private static final long[] BOUNDED_OCR_CHUNK_DAYS = {30L, 90L, 365L};
+    private static final long[] BOUNDED_FILTERED_OCR_CHUNK_DAYS = {30L, 90L, 365L, 1095L};
     private static final int MAX_FALLBACK_OCR_CHUNKS_WHEN_COUNT_UNAVAILABLE = 12;
 
     private static ObsFilter.Builder buildOcrTimeRangeFilterBuilder(
@@ -3138,7 +3928,8 @@ public final class VehicleIncidentAggregator {
                     ocrStreamToLaneByKey,
                     ocrByObsId,
                     ocrLaneByObsId,
-                    ocrMatchedObsIds
+                    ocrMatchedObsIds,
+                    null
             );
 
             if (!chunkStart.isAfter(rangeStart)) {
@@ -3172,7 +3963,8 @@ public final class VehicleIncidentAggregator {
                             ocrStreamToLaneByKey,
                             ocrByObsId,
                             ocrLaneByObsId,
-                            ocrMatchedObsIds
+                            ocrMatchedObsIds,
+                            null
                     );
                     break;
                 }
@@ -3183,7 +3975,201 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private static void scanVehicleOcrObservations(
+    private static boolean matchesOcrObsForSpec(
+            IObsData obs,
+            VehicleIncidentSpec spec,
+            Set<String> alreadyMatchedObsIds
+    ) {
+        if (obs == null || obs.getResult() == null) {
+            return false;
+        }
+        try {
+            VehicleOcrResult ocr = VehicleOcrResult.toVehicleOcrResult(obs.getResult());
+            String occObsId = nonNull(ocr.getOccupancyObsId()).trim();
+            if (occObsId.isEmpty()) {
+                return false;
+            }
+            if (alreadyMatchedObsIds != null && alreadyMatchedObsIds.contains(occObsId)) {
+                return false;
+            }
+            String candNorm = !ocr.getNormalizedValue().isBlank()
+                    ? normalizeVehicleId(ocr.getNormalizedValue())
+                    : normalizeVehicleId(ocr.getValue());
+            return spec.matchMode().matches(candNorm, spec.normalizedVehicleId());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Bounded existence probe ({@code limit=1}) for a filtered OCR match in {@code [rangeStart, rangeEnd]}.
+     * Uses CQL2 pushdown without a Java {@code valuePredicate} first so tiered Parquet/PostGIS stores
+     * stay on their fast bounded-merge + OCR catalog-pruning path; only falls back to a {@code limit=1}
+     * value-predicate probe if CQL pushdown was inapplicable (e.g., 1-character prefix/substring) or the
+     * backing store ignored the CQL filter (e.g., H2 {@code MVObsStoreImpl}).
+     */
+    private static boolean hasMatchingOcrInRange(
+            IObsStore obsStore,
+            Set<BigId> ocrStreamIds,
+            Instant rangeStart,
+            Instant rangeEnd,
+            VehicleIncidentSpec spec,
+            Set<String> alreadyMatchedObsIds
+    ) {
+        if (obsStore == null || ocrStreamIds == null || ocrStreamIds.isEmpty()
+                || rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
+            return false;
+        }
+        ObsFilter.Builder probeBuilder = buildOcrTimeRangeFilterBuilder(ocrStreamIds, rangeStart, rangeEnd);
+        applyOcrCqlPushdown(probeBuilder, spec);
+        ObsFilter cqlProbeFilter = probeBuilder.withLimit(1L).build();
+        if (cqlProbeFilter.getCQLFilter() != null) {
+            try (var probe = obsStore.select(cqlProbeFilter)) {
+                var first = probe.findFirst();
+                if (first.isEmpty()) {
+                    return false;
+                }
+                if (matchesOcrObsForSpec(first.get(), spec, alreadyMatchedObsIds)) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+                return true;
+            }
+        }
+        ObsFilter predicateProbeFilter = buildOcrTimeRangeFilterBuilder(ocrStreamIds, rangeStart, rangeEnd)
+                .withValuePredicate(obs -> matchesOcrObsForSpec(obs, spec, alreadyMatchedObsIds))
+                .withLimit(1L)
+                .build();
+        try (var probe = obsStore.select(predicateProbeFilter)) {
+            return probe.findFirst().isPresent();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    /**
+     * Bounded backward cold OCR scan for filtered match modes ({@code STARTS_WITH}, {@code CONTAINS},
+     * and hot-satisfied {@code EQUALS}) when {@code cappedLimit > 0}. Avoids streaming multi-year
+     * cold Parquet shards once {@code cappedLimit} newer matches at or after the current chunk
+     * floor are already collected, while running at most one {@code limit=1} CQL probe on
+     * exact-boundary ties so {@code truncated} remains exact.
+     */
+    private static void scanBoundedFilteredOcrRangeBackward(
+            IObsStore obsStore,
+            Set<BigId> ocrStreamIds,
+            Instant rangeStart,
+            Instant rangeEnd,
+            int cappedLimit,
+            VehicleIncidentSpec spec,
+            Map<String, String> ocrStreamToLaneByKey,
+            Map<String, OcrMatchSummary> ocrByObsId,
+            Map<String, String> ocrLaneByObsId,
+            Set<String> ocrMatchedObsIds,
+            AtomicBoolean ocrRangeTruncated,
+            Map<String, Instant> matchedRecencyByObsId,
+            AtomicBoolean adjHitCap
+    ) {
+        if (rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart) || ocrStreamIds.isEmpty()) {
+            return;
+        }
+        Map<String, Instant> effectiveRecency = matchedRecencyByObsId != null
+                ? matchedRecencyByObsId
+                : new HashMap<>();
+        int matchesAtOrAfterRangeEnd = countMatchesAtOrAfter(effectiveRecency, rangeEnd);
+        if (matchesAtOrAfterRangeEnd > cappedLimit) {
+            return;
+        }
+        if (matchesAtOrAfterRangeEnd == cappedLimit) {
+            if (effectiveRecency.size() <= cappedLimit
+                    && (adjHitCap == null || !adjHitCap.get())
+                    && hasMatchingOcrInRange(
+                            obsStore, ocrStreamIds, rangeStart, rangeEnd, spec, effectiveRecency.keySet())
+                    && ocrRangeTruncated != null) {
+                ocrRangeTruncated.set(true);
+            }
+            return;
+        }
+
+        Instant chunkEnd = rangeEnd;
+        int chunkIndex = 0;
+        while (!chunkEnd.isBefore(rangeStart)) {
+            long chunkDays = chunkIndex < BOUNDED_FILTERED_OCR_CHUNK_DAYS.length
+                    ? BOUNDED_FILTERED_OCR_CHUNK_DAYS[chunkIndex]
+                    : 1095L;
+            Instant proposedStart = subtractSecondsClamped(chunkEnd, chunkDays * 86_400L);
+            Instant chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
+            if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
+                chunkStart = rangeStart;
+            }
+
+            int matchedBefore = ocrMatchedObsIds.size();
+            ObsFilter.Builder chunkFilterBuilder = buildOcrTimeRangeFilterBuilder(ocrStreamIds, chunkStart, chunkEnd);
+            applyOcrCqlPushdown(chunkFilterBuilder, spec);
+            collectMatchingOcrFromStore(
+                    obsStore,
+                    chunkFilterBuilder.build(),
+                    spec,
+                    ocrStreamToLaneByKey,
+                    ocrByObsId,
+                    ocrLaneByObsId,
+                    ocrMatchedObsIds,
+                    effectiveRecency
+            );
+
+            if (!chunkStart.isAfter(rangeStart)) {
+                break;
+            }
+
+            Instant remainingEnd = chunkStart.minusMillis(1L);
+            if (remainingEnd.isBefore(rangeStart)) {
+                break;
+            }
+
+            int matchesAtOrAfterChunkStart = countMatchesAtOrAfter(effectiveRecency, chunkStart);
+            if (matchesAtOrAfterChunkStart > cappedLimit) {
+                break;
+            }
+            if (matchesAtOrAfterChunkStart == cappedLimit) {
+                if (effectiveRecency.size() <= cappedLimit
+                        && (adjHitCap == null || !adjHitCap.get())
+                        && hasMatchingOcrInRange(
+                                obsStore, ocrStreamIds, rangeStart, remainingEnd, spec, effectiveRecency.keySet())
+                        && ocrRangeTruncated != null) {
+                    ocrRangeTruncated.set(true);
+                }
+                break;
+            }
+
+            if (ocrMatchedObsIds.size() == matchedBefore) {
+                Long remainingCount = tryCountOcrObservationsInRange(
+                        obsStore, ocrStreamIds, rangeStart, remainingEnd);
+                if (remainingCount != null && remainingCount <= 0L) {
+                    break;
+                }
+                if (remainingCount == null && chunkIndex + 1 >= MAX_FALLBACK_OCR_CHUNKS_WHEN_COUNT_UNAVAILABLE) {
+                    ObsFilter.Builder tailFilterBuilder = buildOcrTimeRangeFilterBuilder(
+                            ocrStreamIds, rangeStart, remainingEnd);
+                    applyOcrCqlPushdown(tailFilterBuilder, spec);
+                    collectMatchingOcrFromStore(
+                            obsStore,
+                            tailFilterBuilder.build(),
+                            spec,
+                            ocrStreamToLaneByKey,
+                            ocrByObsId,
+                            ocrLaneByObsId,
+                            ocrMatchedObsIds,
+                            effectiveRecency
+                    );
+                    break;
+                }
+            }
+
+            chunkEnd = remainingEnd;
+            chunkIndex++;
+        }
+    }
+
+    private static OcrHotContext scanVehicleOcrHotCache(
             IObsSystemDatabase db,
             IObsStore obsStore,
             String[] explicitLanes,
@@ -3192,16 +4178,15 @@ public final class VehicleIncidentAggregator {
             Instant start,
             Instant end,
             VehicleIncidentSpec spec,
-            int cappedLimit,
+            Instant nowWall,
             Map<String, OcrMatchSummary> ocrByObsId,
             Map<String, String> ocrLaneByObsId,
             Set<String> ocrMatchedObsIds,
-            AtomicLong skippedPreHotOcrCount,
-            AtomicBoolean ocrPreHotTruncated
+            Map<String, Instant> matchedRecencyByObsId
     ) {
         Map<BigId, String> ocrStreamToLane = findVehicleOcrStreams(db, explicitLanes, allowedLaneFilter, laneTopology);
         if (ocrStreamToLane.isEmpty()) {
-            return;
+            return OcrHotContext.EMPTY;
         }
         Map<String, String> ocrStreamToLaneByKey = new HashMap<>(ocrStreamToLane.size() * 2);
         for (Map.Entry<BigId, String> e : ocrStreamToLane.entrySet()) {
@@ -3224,7 +4209,6 @@ public final class VehicleIncidentAggregator {
         OcrSearchCacheSlot slot = OCR_CACHE_BY_KEY.compute(cacheKey, (k, existing) ->
                 (existing == null || existing.dbRef.get() != db) ? new OcrSearchCacheSlot(db) : existing);
 
-        Instant nowWall = Instant.now();
         Instant anchorEnd = (end != null && end.isBefore(MAX_SAFE_SQL_INSTANT) && end.isAfter(nowWall))
                 ? end
                 : nowWall;
@@ -3383,74 +4367,134 @@ public final class VehicleIncidentAggregator {
                         ocrLaneByObsId.putIfAbsent(occObsId, laneUid);
                     }
                     ocrMatchedObsIds.add(occObsId);
-                }
-            }
-
-            boolean isWarmupProbe = "__WARMUP__".equals(spec.rawVehicleId());
-            boolean needsPreHotScan = !isWarmupProbe
-                    && (start == null || start.equals(Instant.EPOCH) || start.isBefore(slotHotStart));
-            if (needsPreHotScan) {
-                Instant effectivePreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                boolean boundedWildcard = spec.matchMode() == MatchMode.IS_NOT_EMPTY && cappedLimit > 0;
-                Instant effectivePreEnd;
-                if (widenedEnd != null && widenedEnd.isBefore(slotHotStart)) {
-                    effectivePreEnd = widenedEnd;
-                } else if (boundedWildcard && slotHotStart.isAfter(Instant.EPOCH)) {
-                    effectivePreEnd = slotHotStart.minusMillis(1L);
-                } else {
-                    effectivePreEnd = slotHotStart;
-                }
-                if (!effectivePreEnd.isBefore(effectivePreStart)) {
-                    if (boundedWildcard) {
-                        scanBoundedOcrRangeBackward(
-                                obsStore,
-                                ocrStreamToLane.keySet(),
-                                effectivePreStart,
-                                effectivePreEnd,
-                                cappedLimit,
-                                spec,
-                                ocrStreamToLaneByKey,
-                                ocrByObsId,
-                                ocrLaneByObsId,
-                                ocrMatchedObsIds,
-                                skippedPreHotOcrCount,
-                                ocrPreHotTruncated
-                        );
-                    } else {
-                        Instant prePhenStart = subtractSecondsClamped(effectivePreStart, 3_600L);
-                        Instant prePhenEnd = addSecondsClamped(effectivePreEnd, 120L);
-                        ObsFilter.Builder preFilterBuilder = new ObsFilter.Builder()
-                                .withDataStreams(ocrStreamToLane.keySet())
-                                .withPhenomenonTimeDuring(prePhenStart, prePhenEnd)
-                                .withResultTimeDuring(effectivePreStart, clampSqlEnd(effectivePreEnd));
-                        applyOcrCqlPushdown(preFilterBuilder, spec);
-                        collectMatchingOcrFromStore(
-                                obsStore,
-                                preFilterBuilder.build(),
-                                spec,
-                                ocrStreamToLaneByKey,
-                                ocrByObsId,
-                                ocrLaneByObsId,
-                                ocrMatchedObsIds
-                        );
+                    if (matchedRecencyByObsId != null) {
+                        matchedRecencyByObsId.merge(
+                                occObsId, rec.effectiveTime(), VehicleIncidentAggregator::maxInstant);
                     }
                 }
             }
-            return;
+            return new OcrHotContext(
+                    ocrStreamToLane, ocrStreamToLaneByKey, widenedStart, widenedEnd, warmupEnd, true, slotHotStart);
         }
 
+        return new OcrHotContext(
+                ocrStreamToLane, ocrStreamToLaneByKey, widenedStart, widenedEnd, warmupEnd, false, null);
+    }
+
+    private static void scanVehicleOcrPreHotStandard(
+            IObsStore obsStore,
+            OcrHotContext ocrHotCtx,
+            Instant start,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            Map<String, OcrMatchSummary> ocrByObsId,
+            Map<String, String> ocrLaneByObsId,
+            Set<String> ocrMatchedObsIds,
+            AtomicLong skippedPreHotOcrCount,
+            AtomicBoolean ocrPreHotTruncated,
+            Map<String, Instant> matchedRecencyByObsId,
+            AtomicBoolean adjHitCap
+    ) {
+        Instant slotHotStart = ocrHotCtx.slotHotStart();
+        Instant widenedEnd = ocrHotCtx.widenedEnd();
+        Instant effectivePreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+        boolean boundedWildcard = spec.matchMode() == MatchMode.IS_NOT_EMPTY && cappedLimit > 0;
+        boolean boundedPrefixOrContains = (spec.matchMode() == MatchMode.STARTS_WITH
+                || spec.matchMode() == MatchMode.CONTAINS) && cappedLimit > 0;
+        boolean hotSatisfiedEquals = spec.matchMode() == MatchMode.EQUALS
+                && cappedLimit > 0
+                && ocrMatchedObsIds.size() >= cappedLimit;
+        boolean boundedFiltered = boundedPrefixOrContains || hotSatisfiedEquals;
+        Instant effectivePreEnd;
+        if (widenedEnd != null && widenedEnd.isBefore(slotHotStart)) {
+            effectivePreEnd = widenedEnd;
+        } else if ((boundedWildcard || boundedFiltered) && slotHotStart.isAfter(Instant.EPOCH)) {
+            effectivePreEnd = slotHotStart.minusMillis(1L);
+        } else {
+            effectivePreEnd = slotHotStart;
+        }
+        if (effectivePreEnd.isBefore(effectivePreStart)) {
+            return;
+        }
+        if (boundedWildcard) {
+            scanBoundedOcrRangeBackward(
+                    obsStore,
+                    ocrHotCtx.ocrStreamToLane().keySet(),
+                    effectivePreStart,
+                    effectivePreEnd,
+                    cappedLimit,
+                    spec,
+                    ocrHotCtx.ocrStreamToLaneByKey(),
+                    ocrByObsId,
+                    ocrLaneByObsId,
+                    ocrMatchedObsIds,
+                    skippedPreHotOcrCount,
+                    ocrPreHotTruncated
+            );
+        } else if (boundedFiltered) {
+            scanBoundedFilteredOcrRangeBackward(
+                    obsStore,
+                    ocrHotCtx.ocrStreamToLane().keySet(),
+                    effectivePreStart,
+                    effectivePreEnd,
+                    cappedLimit,
+                    spec,
+                    ocrHotCtx.ocrStreamToLaneByKey(),
+                    ocrByObsId,
+                    ocrLaneByObsId,
+                    ocrMatchedObsIds,
+                    ocrPreHotTruncated,
+                    matchedRecencyByObsId,
+                    adjHitCap
+            );
+        } else {
+            Instant prePhenStart = subtractSecondsClamped(effectivePreStart, 3_600L);
+            Instant prePhenEnd = addSecondsClamped(effectivePreEnd, 120L);
+            ObsFilter.Builder preFilterBuilder = new ObsFilter.Builder()
+                    .withDataStreams(ocrHotCtx.ocrStreamToLane().keySet())
+                    .withPhenomenonTimeDuring(prePhenStart, prePhenEnd)
+                    .withResultTimeDuring(effectivePreStart, clampSqlEnd(effectivePreEnd));
+            applyOcrCqlPushdown(preFilterBuilder, spec);
+            collectMatchingOcrFromStore(
+                    obsStore,
+                    preFilterBuilder.build(),
+                    spec,
+                    ocrHotCtx.ocrStreamToLaneByKey(),
+                    ocrByObsId,
+                    ocrLaneByObsId,
+                    ocrMatchedObsIds,
+                    matchedRecencyByObsId
+            );
+        }
+    }
+
+    private static void scanVehicleOcrFallback(
+            IObsStore obsStore,
+            OcrHotContext ocrHotCtx,
+            Instant start,
+            VehicleIncidentSpec spec,
+            int cappedLimit,
+            Map<String, OcrMatchSummary> ocrByObsId,
+            Map<String, String> ocrLaneByObsId,
+            Set<String> ocrMatchedObsIds,
+            AtomicLong skippedPreHotOcrCount,
+            AtomicBoolean ocrPreHotTruncated
+    ) {
+        Instant widenedStart = ocrHotCtx.widenedStart();
+        Instant widenedEnd = ocrHotCtx.widenedEnd();
+        Instant warmupEnd = ocrHotCtx.warmupEnd();
         if (spec.matchMode() == MatchMode.IS_NOT_EMPTY && cappedLimit > 0) {
             Instant fallbackStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
             Instant fallbackEnd = widenedEnd != null ? clampSqlEnd(widenedEnd) : warmupEnd;
             if (!fallbackEnd.isBefore(fallbackStart)) {
                 scanBoundedOcrRangeBackward(
                         obsStore,
-                        ocrStreamToLane.keySet(),
+                        ocrHotCtx.ocrStreamToLane().keySet(),
                         fallbackStart,
                         fallbackEnd,
                         cappedLimit,
                         spec,
-                        ocrStreamToLaneByKey,
+                        ocrHotCtx.ocrStreamToLaneByKey(),
                         ocrByObsId,
                         ocrLaneByObsId,
                         ocrMatchedObsIds,
@@ -3461,8 +4505,31 @@ public final class VehicleIncidentAggregator {
             return;
         }
 
+        if ((spec.matchMode() == MatchMode.STARTS_WITH || spec.matchMode() == MatchMode.CONTAINS) && cappedLimit > 0) {
+            Instant fallbackStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
+            Instant fallbackEnd = widenedEnd != null ? clampSqlEnd(widenedEnd) : warmupEnd;
+            if (!fallbackEnd.isBefore(fallbackStart)) {
+                scanBoundedFilteredOcrRangeBackward(
+                        obsStore,
+                        ocrHotCtx.ocrStreamToLane().keySet(),
+                        fallbackStart,
+                        fallbackEnd,
+                        cappedLimit,
+                        spec,
+                        ocrHotCtx.ocrStreamToLaneByKey(),
+                        ocrByObsId,
+                        ocrLaneByObsId,
+                        ocrMatchedObsIds,
+                        ocrPreHotTruncated,
+                        null,
+                        null
+                );
+            }
+            return;
+        }
+
         ObsFilter.Builder filterBuilder = new ObsFilter.Builder()
-                .withDataStreams(ocrStreamToLane.keySet());
+                .withDataStreams(ocrHotCtx.ocrStreamToLane().keySet());
         if (widenedStart != null && widenedEnd != null) {
             filterBuilder.withPhenomenonTimeDuring(widenedStart, widenedEnd);
             filterBuilder.withResultTimeDuring(start, clampSqlEnd(widenedEnd));
@@ -3472,10 +4539,11 @@ public final class VehicleIncidentAggregator {
                 obsStore,
                 filterBuilder.build(),
                 spec,
-                ocrStreamToLaneByKey,
+                ocrHotCtx.ocrStreamToLaneByKey(),
                 ocrByObsId,
                 ocrLaneByObsId,
-                ocrMatchedObsIds
+                ocrMatchedObsIds,
+                null
         );
     }
 
@@ -3546,7 +4614,13 @@ public final class VehicleIncidentAggregator {
             for (BigId dsId : ocrStreamToLane.keySet()) {
                 allowedDsKeys.add(bigIdLookupKey(dsId));
             }
+            Instant warmHotFloor = null;
+            boolean allAllowedStreamsWarmed = false;
             synchronized (warmSlot) {
+                warmHotFloor = warmSlot.hotWindowStart;
+                allAllowedStreamsWarmed = warmHotFloor != null
+                        && !allowedDsKeys.isEmpty()
+                        && warmSlot.loadedStreamKeys.containsAll(allowedDsKeys);
                 if (!warmSlot.bestByOccObsId.isEmpty()) {
                     var iter = missingOcrObsIds.iterator();
                     while (iter.hasNext()) {
@@ -3556,6 +4630,27 @@ public final class VehicleIncidentAggregator {
                             ocrByObsId.put(obsId, cached.summary());
                             iter.remove();
                         }
+                    }
+                }
+            }
+            // If every candidate OCR stream was already refreshed in the warm hot window and a
+            // missing occupancy occurred strictly inside that hot window, its absence from
+            // warmSlot.bestByOccObsId proves no OCR record exists — skip a redundant store query.
+            if (allAllowedStreamsWarmed && !missingOcrObsIds.isEmpty()) {
+                Instant hotCoveredFloor = addSecondsClamped(warmHotFloor, 60L);
+                var iter = missingOcrObsIds.iterator();
+                while (iter.hasNext()) {
+                    String obsId = iter.next();
+                    IObsData occObs = loadedOccupancies.get(obsId);
+                    if (occObs == null) {
+                        continue;
+                    }
+                    Occupancy occ = parsedOccupancies.get(obsId);
+                    Instant occStart = occ != null
+                            ? epochSecondsToInstant(occ.getStartTime(), occObs.getPhenomenonTime())
+                            : occObs.getPhenomenonTime();
+                    if (occStart != null && !occStart.isBefore(hotCoveredFloor)) {
+                        iter.remove();
                     }
                 }
             }
@@ -4772,12 +5867,16 @@ public final class VehicleIncidentAggregator {
         if (rawFeedback == null || rawFeedback.isBlank()) {
             return new ParsedEml("", "", "", null, null, null, null, null);
         }
-        int markerIdx = rawFeedback.indexOf(Adjudication.EML_METADATA_PREFIX);
-        if (markerIdx < 0) {
-            return new ParsedEml(rawFeedback.trim(), "", "", null, null, null, null, null);
+        String stripped = Adjudication.parseFeedbackProvenance(rawFeedback).cleanText();
+        if (stripped.isBlank()) {
+            return new ParsedEml("", "", "", null, null, null, null, null);
         }
-        String notes = rawFeedback.substring(0, markerIdx).trim();
-        String jsonPart = rawFeedback.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
+        int markerIdx = stripped.indexOf(Adjudication.EML_METADATA_PREFIX);
+        if (markerIdx < 0) {
+            return new ParsedEml(stripped.trim(), "", "", null, null, null, null, null);
+        }
+        String notes = stripped.substring(0, markerIdx).trim();
+        String jsonPart = stripped.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
         try {
             JsonElement parsed = JsonParser.parseString(jsonPart);
             if (!parsed.isJsonObject()) {

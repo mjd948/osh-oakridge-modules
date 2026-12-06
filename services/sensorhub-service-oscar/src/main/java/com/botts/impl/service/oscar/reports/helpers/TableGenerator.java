@@ -557,19 +557,24 @@ public class TableGenerator {
 
     /**
      * Converts embedded EML_METADATA:{...} JSON payloads inside adjudication feedback into concise,
-     * human-readable key metrics while preserving all operator notes and summary lines intact.
+     * human-readable key metrics while stripping trailing {@code OSCAR_ADJ_META:{...}} provenance
+     * sentinels and preserving all operator notes and summary lines intact.
      */
     public static String formatAdjudicationFeedback(String rawFeedback) {
         if (rawFeedback == null || rawFeedback.isBlank()) {
             return "-";
         }
-        int markerIdx = rawFeedback.indexOf(Adjudication.EML_METADATA_PREFIX);
+        String stripped = Adjudication.parseFeedbackProvenance(rawFeedback).cleanText();
+        if (stripped.isBlank()) {
+            return "-";
+        }
+        int markerIdx = stripped.indexOf(Adjudication.EML_METADATA_PREFIX);
         if (markerIdx < 0) {
-            return rawFeedback.trim();
+            return stripped.trim();
         }
 
-        String humanPrefix = rawFeedback.substring(0, markerIdx).trim();
-        String jsonPart = rawFeedback.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
+        String humanPrefix = stripped.substring(0, markerIdx).trim();
+        String jsonPart = stripped.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
 
         try {
             JsonElement parsed = JsonParser.parseString(jsonPart);
@@ -613,7 +618,7 @@ public class TableGenerator {
             }
             return structuredLine.isEmpty() ? humanPrefix : (humanPrefix + "\n" + structuredLine);
         } catch (Exception ignored) {
-            return humanPrefix.isEmpty() ? rawFeedback.trim() : humanPrefix;
+            return humanPrefix.isEmpty() ? stripped.trim() : humanPrefix;
         }
     }
 

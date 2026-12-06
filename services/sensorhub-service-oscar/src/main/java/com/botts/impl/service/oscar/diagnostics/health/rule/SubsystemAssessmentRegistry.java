@@ -18,6 +18,7 @@ package com.botts.impl.service.oscar.diagnostics.health.rule;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemDiagnosticsConfig;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.DtcCode;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneHourRollup;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthSeasonalSummary;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.MobileHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.advisor.EquipmentProfile;
 
@@ -37,7 +38,7 @@ import java.util.ServiceLoader;
 import java.util.Set;
 
 /**
- * Registry of Layer 1 {@link SubsystemAssessmentRule} plugins combining OSCAR's 19 built-in
+ * Registry of Layer 1 {@link SubsystemAssessmentRule} plugins combining OSCAR's 20 built-in
  * calibrated rules ({@code priority = 100}) with external rules discovered via
  * {@link ServiceLoader}.
  *
@@ -109,7 +110,7 @@ public final class SubsystemAssessmentRegistry {
     }
 
     /**
-     * Builds a registry combining OSCAR's default rules (19 built-in + classpath SPI rules)
+     * Builds a registry combining OSCAR's default rules (20 built-in + classpath SPI rules)
      * with custom runtime-extension {@link SubsystemAssessmentRule} instances, marking those
      * uploaded rules explicitly as {@code builtIn = false}, {@code source = "extension"}.
      */
@@ -437,6 +438,18 @@ public final class SubsystemAssessmentRegistry {
                     ? latest.laneLabel : e.getKey();
             profiles.put(e.getKey(), new EquipmentProfile(
                     family, latest.driverModel, latest.driverModel, "PORTAL_GAMMA", e.getKey(), label));
+        }
+        for (Map.Entry<String, List<LaneMonthSeasonalSummary>> e : ctx.laneMonthlySeasonalSummariesByUid().entrySet()) {
+            if (profiles.containsKey(e.getKey())) continue;
+            List<LaneMonthSeasonalSummary> list = e.getValue();
+            if (list == null || list.isEmpty()) continue;
+            LaneMonthSeasonalSummary latest = list.get(list.size() - 1);
+            String family = (latest.equipmentFamily() != null && !latest.equipmentFamily().isBlank())
+                    ? latest.equipmentFamily() : "GENERIC_RPM";
+            String label = (latest.laneLabel() != null && !latest.laneLabel().isBlank())
+                    ? latest.laneLabel() : e.getKey();
+            profiles.put(e.getKey(), new EquipmentProfile(
+                    family, latest.driverModel(), latest.driverModel(), "PORTAL_GAMMA", e.getKey(), label));
         }
         for (Map.Entry<String, List<MobileHourRollup>> e : ctx.mobileRollupsByUid().entrySet()) {
             List<MobileHourRollup> list = e.getValue();

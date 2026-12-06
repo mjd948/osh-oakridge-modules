@@ -423,6 +423,61 @@ public final class RapiscanDiagnosticAdvisor implements EquipmentDiagnosticAdvis
                         tags
                 ));
             }
+            case DIAG_GAMMA_SEASONAL -> {
+                String path = ctx.stringMetric("triggerPath", "");
+                boolean fanoPath = "YOY_FANO_DEGRADATION".equals(path);
+                boolean driftPath = "YOY_BASELINE_DRIFT".equals(path);
+                boolean growthPath = "SEASONAL_AMPLITUDE_GROWTH".equals(path);
+                List<String> causes = new ArrayList<>();
+                List<String> checks = new ArrayList<>();
+                List<String> tags = new ArrayList<>();
+                if (fanoPath) {
+                    causes.add("Possible aging high-voltage divider, photomultiplier base, or preamplifier thermal noise intensifying during warm afternoon hours year over year");
+                    causes.add("Possible enclosure moisture ingress, connector oxidation, or cabinet cooling degradation elevating 1 Hz count-rate variance under thermal load");
+                    checks.add("Inspect exterior cabinet ventilation, sun-shielding, door gaskets, and bottom cable conduit seals for heat buildup or moisture ingress without opening HV assemblies.");
+                    checks.add("Compare summer midday/afternoon (12:00-16:00 local) 1 Hz Fano trends against quiet pre-dawn (02:00-05:00 local) baselines and peer lanes in the Lane Trends seasonal view.");
+                    checks.add("Coordinate with qualified maintenance or reachback personnel to inspect HV supply/divider stability and PMT signal electronics before warm-season noise triggers Gamma High faults or false alarms.");
+                    tags.add("SEASONAL-FANO-DEGRADATION");
+                    tags.add("HV-NOISE-AND-STABILITY");
+                } else if (driftPath) {
+                    causes.add("Possible gradual year-over-year photomultiplier tube (PMT) gain decay, scintillator yellowing/optical coupling aging, or HV supply drift");
+                    causes.add("Possible permanent local environment or shielding change near this portal pillar compared to peer lanes over the past year");
+                    checks.add("Verify whether new permanent structures, barriers, paving, or recurring parked cargo changed local background around this portal relative to prior years.");
+                    checks.add("Review same-calendar-month quiet pre-dawn (02:00-05:00 local) Year-over-Year baselines and peer-normalized drift in Lane Trends.");
+                    checks.add("Schedule preventive review with qualified maintenance or reachback personnel to evaluate detector gain/HV stability and whether calibration verification is warranted.");
+                    tags.add("YOY-BASELINE-DRIFT");
+                    tags.add("DETECTOR-AGING");
+                } else {
+                    causes.add(growthPath
+                            ? "Possible progressive degradation of cabinet thermal insulation, sun-shielding, ventilation, or PMT/HV temperature compensation widening seasonal swings year over year"
+                            : "Possible elevated detector thermal gain sensitivity (PMT/HV temperature coefficient) or compromised enclosure thermal shielding relative to site peers");
+                    causes.add("Possible deteriorating door seals, blocked ventilation openings, or unshaded direct solar exposure on the portal pillar");
+                    checks.add("Perform an external visual check of cabinet sun-shielding, door gaskets, paint/reflective coating, and ventilation openings for damage or heat-load exposure.");
+                    checks.add("Review the 12-month seasonal baseline profile and Year-over-Year amplitude trend against the site peer median in Lane Trends.");
+                    checks.add("Coordinate with qualified maintenance or reachback personnel to evaluate PMT/HV thermal gain stability before peak summer or winter temperatures erode alarm margin.");
+                    tags.add(growthPath ? "SEASONAL-AMPLITUDE-GROWTH" : "SEASONAL-AMPLITUDE");
+                    tags.add("THERMAL-GAIN-STABILITY");
+                }
+                tags.add("QUALIFIED-TECH-REVIEW");
+                String impact = fanoPath
+                        ? "Rising year-over-year stationary 1 Hz Fano variance during peak afternoon heat signals growing electrical or HV noise that can reduce screening stability and increase nuisance alarms or faults."
+                        : driftPath
+                        ? "Sustained year-over-year quiet pre-dawn baseline drift relative to peer lanes indicates long-term detector aging or environmental shift that can gradually alter detection sensitivity (MDQ)."
+                        : "Excessive or widening annual seasonal gamma background swings indicate heightened thermal sensitivity that can erode detection margin (MDQ) during seasonal temperature extremes.";
+                String reachback = fanoPath
+                        ? "Stationary within-hour 1 Hz peak-window Fano degraded across >=2 matched Year-over-Year calendar months; compare afternoon vs. pre-dawn Fano and individual g1-g4 channels with qualified technicians to isolate thermally stressed HV/PMT hardware."
+                        : driftPath
+                        ? "Same-calendar-month quiet pre-dawn (02:00-05:00 local) comparison removes seasonal environmental cycles; review peer-normalized YoY baseline trend and service history before adjusting HV or discriminator settings."
+                        : "Annual seasonal amplitude or YoY widening diverged from site peers; compare summer/winter peak-to-quiet deltas and cabinet thermal protection with qualified technicians.";
+                yield Optional.of(new AdvisorGuidance(
+                        ADVISOR_ID,
+                        impact,
+                        causes,
+                        checks,
+                        reachback,
+                        tags
+                ));
+            }
             case DIAG_NET_CORRELATED_DROP -> Optional.of(new AdvisorGuidance(
                     ADVISOR_ID,
                     "Intermittent portal communications drops interrupt live screening telemetry and alarm delivery to OSCAR.",

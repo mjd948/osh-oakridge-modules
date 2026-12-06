@@ -739,6 +739,11 @@ public final class SubsystemHealthBackfillWorker {
                     manager.seedBackfilledEvents(monthResult.recentDisconnects, monthResult.recentTampers);
                 }
 
+                // Pre-warm and persist closed-month operational analytics summary for this newly backfilled month
+                if (written > 0 && !monthResult.laneRollups.isEmpty() && !shouldPauseOrStop()) {
+                    manager.warmOperationalAnalyticsMonthQuietly(monthKey);
+                }
+
                 processedMonthOrder.add(monthKey);
                 monthsCompletedThisPass++;
                 evaluatedOnLastMonth = false;
@@ -773,8 +778,13 @@ public final class SubsystemHealthBackfillWorker {
             }
 
             // Always evaluate immediately upon completion when new rollups were produced
-            if (monthsCompletedThisPass > 0 && !evaluatedOnLastMonth) {
-                triggerEvaluationQuietly();
+            if (monthsCompletedThisPass > 0) {
+                if (!evaluatedOnLastMonth) {
+                    triggerEvaluationQuietly();
+                }
+                if (!shouldPauseOrStop()) {
+                    manager.warmOperationalAnalyticsCacheQuietly();
+                }
             }
 
             BackfillStatus doneSnap;
@@ -2152,7 +2162,8 @@ public final class SubsystemHealthBackfillWorker {
                 + "CASE WHEN spd IS NULL OR spd <= 0.0 THEN 0 "
                 + "     WHEN spd > 100.0 THEN 101 "
                 + "     ELSE GREATEST(1, LEAST(100, CAST(round(spd) AS INTEGER))) END AS spd_bin, "
-                + "COUNT(*) AS cnt "
+                + "COUNT(*) AS cnt, "
+                + "COUNT(*) FILTER (WHERE spd > 8.0 AND spd <= 100.0) AS above8_cnt "
                 + "FROM sp GROUP BY datastream_id, hr, spd_bin";
         try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(sql)) {
             while (rs.next()) {
@@ -2160,6 +2171,7 @@ public final class SubsystemHealthBackfillWorker {
                 long hr = rs.getLong(2);
                 int bin = rs.getInt(3);
                 int cnt = rs.getInt(4);
+                int above8Cnt = rs.getInt(5);
                 acc.observationsScanned += cnt;
                 if (sd == null) continue;
                 LaneHourBuilder hb = acc.getOrCreateLaneHour(sd, hr);
@@ -2170,6 +2182,7 @@ public final class SubsystemHealthBackfillWorker {
                 } else if (bin >= 1 && bin <= 100) {
                     hb.speedHistogramKph[bin] += cnt;
                     hb.speedSampleCount += cnt;
+                    hb.speedAbove8KphCount += Math.max(0, above8Cnt);
                 }
             }
         }
@@ -2935,6 +2948,9 @@ public final class SubsystemHealthBackfillWorker {
                             int bin = Math.max(1, Math.min(100, (int) Math.round(spd)));
                             hb.speedHistogramKph[bin]++;
                             hb.speedSampleCount++;
+                            if (spd > 8.0) {
+                                hb.speedAbove8KphCount++;
+                            }
                         }
                     }
                     case "tamper" -> {
@@ -3283,6 +3299,7 @@ public final class SubsystemHealthBackfillWorker {
         int explicitSpeedMissingOrZero;
         int speedMissingOrZero;
         int speedArtifactGt100Count;
+        int speedAbove8KphCount;
         final int[] speedHistogramKph = new int[101];
 
         int tamperTransitionCount;
@@ -3417,6 +3434,7 @@ public final class SubsystemHealthBackfillWorker {
             r.speedSampleCount = speedSampleCount;
             r.speedMissingOrZero = speedMissingOrZero;
             r.speedArtifactGt100Count = speedArtifactGt100Count;
+            r.speedAbove8KphCount = speedAbove8KphCount;
 
             int bestBin = -1;
             int bestCnt = 0;

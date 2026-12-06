@@ -25,11 +25,13 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Cor
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.DisconnectEvent;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.HostHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneHourRollup;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthSeasonalSummary;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.MobileHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.SparklineSeries;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.TamperEvent;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -71,6 +73,8 @@ public final class AssessmentContext {
     private final Set<String> powerLossTamperLanes;
     private final Map<Long, Integer> simultaneousRebootLaneCountByHour;
     private final Double projectedDaysTo85PctDisk;
+    private final Map<String, List<LaneMonthSeasonalSummary>> laneMonthlySeasonalSummariesByUid;
+    private final ZoneId seasonalTimeZone;
     private final Map<String, Map<String, Object>> parsedOverrides;
 
     public AssessmentContext(
@@ -133,6 +137,54 @@ public final class AssessmentContext {
             Map<Long, Integer> simultaneousRebootLaneCountByHour,
             Double projectedDaysTo85PctDisk
     ) {
+        this(
+                laneRollupsByUid,
+                mobileRollupsByUid,
+                hostRollups,
+                disconnectEvents,
+                tamperEvents,
+                peerBaseline,
+                rainfallHoursByLane,
+                correlatedOutageGroups,
+                laneDailyOcc48h,
+                hostSnapshot,
+                upsSnapshot,
+                tlsStatus,
+                config,
+                evaluatedAt,
+                sitePeerMedianGammaFano,
+                occSpeedPeerStats,
+                powerLossTamperLanes,
+                simultaneousRebootLaneCountByHour,
+                projectedDaysTo85PctDisk,
+                Map.of(),
+                ZoneId.systemDefault()
+        );
+    }
+
+    public AssessmentContext(
+            Map<String, List<LaneHourRollup>> laneRollupsByUid,
+            Map<String, List<MobileHourRollup>> mobileRollupsByUid,
+            List<HostHourRollup> hostRollups,
+            List<DisconnectEvent> disconnectEvents,
+            List<TamperEvent> tamperEvents,
+            PeerBaselineResult peerBaseline,
+            Map<String, Set<Long>> rainfallHoursByLane,
+            List<CorrelatedOutageGroup> correlatedOutageGroups,
+            Map<String, Double> laneDailyOcc48h,
+            HostHealthStatus hostSnapshot,
+            UpsStatus upsSnapshot,
+            GatewayTlsStatus tlsStatus,
+            SubsystemDiagnosticsConfig config,
+            Instant evaluatedAt,
+            double sitePeerMedianGammaFano,
+            OccSpeedPeerStats occSpeedPeerStats,
+            Set<String> powerLossTamperLanes,
+            Map<Long, Integer> simultaneousRebootLaneCountByHour,
+            Double projectedDaysTo85PctDisk,
+            Map<String, List<LaneMonthSeasonalSummary>> laneMonthlySeasonalSummariesByUid,
+            ZoneId seasonalTimeZone
+    ) {
         this.laneRollupsByUid = freezeListMap(laneRollupsByUid);
         this.mobileRollupsByUid = freezeListMap(mobileRollupsByUid);
         this.hostRollups = hostRollups != null ? List.copyOf(hostRollups) : List.of();
@@ -158,6 +210,8 @@ public final class AssessmentContext {
                 ? Collections.unmodifiableMap(new LinkedHashMap<>(simultaneousRebootLaneCountByHour))
                 : Map.of();
         this.projectedDaysTo85PctDisk = projectedDaysTo85PctDisk;
+        this.laneMonthlySeasonalSummariesByUid = freezeListMap(laneMonthlySeasonalSummariesByUid);
+        this.seasonalTimeZone = seasonalTimeZone != null ? seasonalTimeZone : ZoneId.systemDefault();
         this.parsedOverrides = this.config.parseRuleParameterOverrides();
     }
 
@@ -247,6 +301,14 @@ public final class AssessmentContext {
 
     public Double projectedDaysTo85PctDisk() {
         return projectedDaysTo85PctDisk;
+    }
+
+    public Map<String, List<LaneMonthSeasonalSummary>> laneMonthlySeasonalSummariesByUid() {
+        return laneMonthlySeasonalSummariesByUid;
+    }
+
+    public ZoneId seasonalTimeZone() {
+        return seasonalTimeZone;
     }
 
     /**

@@ -344,7 +344,9 @@ public final class DiagnosticsExtensionManager {
             if (retired != null) {
                 retired.close();
             }
-            logger.info("Reset predictive diagnostics extension to shipped built-in defaults (19 rules, 6 advisors)");
+            logger.info("Reset predictive diagnostics extension to shipped built-in defaults ({} rules, {} advisors)",
+                    SubsystemAssessmentRegistry.BUILTIN_RULE_IDS.size(),
+                    EquipmentDiagnosticAdvisorRegistry.BUILTIN_ADVISOR_IDS.size());
             return getStatus();
         }
     }
@@ -449,12 +451,19 @@ public final class DiagnosticsExtensionManager {
         }
     }
 
+    private static final String PACK_USAGE_NOTE =
+            "Keep ruleParameterOverrides and disabledRuleIds as deltas (only rules you intentionally customize or disable) "
+                    + "so future OSCAR upgrades inherit new defaults automatically. "
+                    + "The read-only activeRuleCatalog below lists every active rule, its current effective values, and valid [minValue, maxValue] bounds; "
+                    + "it is ignored on upload.";
+
     /**
-     * Generates a ready-to-edit {@code org.oscar.diagnostics-pack} v1 starter template populated
-     * with real built-in rule IDs and exact parameter keys/defaults from
-     * {@link com.botts.impl.service.oscar.diagnostics.health.rule.BuiltinSubsystemAssessmentRules}.
+     * Generates a ready-to-edit {@code org.oscar.diagnostics-pack} v1 starter template with
+     * sample delta overrides plus a read-only {@code activeRuleCatalog} dynamically populated
+     * from all built-in rules in {@link SubsystemAssessmentRegistry}.
      */
     public String buildStarterTemplateJson() {
+        SubsystemAssessmentRegistry defaultRegistry = new SubsystemAssessmentRegistry();
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("schema", SCHEMA);
         doc.put("version", SCHEMA_VERSION);
@@ -462,6 +471,7 @@ public final class DiagnosticsExtensionManager {
         doc.put("packVersion", "1.0.0");
         doc.put("displayName", "Site Predictive Maintenance Rule Pack");
         doc.put("description", "Upgrade-safe OSCAR predictive maintenance threshold overrides and disabled rules. Edit parameter values within each rule's declared bounds and upload via Runtime Extensions -> Predictive Maintenance.");
+        doc.put("usageNote", PACK_USAGE_NOTE);
         doc.put("disabledRuleIds", List.of());
 
         Map<String, Object> overrides = new LinkedHashMap<>();
@@ -487,12 +497,15 @@ public final class DiagnosticsExtensionManager {
         overrides.put("oscar.builtin.controller.config-and-reboot", ctrl);
 
         doc.put("ruleParameterOverrides", overrides);
+        doc.put("activeRuleCatalog", buildActiveRuleCatalog(defaultRegistry, Set.of(), Map.of()));
         return GSON.toJson(doc) + "\n";
     }
 
     /**
      * Exports a valid {@code org.oscar.diagnostics-pack} v1 JSON document reflecting currently
-     * active rule parameter overrides and disabled rules.
+     * active delta rule parameter overrides and disabled rules, paired with a read-only
+     * {@code activeRuleCatalog} covering every active rule (built-in and custom SPI) with its
+     * live enabled state, effective values, defaults, bounds, units, and descriptions.
      */
     public String exportActivePackJson() {
         synchronized (lock) {
@@ -561,10 +574,57 @@ public final class DiagnosticsExtensionManager {
                     ? ext.displayName() : "OSCAR Site Predictive Maintenance Pack");
             doc.put("description", ext != null && !ext.description().isBlank()
                     ? ext.description() : "Exported effective OSCAR predictive maintenance rule parameter overrides and disabled rules.");
+            doc.put("usageNote", PACK_USAGE_NOTE);
             doc.put("disabledRuleIds", new ArrayList<>(disabledOut));
             doc.put("ruleParameterOverrides", overridesOut);
+            doc.put("activeRuleCatalog", buildActiveRuleCatalog(effectiveRegistry, disabledOut, overridesOut));
             return GSON.toJson(doc) + "\n";
         }
+    }
+
+    private static List<Map<String, Object>> buildActiveRuleCatalog(
+            SubsystemAssessmentRegistry registry,
+            Set<String> disabledRuleIds,
+            Map<String, Map<String, Object>> effectiveOverrides
+    ) {
+        Set<String> disabledLower = new LinkedHashSet<>();
+        if (disabledRuleIds != null) {
+            for (String id : disabledRuleIds) {
+                if (id != null && !id.isBlank()) {
+                    disabledLower.add(id.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+
+        List<Map<String, Object>> catalog = new ArrayList<>();
+        for (SubsystemAssessmentRule rule : registry.rules()) {
+            String ruleId = rule.ruleId();
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("ruleId", ruleId);
+            entry.put("targetDtc", rule.targetDtc() != null ? rule.targetDtc().code() : "");
+            entry.put("displayName", rule.displayName());
+            entry.put("description", rule.description());
+            entry.put("source", SubsystemAssessmentRegistry.BUILTIN_RULE_IDS.contains(ruleId) ? "builtin" : "extension");
+            entry.put("enabled", !disabledLower.contains(ruleId.trim().toLowerCase(Locale.ROOT)));
+
+            Map<String, Object> ruleOverrides = effectiveOverrides != null ? effectiveOverrides.get(ruleId) : null;
+            List<Map<String, Object>> params = new ArrayList<>();
+            List<RuleParameterDescriptor> descriptors = rule.parameterDescriptors();
+            if (descriptors != null) {
+                for (RuleParameterDescriptor desc : descriptors) {
+                    if (desc == null) {
+                        continue;
+                    }
+                    Object effVal = (ruleOverrides != null && ruleOverrides.containsKey(desc.name()))
+                            ? ruleOverrides.get(desc.name())
+                            : desc.defaultValue();
+                    params.add(desc.toMap(effVal));
+                }
+            }
+            entry.put("parameters", params);
+            catalog.add(entry);
+        }
+        return catalog;
     }
 
     // =========================================================================

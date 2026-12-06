@@ -24,13 +24,14 @@ import java.util.Locale;
 import java.util.function.BiFunction;
 
 /**
- * Factory and canonical ID constants for OSCAR's 19 built-in calibrated Layer 1
+ * Factory and canonical ID constants for OSCAR's 20 built-in calibrated Layer 1
  * {@link SubsystemAssessmentRule} implementations (all registered at priority {@code 100}).
  */
 public final class BuiltinSubsystemAssessmentRules {
 
     public static final String BUILTIN_PREFIX = "oscar.builtin.";
     public static final String BUILTIN_VERSION = "4.1.0";
+    public static final String SEASONAL_RULE_VERSION = "4.1.3";
 
     public static final String RULE_WEATHER_RAINFALL = "oscar.builtin.weather.rainfall-washout";
     public static final String RULE_GAMMA_DIURNAL = "oscar.builtin.gamma.diurnal-oscillation";
@@ -51,6 +52,7 @@ public final class BuiltinSubsystemAssessmentRules {
     public static final String RULE_HOST_STORAGE_THERMAL = "oscar.builtin.host.storage-thermal-and-tls";
     public static final String RULE_UPS_POWER_QUALITY = "oscar.builtin.ups.power-quality-and-runtime";
     public static final String RULE_CONFIG_OR_REBOOT = "oscar.builtin.controller.config-and-reboot";
+    public static final String RULE_GAMMA_SEASONAL = "oscar.builtin.gamma.seasonal-and-yoy";
 
     private BuiltinSubsystemAssessmentRules() {
     }
@@ -452,6 +454,36 @@ public final class BuiltinSubsystemAssessmentRules {
                                         "Isolated lane reboots in 7d escalating severity to MAINTENANCE")
                         ),
                         (ctx, r) -> SubsystemHealthEvaluator.evaluateConfigOrRebootRule(ctx, r.ruleId(), r.version())
+                ),
+                builtin(
+                        RULE_GAMMA_SEASONAL,
+                        SEASONAL_RULE_VERSION,
+                        "Seasonal & Year-over-Year Gamma Detector Stability",
+                        "Evaluates multi-year same-calendar-month quiet pre-dawn baseline drift, excessive or widening annual seasonal gamma amplitude, and Year-over-Year stationary within-hour 1 Hz peak-window Fano noise degradation with peer normalization.",
+                        DtcCode.DIAG_GAMMA_SEASONAL,
+                        List.of("*"),
+                        BuiltinSubsystemAssessmentRules::isPortalOrAny,
+                        List.of(
+                                RuleParameterDescriptor.ofDouble(
+                                        "yoyBaselineDriftThresholdPct", 10.0, 4.0, 40.0, "%",
+                                        "Same-calendar-month Year-over-Year quiet pre-dawn gamma baseline drift percentage triggering advisory review"),
+                                RuleParameterDescriptor.ofDouble(
+                                        "seasonalAmplitudeThresholdPct", 25.0, 8.0, 80.0, "%",
+                                        "Annual seasonal gamma background peak-to-trough amplitude (% of annual median) triggering thermal stability review"),
+                                RuleParameterDescriptor.ofDouble(
+                                        "seasonalGrowthThresholdPct", 8.0, 3.0, 30.0, "%",
+                                        "Year-over-Year widening of annual seasonal gamma amplitude (percentage points) above peer change triggering review"),
+                                RuleParameterDescriptor.ofDouble(
+                                        "yoyFanoDeltaThreshold", 0.40, 0.15, 2.0, "ratio",
+                                        "Minimum Year-over-Year increase in stationary within-hour 1 Hz peak-window gamma Fano ratio across matched months"),
+                                RuleParameterDescriptor.ofDouble(
+                                        "yoyFanoAbsoluteFloor", 1.60, 1.20, 5.0, "ratio",
+                                        "Minimum latest stationary within-hour 1 Hz peak-window gamma Fano ratio floor required alongside YoY delta"),
+                                RuleParameterDescriptor.ofInt(
+                                        "minMonthsForSeasonal", 9, 6, 12, "months",
+                                        "Minimum clean calendar months within a 12-month window required before evaluating seasonal amplitude")
+                        ),
+                        (ctx, r) -> SubsystemHealthEvaluator.evaluateGammaSeasonalRule(ctx, r.ruleId(), r.version())
                 )
         );
     }
@@ -473,6 +505,30 @@ public final class BuiltinSubsystemAssessmentRules {
             List<RuleParameterDescriptor> params,
             BiFunction<AssessmentContext, SubsystemAssessmentRule, List<TriggeredAssessment>> evaluator
     ) {
+        return builtin(
+                ruleId,
+                BUILTIN_VERSION,
+                displayName,
+                description,
+                targetDtc,
+                supportedFamilies,
+                supportsPredicate,
+                params,
+                evaluator
+        );
+    }
+
+    private static SubsystemAssessmentRule builtin(
+            String ruleId,
+            String version,
+            String displayName,
+            String description,
+            DtcCode targetDtc,
+            List<String> supportedFamilies,
+            java.util.function.Predicate<EquipmentProfile> supportsPredicate,
+            List<RuleParameterDescriptor> params,
+            BiFunction<AssessmentContext, SubsystemAssessmentRule, List<TriggeredAssessment>> evaluator
+    ) {
         return new SubsystemAssessmentRule() {
             @Override
             public String ruleId() {
@@ -481,7 +537,7 @@ public final class BuiltinSubsystemAssessmentRules {
 
             @Override
             public String version() {
-                return BUILTIN_VERSION;
+                return version;
             }
 
             @Override

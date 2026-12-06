@@ -236,8 +236,46 @@ public final class ReportDataAggregator {
             Double emlThreatProbPct,
             Integer emlVehicleClass,
             Double emlVehicleLengthMeters,
-            List<String> filePaths
-    ) {}
+            List<String> filePaths,
+            String submissionMode,
+            String bulkBatchId,
+            Integer bulkBatchSize,
+            Double dwellSec
+    ) {
+        public AdjudicationDetailRecord(
+                String laneUid,
+                int sequenceNumber,
+                String timeUtcIso,
+                String timeUtcDisplay,
+                String username,
+                int adjudicationCode,
+                String dispositionLabel,
+                String dispositionGroup,
+                List<String> isotopes,
+                String secondaryInspectionStatus,
+                String vehicleId,
+                String occupancyObsId,
+                String operatorFeedback,
+                String formattedSummary,
+                String emlDecision,
+                String emlSourceType,
+                Double emlNormProbPct,
+                Double emlNonEmittingProbPct,
+                Double emlThreatProbPct,
+                Integer emlVehicleClass,
+                Double emlVehicleLengthMeters,
+                List<String> filePaths
+        ) {
+            this(
+                    laneUid, sequenceNumber, timeUtcIso, timeUtcDisplay, username,
+                    adjudicationCode, dispositionLabel, dispositionGroup, isotopes,
+                    secondaryInspectionStatus, vehicleId, occupancyObsId, operatorFeedback,
+                    formattedSummary, emlDecision, emlSourceType, emlNormProbPct,
+                    emlNonEmittingProbPct, emlThreatProbPct, emlVehicleClass,
+                    emlVehicleLengthMeters, filePaths, "", "", null, null
+            );
+        }
+    }
 
     public record AdjudicationLaneSummary(
             String laneUid,
@@ -1238,7 +1276,10 @@ public final class ReportDataAggregator {
                                     : "";
 
                             int currentSeq = seq++;
-                            ParsedEmlFeedback parsedEml = parseEmlFeedback(feedback);
+                            Adjudication.ParsedFeedback parsedProv = Adjudication.parseFeedbackProvenance(feedback);
+                            Adjudication.SubmissionMode effectiveMode = Adjudication.resolveEffectiveSubmissionMode(
+                                    parsedProv.provenance(), code, username);
+                            ParsedEmlFeedback parsedEml = parseEmlFeedback(parsedProv.cleanText());
                             parsedRecord = new AdjudicationDetailRecord(
                                     laneUid,
                                     currentSeq,
@@ -1253,7 +1294,7 @@ public final class ReportDataAggregator {
                                     vehicleId.isEmpty() ? "-" : vehicleId,
                                     occupancyObsId.isEmpty() ? "-" : occupancyObsId,
                                     parsedEml.operatorNotes(),
-                                    TableGenerator.formatAdjudicationFeedback(feedback),
+                                    TableGenerator.formatAdjudicationFeedback(parsedProv.cleanText()),
                                     parsedEml.emlDecision(),
                                     parsedEml.emlSourceType(),
                                     parsedEml.normProbPct(),
@@ -1261,7 +1302,11 @@ public final class ReportDataAggregator {
                                     parsedEml.threatProbPct(),
                                     parsedEml.vehicleClass(),
                                     parsedEml.vehicleLengthMeters(),
-                                    List.copyOf(filePaths)
+                                    List.copyOf(filePaths),
+                                    effectiveMode.name(),
+                                    parsedProv.provenance().batchId() != null ? parsedProv.provenance().batchId() : "",
+                                    parsedProv.provenance().batchSize(),
+                                    parsedProv.provenance().dwellSec()
                             );
                         }
                     } catch (RuntimeException ignored) {
@@ -1345,7 +1390,14 @@ public final class ReportDataAggregator {
         row.put("#", String.valueOf(rec.sequenceNumber()));
         row.put("Time (UTC)", rec.timeUtcDisplay());
         row.put("Username", rec.username());
-        row.put("Feedback", rec.formattedSummary());
+        String displayFeedback = rec.formattedSummary();
+        String provTag = formatProvenanceTag(rec);
+        if (!provTag.isEmpty()) {
+            displayFeedback = (displayFeedback == null || displayFeedback.isBlank() || "-".equals(displayFeedback))
+                    ? provTag
+                    : (displayFeedback + "\n" + provTag);
+        }
+        row.put("Feedback", displayFeedback);
         row.put("Adjudication Code", rec.dispositionLabel());
         row.put("Isotope Count", String.valueOf(isotopes.size()));
         row.put("Isotopes", formattedIsotopes);
@@ -1354,7 +1406,36 @@ public final class ReportDataAggregator {
         row.put("File Paths", formattedFiles);
         row.put("Occupancy Obs ID", rec.occupancyObsId());
         row.put("Vehicle ID", rec.vehicleId());
+        row.put("Submission Mode", rec.submissionMode() != null ? rec.submissionMode() : "");
+        row.put("Bulk Batch", formatBulkBatchLabel(rec));
         return row;
+    }
+
+    public static String formatBulkBatchLabel(AdjudicationDetailRecord rec) {
+        if (rec == null || rec.bulkBatchId() == null || rec.bulkBatchId().isBlank()) {
+            return "";
+        }
+        if (rec.bulkBatchSize() != null && rec.bulkBatchSize() > 0) {
+            return rec.bulkBatchId() + " (" + rec.bulkBatchSize() + ")";
+        }
+        return rec.bulkBatchId();
+    }
+
+    private static String formatProvenanceTag(AdjudicationDetailRecord rec) {
+        if (rec == null || rec.submissionMode() == null || rec.submissionMode().isBlank()) {
+            return "";
+        }
+        String mode = rec.submissionMode();
+        if (Adjudication.SubmissionMode.LEGACY_UNCLASSIFIED.name().equals(mode)
+                || Adjudication.SubmissionMode.EML_AUTO.name().equals(mode)
+                || Adjudication.SubmissionMode.EXT_OCC_AUTO.name().equals(mode)) {
+            return "";
+        }
+        String batch = formatBulkBatchLabel(rec);
+        if (!batch.isEmpty()) {
+            return "[" + mode + " · Batch " + batch + "]";
+        }
+        return "[" + mode + "]";
     }
 
     /**
@@ -1471,11 +1552,12 @@ public final class ReportDataAggregator {
         if (rawFeedback == null || rawFeedback.isEmpty()) {
             return "";
         }
-        int markerIdx = rawFeedback.indexOf(Adjudication.EML_METADATA_PREFIX);
+        String stripped = Adjudication.parseFeedbackProvenance(rawFeedback).cleanText();
+        int markerIdx = stripped.indexOf(Adjudication.EML_METADATA_PREFIX);
         if (markerIdx < 0) {
             return "";
         }
-        String jsonPart = rawFeedback.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
+        String jsonPart = stripped.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
         try {
             JsonElement parsed = JsonParser.parseString(jsonPart);
             if (!parsed.isJsonObject()) {
@@ -1502,12 +1584,16 @@ public final class ReportDataAggregator {
         if (rawFeedback == null || rawFeedback.isBlank()) {
             return new ParsedEmlFeedback("", "", "", null, null, null, null, null);
         }
-        int markerIdx = rawFeedback.indexOf(Adjudication.EML_METADATA_PREFIX);
-        if (markerIdx < 0) {
-            return new ParsedEmlFeedback(rawFeedback.trim(), "", "", null, null, null, null, null);
+        String stripped = Adjudication.parseFeedbackProvenance(rawFeedback).cleanText();
+        if (stripped.isBlank()) {
+            return new ParsedEmlFeedback("", "", "", null, null, null, null, null);
         }
-        String notes = rawFeedback.substring(0, markerIdx).trim();
-        String jsonPart = rawFeedback.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
+        int markerIdx = stripped.indexOf(Adjudication.EML_METADATA_PREFIX);
+        if (markerIdx < 0) {
+            return new ParsedEmlFeedback(stripped.trim(), "", "", null, null, null, null, null);
+        }
+        String notes = stripped.substring(0, markerIdx).trim();
+        String jsonPart = stripped.substring(markerIdx + Adjudication.EML_METADATA_PREFIX.length()).trim();
         try {
             JsonElement parsed = JsonParser.parseString(jsonPart);
             if (!parsed.isJsonObject()) {

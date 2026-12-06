@@ -183,7 +183,7 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertEquals("nosniff", rulesResp.headers.get("X-Content-Type-Options"));
         JsonObject rulesJson = JsonParser.parseString(rulesResp.bodyUtf8()).getAsJsonObject();
         assertTrue(rulesJson.has("generatedAt"));
-        assertTrue(rulesJson.getAsJsonArray("rules").size() >= 19);
+        assertTrue(rulesJson.getAsJsonArray("rules").size() >= 20);
         JsonObject firstRule = rulesJson.getAsJsonArray("rules").get(0).getAsJsonObject();
         assertTrue(firstRule.has("ruleId"));
         assertTrue(firstRule.has("version"));
@@ -298,6 +298,7 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertTrue(csv.contains("DIAG-GAMMA-DIURNAL"));
         assertTrue(csv.contains("LANE_SUMMARY"));
         assertTrue(csv.contains("SERVICE_ANNOTATION"));
+        assertTrue(csv.contains("POST_MAINTENANCE_VERIFICATION"));
 
         // 3. JSON
         ByteArrayOutputStream jsonOut = new ByteArrayOutputStream();
@@ -306,8 +307,9 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertEquals("SUBSYSTEM_HEALTH", reportJson.get("reportType").getAsString());
         assertTrue(reportJson.getAsJsonArray("indicators").size() >= 1);
         assertTrue(reportJson.getAsJsonArray("laneSummaries").size() >= 1);
+        assertTrue(reportJson.has("postMaintenanceVerifications"));
 
-        // 4. XLSX (valid OpenXML zip with 5 worksheets)
+        // 4. XLSX (valid OpenXML zip with 6 worksheets including Post-Maintenance Verification)
         ByteArrayOutputStream xlsxOut = new ByteArrayOutputStream();
         new SubsystemHealthReport(xlsxOut, start, now, null, ReportFormat.XLSX, null, mgr).generate();
         int sheetCount = 0;
@@ -319,7 +321,7 @@ public class SubsystemHealthApiReportAndPrivacyTest {
                 }
             }
         }
-        assertEquals(5, sheetCount);
+        assertEquals(6, sheetCount);
     }
 
     @Test
@@ -410,8 +412,8 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertTrue(snap.containsKey("rules"));
         @SuppressWarnings("unchecked")
         Map<String, Object> rulesSummary = (Map<String, Object>) snap.get("rules");
-        assertEquals(19, rulesSummary.get("totalRegistered"));
-        assertEquals(19, rulesSummary.get("enabledCount"));
+        assertEquals(20, rulesSummary.get("totalRegistered"));
+        assertEquals(20, rulesSummary.get("enabledCount"));
         assertEquals(Boolean.TRUE, rulesSummary.get("parameterOverridesValid"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> active = (List<Map<String, Object>>) snap.get("activeIndicators");

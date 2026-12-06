@@ -86,6 +86,35 @@ public final class AspectDiagnosticAdvisor implements EquipmentDiagnosticAdvisor
                     "Review Modbus-TCP / RS-485 link error counters alongside lane disconnect timestamps to isolate shared network faults from bus termination or adapter issues.",
                     List.of("SHARED-NETWORK-FABRIC", "PORTAL-COMMS", "QUALIFIED-TECH-REVIEW")
             ));
+            case DIAG_GAMMA_SEASONAL -> {
+                String path = ctx.stringMetric("triggerPath", "");
+                boolean fanoPath = "YOY_FANO_DEGRADATION".equals(path);
+                boolean driftPath = "YOY_BASELINE_DRIFT".equals(path);
+                String impact = fanoPath
+                        ? "Rising year-over-year afternoon 1 Hz gamma count-rate variance may indicate thermally stressed Yantar BDS-G detector or HV electronics degrading screening stability."
+                        : driftPath
+                        ? "Multi-year quiet pre-dawn baseline drift relative to peer portals indicates gradual Yantar detector gain/efficiency aging or persistent environmental shielding change."
+                        : "Excessive or widening annual seasonal gamma swings relative to peers indicate heightened cabinet thermal sensitivity on this Yantar portal.";
+                yield Optional.of(new AdvisorGuidance(
+                        ADVISOR_ID,
+                        impact,
+                        List.of(
+                                fanoPath
+                                        ? "Possible thermally induced BDS-G HV/preamplifier noise, moisture ingress, or degraded protective grounding during warm-season peak hours"
+                                        : driftPath
+                                        ? "Possible gradual PMT/scintillator aging, BDS-G gain drift, or permanent local shielding change around the portal"
+                                        : "Possible degraded cabinet thermal insulation, door seals, sun-shielding, or BDS-G thermal gain stability",
+                                "Possible control-panel discriminator (PVC-01M VAR/BCGR) or detector plateau shift over multi-year operation"
+                        ),
+                        List.of(
+                                "Inspect external cabinet sun-shielding, door gaskets, cable entries, and surrounding portal environment for heat exposure, moisture, or permanent structural changes.",
+                                "Review the Lane Trends Seasonal & Year-over-Year comparison (pre-dawn 02:00-05:00 vs. peak 12:00-16:00 local) alongside peer portals.",
+                                "Coordinate with qualified maintenance or reachback personnel to inspect BDS-G amplitude spectra, HV plateau stability, and PVC-01M parameters before adjusting electronics."
+                        ),
+                        "Compare same-calendar-month YoY quiet pre-dawn baselines, seasonal amplitude, and afternoon 1 Hz Fano trends against peer Yantar portals; qualified technicians can verify BDS-G detector response, thermal protection, and protective grounding continuity.",
+                        List.of("SEASONAL-YOY-STABILITY", "DETECTOR-STABILITY", "QUALIFIED-TECH-REVIEW")
+                ));
+            }
             case DIAG_GAMMA_DIURNAL, DIAG_GAMMA_DRIFT, DIAG_GAMMA_ALIGNMENT, DIAG_GAMMA_HV_SHORT,
                  DIAG_GAMMA_HIGH_REPEAT, DIAG_NEUTRON_CORONA, DIAG_NEUTRON_DRIFT -> Optional.of(new AdvisorGuidance(
                     ADVISOR_ID,

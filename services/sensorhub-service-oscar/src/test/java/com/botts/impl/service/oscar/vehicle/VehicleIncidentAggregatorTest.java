@@ -90,6 +90,157 @@ public class VehicleIncidentAggregatorTest {
             int maxRows
     ) {}
 
+    private record FieldScopedPushdownInvocation(
+            CommandStatusFilter filter,
+            String jsonFieldName,
+            String normalizedAlnumToken,
+            boolean orderedNewestFirst,
+            int maxRows
+    ) {}
+
+    /**
+     * Simulates upgraded {@code PostgisCommandStatusStore} exposing BOTH field-scoped
+     * {@code selectEntriesMatchingNormalizedJsonField} and legacy
+     * {@code selectEntriesMatchingResultText} pushdown methods, enforcing newest-first ordering
+     * and {@code maxRows}, while failing loudly on {@code isEmpty()} / {@code getNumRecords()}.
+     */
+    public static final class FieldScopedPushdownCommandStatusStore extends EmptyCommandStatusStore {
+        final Map<BigId, ICommandStatus> statuses = new LinkedHashMap<>();
+        final List<FieldScopedPushdownInvocation> fieldScopedInvocations = new ArrayList<>();
+        final List<PushdownInvocation> resultTextInvocations = new ArrayList<>();
+        final List<CommandStatusFilter> fallbackSelectFilters = new ArrayList<>();
+        final List<AtomicBoolean> fieldScopedStreamClosedFlags = new ArrayList<>();
+        final List<AtomicBoolean> resultTextStreamClosedFlags = new ArrayList<>();
+        boolean throwOnFieldScopedPushdown = false;
+        boolean throwOnResultTextPushdown = false;
+        boolean throwOnSelectEntries = false;
+
+        public Stream<Map.Entry<BigId, ICommandStatus>> selectEntriesMatchingNormalizedJsonField(
+                CommandStatusFilter filter,
+                String jsonFieldName,
+                String normalizedAlnumToken,
+                boolean orderedNewestFirst,
+                int maxRows
+        ) {
+            fieldScopedInvocations.add(new FieldScopedPushdownInvocation(
+                    filter, jsonFieldName, normalizedAlnumToken, orderedNewestFirst, maxRows));
+            if (throwOnFieldScopedPushdown) {
+                throw new IllegalStateException("Simulated field-scoped pushdown failure");
+            }
+            AtomicBoolean closed = new AtomicBoolean(false);
+            fieldScopedStreamClosedFlags.add(closed);
+            var comparator = java.util.Comparator.<Map.Entry<BigId, ICommandStatus>, Instant>comparing(
+                    e -> e.getValue().getReportTime() != null ? e.getValue().getReportTime() : Instant.EPOCH);
+            if (orderedNewestFirst) {
+                comparator = comparator.reversed();
+            }
+            Stream<Map.Entry<BigId, ICommandStatus>> s = filterByTime(filter).stream()
+                    .filter(e -> matchesNormalizedVehicleIdField(e.getValue(), jsonFieldName, normalizedAlnumToken))
+                    .sorted(comparator);
+            if (maxRows > 0) {
+                s = s.limit(maxRows);
+            }
+            return s.toList().stream().onClose(() -> closed.set(true));
+        }
+
+        public Stream<Map.Entry<BigId, ICommandStatus>> selectEntriesMatchingResultText(
+                CommandStatusFilter filter,
+                String normalizedAlnumToken,
+                boolean orderedNewestFirst,
+                int maxRows
+        ) {
+            resultTextInvocations.add(new PushdownInvocation(filter, normalizedAlnumToken, orderedNewestFirst, maxRows));
+            if (throwOnResultTextPushdown) {
+                throw new IllegalStateException("Simulated result-text pushdown failure");
+            }
+            AtomicBoolean closed = new AtomicBoolean(false);
+            resultTextStreamClosedFlags.add(closed);
+            var comparator = java.util.Comparator.<Map.Entry<BigId, ICommandStatus>, Instant>comparing(
+                    e -> e.getValue().getReportTime() != null ? e.getValue().getReportTime() : Instant.EPOCH);
+            if (orderedNewestFirst) {
+                comparator = comparator.reversed();
+            }
+            Stream<Map.Entry<BigId, ICommandStatus>> s = filterByTime(filter).stream()
+                    .filter(e -> PushdownCapableCommandStatusStore.matchesSupersetResultText(e.getValue(), normalizedAlnumToken))
+                    .sorted(comparator);
+            if (maxRows > 0) {
+                s = s.limit(maxRows);
+            }
+            return s.toList().stream().onClose(() -> closed.set(true));
+        }
+
+        @Override
+        public Stream<Map.Entry<BigId, ICommandStatus>> selectEntries(
+                CommandStatusFilter filter,
+                Set<CommandStatusField> fields
+        ) {
+            fallbackSelectFilters.add(filter);
+            if (throwOnSelectEntries) {
+                throw new IllegalStateException("Simulated hot-cache warmup failure");
+            }
+            return filterByTime(filter).stream();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            throw new AssertionError("PostGIS-like store must never have isEmpty() called");
+        }
+
+        @Override
+        public long getNumRecords() {
+            throw new AssertionError("PostGIS-like store must never have getNumRecords() called");
+        }
+
+        private List<Map.Entry<BigId, ICommandStatus>> filterByTime(CommandStatusFilter filter) {
+            var reportTime = filter != null ? filter.getReportTime() : null;
+            List<Map.Entry<BigId, ICommandStatus>> out = new ArrayList<>();
+            for (Map.Entry<BigId, ICommandStatus> entry : statuses.entrySet()) {
+                Instant rt = entry.getValue().getReportTime();
+                if (reportTime != null && rt != null) {
+                    if (reportTime.getMin() != null && rt.isBefore(reportTime.getMin())) {
+                        continue;
+                    }
+                    if (reportTime.getMax() != null && rt.isAfter(reportTime.getMax())) {
+                        continue;
+                    }
+                }
+                out.add(entry);
+            }
+            return out;
+        }
+
+        private static boolean matchesNormalizedVehicleIdField(
+                ICommandStatus status,
+                String jsonFieldName,
+                String token
+        ) {
+            if (!"vehicleId".equals(jsonFieldName)
+                    || status == null
+                    || status.getResult() == null
+                    || status.getResult().getInlineRecords() == null) {
+                return false;
+            }
+            for (DataBlock block : status.getResult().getInlineRecords()) {
+                if (block == null) {
+                    continue;
+                }
+                try {
+                    int isotopeCount = Math.max(0, block.getIntValue(3));
+                    int fileCountIdx = 5 + isotopeCount;
+                    int fileCount = Math.max(0, block.getIntValue(fileCountIdx));
+                    int occIdx = fileCountIdx + 1 + fileCount;
+                    String vehicleId = block.getStringValue(occIdx + 1);
+                    String norm = VehicleIncidentAggregator.normalizeVehicleId(vehicleId);
+                    if (!norm.isEmpty() && norm.contains(token)) {
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return false;
+        }
+    }
+
     /**
      * Simulates {@code PostgisCommandStatusStore} exposing the reflective
      * {@code selectEntriesMatchingResultText} pushdown fast path, while failing loudly if any
@@ -463,6 +614,217 @@ public class VehicleIncidentAggregatorTest {
         assertTrue(fx.pushdownStore.pushdownStreamClosedFlags.get(0).get());
     }
 
+    @Test
+    public void fieldScopedNormalizedJsonPushdownPreferredOverResultTextForPositiveModes() throws Exception {
+        FieldScopedPushdownCommandStatusStore fieldStore = new FieldScopedPushdownCommandStatusStore();
+        PreHotFixture fx = new PreHotFixture(fieldStore);
+
+        Instant yr7 = Instant.now().minusSeconds(86_400L * 2555L);
+        fx.addPreHotPass("obs-olu-1", "OLU0 123456-7", yr7);
+        fx.addPreHotPass("obs-olu-mid", "XOLU0 999999-1", yr7.plusSeconds(120));
+        // Feedback mentions "OLU0" while vehicleId is unrelated -> field-scoped pushdown ignores it
+        fx.addPreHotPassWithFeedback("obs-false-pos", "HLXU 888888-0", "Note: OLU0 false positive in feedback", yr7.plusSeconds(240));
+
+        // 1. EQUALS prefers selectEntriesMatchingNormalizedJsonField("vehicleId", token, true, 0)
+        //    with ZERO calls to selectEntriesMatchingResultText
+        VehicleIncidentAggregator.LocalPassSelection eqRes = VehicleIncidentAggregator.collectLocalNodePasses(
+                fx.module,
+                fx.db,
+                "node-1",
+                "Node 1",
+                spec("olu0-1234567", VehicleIncidentAggregator.MatchMode.EQUALS),
+                Instant.EPOCH,
+                Instant.now(),
+                200);
+        assertEquals(1, eqRes.passes().size());
+        assertEquals(0, eqRes.preTruncatedCount());
+        assertEquals("obs-olu-1", eqRes.passes().get(0).occupancyObsId());
+        assertEquals("EQUALS must prefer selectEntriesMatchingNormalizedJsonField",
+                1, fieldStore.fieldScopedInvocations.size());
+        assertEquals("EQUALS must make 0 calls to legacy selectEntriesMatchingResultText",
+                0, fieldStore.resultTextInvocations.size());
+        FieldScopedPushdownInvocation eqCall = fieldStore.fieldScopedInvocations.get(0);
+        assertEquals("vehicleId", eqCall.jsonFieldName());
+        assertEquals("OLU01234567", eqCall.normalizedAlnumToken());
+        assertTrue(eqCall.orderedNewestFirst());
+        assertEquals("EQUALS must pass maxRows=0", 0, eqCall.maxRows());
+        assertTrue(fieldStore.fieldScopedStreamClosedFlags.get(0).get());
+
+        // 2. CONTAINS prefers selectEntriesMatchingNormalizedJsonField with bounded maxRows = adjMaxRows + 1
+        //    and preserves exact totalMatched when total matches < adjMaxRows
+        int callsBeforeContains = fieldStore.fieldScopedInvocations.size();
+        int expectedCapForLimit1 = VehicleIncidentAggregator.computeNonEmptyAdjudicationRowCap(1);
+        VehicleIncidentAggregator.LocalPassSelection containsRes = VehicleIncidentAggregator.collectLocalNodePasses(
+                fx.module,
+                fx.db,
+                "node-1",
+                "Node 1",
+                spec("OLU0", VehicleIncidentAggregator.MatchMode.CONTAINS),
+                Instant.EPOCH,
+                Instant.now(),
+                1);
+        assertEquals(1, containsRes.passes().size());
+        assertEquals("Exact preTruncatedCount preserved when total matches (2) < adjMaxRows",
+                1, containsRes.preTruncatedCount());
+        assertEquals("obs-olu-mid", containsRes.passes().get(0).occupancyObsId());
+        assertEquals(callsBeforeContains + 1, fieldStore.fieldScopedInvocations.size());
+        assertEquals(0, fieldStore.resultTextInvocations.size());
+        FieldScopedPushdownInvocation containsCall = fieldStore.fieldScopedInvocations.get(callsBeforeContains);
+        assertEquals("vehicleId", containsCall.jsonFieldName());
+        assertEquals("OLU0", containsCall.normalizedAlnumToken());
+        assertTrue(containsCall.orderedNewestFirst());
+        assertEquals(expectedCapForLimit1 + 1, containsCall.maxRows());
+        assertTrue(fieldStore.fieldScopedStreamClosedFlags.get(callsBeforeContains).get());
+
+        // 3. STARTS_WITH prefers selectEntriesMatchingNormalizedJsonField with bounded maxRows = adjMaxRows + 1
+        //    and filters out substring-only match in Java
+        int callsBeforeSw = fieldStore.fieldScopedInvocations.size();
+        int expectedCapForLimit200 = VehicleIncidentAggregator.computeNonEmptyAdjudicationRowCap(200);
+        VehicleIncidentAggregator.LocalPassSelection swRes = VehicleIncidentAggregator.collectLocalNodePasses(
+                fx.module,
+                fx.db,
+                "node-1",
+                "Node 1",
+                spec("OLU0", VehicleIncidentAggregator.MatchMode.STARTS_WITH),
+                Instant.EPOCH,
+                Instant.now(),
+                200);
+        assertEquals(1, swRes.passes().size());
+        assertEquals(0, swRes.preTruncatedCount());
+        assertEquals("obs-olu-1", swRes.passes().get(0).occupancyObsId());
+        assertEquals(callsBeforeSw + 1, fieldStore.fieldScopedInvocations.size());
+        assertEquals(0, fieldStore.resultTextInvocations.size());
+        FieldScopedPushdownInvocation swCall = fieldStore.fieldScopedInvocations.get(callsBeforeSw);
+        assertEquals("vehicleId", swCall.jsonFieldName());
+        assertEquals("OLU0", swCall.normalizedAlnumToken());
+        assertTrue(swCall.orderedNewestFirst());
+        assertEquals(expectedCapForLimit200 + 1, swCall.maxRows());
+        assertTrue(fieldStore.fieldScopedStreamClosedFlags.get(callsBeforeSw).get());
+
+        // 4. NOT_EQUALS skips both pushdown methods and falls back to selectEntries
+        int callsBeforeNeq = fieldStore.fieldScopedInvocations.size();
+        int fallbacksBeforeNeq = fieldStore.fallbackSelectFilters.size();
+        VehicleIncidentAggregator.LocalPassSelection neqRes = VehicleIncidentAggregator.collectLocalNodePasses(
+                fx.module,
+                fx.db,
+                "node-1",
+                "Node 1",
+                spec("OLU01234567", VehicleIncidentAggregator.MatchMode.NOT_EQUALS),
+                Instant.EPOCH,
+                Instant.now(),
+                200);
+        assertEquals(2, neqRes.passes().size());
+        assertEquals(callsBeforeNeq, fieldStore.fieldScopedInvocations.size());
+        assertEquals(0, fieldStore.resultTextInvocations.size());
+        assertTrue(fieldStore.fallbackSelectFilters.size() > fallbacksBeforeNeq);
+    }
+
+    @Test
+    public void federatedNormalizedJsonFieldPushdownMergesNewestFirstAndFallsBackToResultTextWhenMissingOrFailing()
+            throws Exception {
+        FieldScopedPushdownCommandStatusStore storeA = new FieldScopedPushdownCommandStatusStore();
+        FieldScopedPushdownCommandStatusStore storeB = new FieldScopedPushdownCommandStatusStore();
+        Instant yr4 = Instant.now().minusSeconds(86_400L * 1460L);
+
+        storeA.statuses.put(BigId.fromLong(3, 1L),
+                buildAdjudicationStatus(BigId.fromLong(3, 101L), "obs-a-old", "OLU0 000001-1", yr4));
+        storeA.statuses.put(BigId.fromLong(3, 2L),
+                buildAdjudicationStatus(BigId.fromLong(3, 102L), "obs-a-new", "OLU0 000002-2", yr4.plusSeconds(300)));
+        storeB.statuses.put(BigId.fromLong(4, 1L),
+                buildAdjudicationStatus(BigId.fromLong(4, 201L), "obs-b-mid", "OLU0 000003-3", yr4.plusSeconds(200)));
+        storeB.statuses.put(BigId.fromLong(4, 2L),
+                buildAdjudicationStatus(BigId.fromLong(4, 202L), "obs-b-newest", "OLU0 000004-4", yr4.plusSeconds(400)));
+
+        InMemorySystemStateDatabase emptyMemDb = new InMemorySystemStateDatabase(0);
+        IObsSystemDatabase emptyApiDb = stubObsDb(1, new EmptyCommandStatusStore());
+        IObsSystemDatabase dbA = stubObsDb(3, storeA);
+        IObsSystemDatabase dbB = stubObsDb(4, storeB);
+
+        List<IObsSystemDatabase> registered = List.of(emptyMemDb, emptyApiDb, dbA, dbB);
+        IDatabaseRegistry regBase = mockRegistry(registered, null);
+        FederatedDatabase fedDb = new FederatedDatabase(regBase);
+        IDatabaseRegistry regWithFed = mockRegistry(registered, fedDb);
+
+        CommandStatusFilter filter = new CommandStatusFilter.Builder()
+                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
+                .build();
+
+        assertTrue(VehicleIncidentAggregator.supportsFieldScopedJsonPushdown(fedDb, regWithFed, filter));
+
+        VehicleIncidentAggregator.CommandStatusSelection sel = VehicleIncidentAggregator.selectCommandStatusesForSpec(
+                fedDb, regWithFed, filter, spec("OLU0", VehicleIncidentAggregator.MatchMode.CONTAINS), 3);
+        assertTrue(sel.fieldScopedPushdown());
+        assertTrue(sel.boundedFieldScopedPushdown());
+        assertFalse(sel.resultTextPushdown());
+        assertFalse(sel.boundedNonEmptyPushdown());
+
+        List<ICommandStatus> merged;
+        try (Stream<ICommandStatus> s = sel.stream()) {
+            merged = s.toList();
+        }
+        assertEquals(3, merged.size());
+        assertEquals(yr4.plusSeconds(400), merged.get(0).getReportTime());
+        assertEquals(yr4.plusSeconds(300), merged.get(1).getReportTime());
+        assertEquals(yr4.plusSeconds(200), merged.get(2).getReportTime());
+        assertEquals(1, storeA.fieldScopedInvocations.size());
+        assertEquals(1, storeB.fieldScopedInvocations.size());
+        assertEquals("vehicleId", storeA.fieldScopedInvocations.get(0).jsonFieldName());
+        assertEquals("vehicleId", storeB.fieldScopedInvocations.get(0).jsonFieldName());
+        assertEquals(3, storeA.fieldScopedInvocations.get(0).maxRows());
+        assertEquals(3, storeB.fieldScopedInvocations.get(0).maxRows());
+        assertEquals(0, storeA.resultTextInvocations.size());
+        assertEquals(0, storeB.resultTextInvocations.size());
+        assertTrue(storeA.fieldScopedStreamClosedFlags.get(0).get());
+        assertTrue(storeB.fieldScopedStreamClosedFlags.get(0).get());
+
+        // Runtime failure in selectEntriesMatchingNormalizedJsonField falls back cleanly to
+        // selectEntriesMatchingResultText with maxRows=0 (never truncating result::text on row cap)
+        storeA.throwOnFieldScopedPushdown = true;
+        VehicleIncidentAggregator.CommandStatusSelection fallbackSel =
+                VehicleIncidentAggregator.selectCommandStatusesForSpec(
+                        dbA, null, filter, spec("OLU0", VehicleIncidentAggregator.MatchMode.CONTAINS), 70);
+        assertFalse(fallbackSel.fieldScopedPushdown());
+        assertTrue(fallbackSel.resultTextPushdown());
+        List<ICommandStatus> fallbackRows;
+        try (Stream<ICommandStatus> s = fallbackSel.stream()) {
+            fallbackRows = s.toList();
+        }
+        assertEquals(2, fallbackRows.size());
+        assertEquals(1, storeA.resultTextInvocations.size());
+        assertEquals("Fallback to result::text after field-scoped failure must clear row cap (>1)",
+                0, storeA.resultTextInvocations.get(0).maxRows());
+        assertTrue(storeA.resultTextStreamClosedFlags.get(0).get());
+        storeA.throwOnFieldScopedPushdown = false;
+
+        // Mixed FederatedDatabase (1 field-scoped store + 1 legacy result-text-only store)
+        // falls back cleanly to selectEntriesMatchingResultText across BOTH stores
+        PushdownCapableCommandStatusStore legacyStore = new PushdownCapableCommandStatusStore();
+        legacyStore.statuses.put(BigId.fromLong(5, 1L),
+                buildAdjudicationStatus(BigId.fromLong(5, 301L), "obs-legacy", "OLU0 000005-5", yr4.plusSeconds(500)));
+        List<IObsSystemDatabase> mixedDbs = List.of(dbA, stubObsDb(5, legacyStore));
+        FederatedDatabase mixedFed = new FederatedDatabase(mockRegistry(mixedDbs, null));
+        IDatabaseRegistry mixedReg = mockRegistry(mixedDbs, mixedFed);
+
+        assertFalse("Mixed federated stores where one lacks selectEntriesMatchingNormalizedJsonField must report false",
+                VehicleIncidentAggregator.supportsFieldScopedJsonPushdown(mixedFed, mixedReg, filter));
+        int fieldCallsBeforeMixed = storeA.fieldScopedInvocations.size();
+        int textCallsBeforeMixed = storeA.resultTextInvocations.size();
+        VehicleIncidentAggregator.CommandStatusSelection mixedSel =
+                VehicleIncidentAggregator.selectCommandStatusesForSpec(
+                        mixedFed, mixedReg, filter, spec("OLU0", VehicleIncidentAggregator.MatchMode.CONTAINS), 0);
+        assertFalse(mixedSel.fieldScopedPushdown());
+        assertTrue(mixedSel.resultTextPushdown());
+        List<ICommandStatus> mixedRows;
+        try (Stream<ICommandStatus> s = mixedSel.stream()) {
+            mixedRows = s.toList();
+        }
+        assertEquals(3, mixedRows.size());
+        assertEquals("Mixed federated stores must not invoke field-scoped pushdown partially",
+                fieldCallsBeforeMixed, storeA.fieldScopedInvocations.size());
+        assertEquals(textCallsBeforeMixed + 1, storeA.resultTextInvocations.size());
+        assertEquals(1, legacyStore.pushdownInvocations.size());
+    }
+
     private static VehicleIncidentAggregator.VehicleIncidentSpec spec(
             String rawVehicleId,
             VehicleIncidentAggregator.MatchMode mode
@@ -511,12 +873,22 @@ public class VehicleIncidentAggregatorTest {
             String vehicleId,
             Instant reportTime
     ) throws Exception {
+        return buildAdjudicationStatus(commandId, occupancyObsId, vehicleId, "Verified transit", reportTime);
+    }
+
+    private static ICommandStatus buildAdjudicationStatus(
+            BigId commandId,
+            String occupancyObsId,
+            String vehicleId,
+            String feedback,
+            Instant reportTime
+    ) throws Exception {
         AdjudicationControl adjControl = createTestAdjudicationControl();
         Method createResult = AdjudicationControl.class.getDeclaredMethod(
                 "createResultData", Adjudication.class, String.class);
         createResult.setAccessible(true);
         Adjudication adj = new Adjudication.Builder()
-                .feedback("Verified transit")
+                .feedback(feedback)
                 .adjudicationCode(1)
                 .isotopes(List.of())
                 .secondaryInspectionStatus(Adjudication.SecondaryInspectionStatus.NONE)
@@ -579,6 +951,7 @@ public class VehicleIncidentAggregatorTest {
         final BigId occDsId = BigId.fromLong(1, 20L);
         final BigId cmdStreamId = BigId.fromLong(1, 30L);
         final PushdownCapableCommandStatusStore pushdownStore;
+        final FieldScopedPushdownCommandStatusStore fieldScopedStore;
         final PlainCommandStatusStore plainStore;
         final ICommandStatusStore activeStatusStore;
         final Map<BigId, IObsData> obsById = new LinkedHashMap<>();
@@ -589,9 +962,14 @@ public class VehicleIncidentAggregatorTest {
         long nextSeq = 100L;
 
         PreHotFixture(boolean pushdownEnabled) {
-            this.pushdownStore = pushdownEnabled ? new PushdownCapableCommandStatusStore() : null;
-            this.plainStore = pushdownEnabled ? null : new PlainCommandStatusStore();
-            this.activeStatusStore = pushdownEnabled ? pushdownStore : plainStore;
+            this(pushdownEnabled ? new PushdownCapableCommandStatusStore() : new PlainCommandStatusStore());
+        }
+
+        PreHotFixture(ICommandStatusStore statusStore) {
+            this.pushdownStore = statusStore instanceof PushdownCapableCommandStatusStore ps ? ps : null;
+            this.fieldScopedStore = statusStore instanceof FieldScopedPushdownCommandStatusStore fs ? fs : null;
+            this.plainStore = statusStore instanceof PlainCommandStatusStore pl ? pl : null;
+            this.activeStatusStore = statusStore;
 
             @SuppressWarnings({"rawtypes", "unchecked"})
             DataComponent occStruct = new OccupancyOutput(new SensorSystem()).getRecordDescription();
@@ -735,6 +1113,15 @@ public class VehicleIncidentAggregatorTest {
         }
 
         void addPreHotPass(String encodedObsId, String vehicleId, Instant when) throws Exception {
+            addPreHotPassWithFeedback(encodedObsId, vehicleId, "Verified transit", when);
+        }
+
+        void addPreHotPassWithFeedback(
+                String encodedObsId,
+                String vehicleId,
+                String feedback,
+                Instant when
+        ) throws Exception {
             long seq = nextSeq++;
             BigId obsId = BigId.fromLong(1, seq);
             obsIdByEncoded.put(encodedObsId, obsId);
@@ -758,10 +1145,13 @@ public class VehicleIncidentAggregatorTest {
                     .build());
 
             BigId cmdId = BigId.fromLong(1, 10_000L + seq);
-            ICommandStatus status = buildAdjudicationStatus(cmdId, encodedObsId, vehicleId, when.plusSeconds(20));
+            ICommandStatus status = buildAdjudicationStatus(
+                    cmdId, encodedObsId, vehicleId, feedback, when.plusSeconds(20));
             BigId statusId = BigId.fromLong(1, 20_000L + seq);
             if (pushdownStore != null) {
                 pushdownStore.statuses.put(statusId, status);
+            } else if (fieldScopedStore != null) {
+                fieldScopedStore.statuses.put(statusId, status);
             } else {
                 plainStore.statuses.put(statusId, status);
             }

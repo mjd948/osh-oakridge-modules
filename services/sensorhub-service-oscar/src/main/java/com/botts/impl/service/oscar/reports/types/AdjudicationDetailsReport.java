@@ -338,7 +338,9 @@ public class AdjudicationDetailsReport extends Report {
                                 formatNullableDecimal(rec.emlNormProbPct()),
                                 formatNullableDecimal(rec.emlNonEmittingProbPct()),
                                 formatNullableDecimal(rec.emlThreatProbPct()),
-                                rec.filePaths().isEmpty() ? "" : String.join("; ", rec.filePaths())
+                                rec.filePaths().isEmpty() ? "" : String.join("; ", rec.filePaths()),
+                                rec.submissionMode() != null ? rec.submissionMode() : "",
+                                XlsxWorkbookWriter.guardSpreadsheetFormulaPrefix(ReportDataAggregator.formatBulkBatchLabel(rec))
                         ))
                 );
             }
@@ -456,6 +458,18 @@ public class AdjudicationDetailsReport extends Report {
             jw.value(fp);
         }
         jw.endArray();
+        if (rec.submissionMode() != null && !rec.submissionMode().isBlank()) {
+            jw.name("submissionMode").value(rec.submissionMode());
+        }
+        if (rec.bulkBatchId() != null && !rec.bulkBatchId().isBlank()) {
+            jw.name("bulkBatchId").value(rec.bulkBatchId());
+        }
+        if (rec.bulkBatchSize() != null) {
+            jw.name("bulkBatchSize").value(rec.bulkBatchSize());
+        }
+        if (rec.dwellSec() != null) {
+            jw.name("dwellSec").value(roundTwoDecimals(rec.dwellSec()));
+        }
         jw.endObject();
     }
 
@@ -469,7 +483,7 @@ public class AdjudicationDetailsReport extends Report {
         List<Double> widths = List.of(
                 18.0, 28.0, 10.0, 22.0, 15.0, 14.0, 30.0, 18.0,
                 22.0, 20.0, 16.0, 20.0, 42.0, 15.0, 16.0,
-                16.0, 20.0, 16.0, 32.0
+                16.0, 20.0, 16.0, 32.0, 20.0, 24.0
         );
 
         SummaryAccumulator acc = new SummaryAccumulator();
@@ -485,27 +499,32 @@ public class AdjudicationDetailsReport extends Report {
                                     laneUid,
                                     start,
                                     end,
-                                    rec -> detailSheet.writeRow(List.of(
-                                            CellValue.text(laneName),
-                                            CellValue.text(rec.laneUid()),
-                                            CellValue.integer(rec.sequenceNumber()),
-                                            CellValue.text(rec.timeUtcIso().isEmpty() ? rec.timeUtcDisplay() : rec.timeUtcIso()),
-                                            CellValue.text(rec.username()),
-                                            CellValue.integer(rec.adjudicationCode()),
-                                            CellValue.text(rec.dispositionLabel()),
-                                            CellValue.text(rec.dispositionGroup()),
-                                            CellValue.text(rec.isotopes().isEmpty() ? "None" : String.join(", ", rec.isotopes())),
-                                            CellValue.text(rec.secondaryInspectionStatus()),
-                                            CellValue.text(rec.vehicleId()),
-                                            CellValue.text(rec.occupancyObsId()),
-                                            CellValue.text(rec.formattedSummary()),
-                                            CellValue.text(rec.emlDecision().isEmpty() ? "-" : rec.emlDecision()),
-                                            CellValue.text(rec.emlSourceType().isEmpty() ? "-" : rec.emlSourceType()),
-                                            CellValue.decimal(rec.emlNormProbPct()),
-                                            CellValue.decimal(rec.emlNonEmittingProbPct()),
-                                            CellValue.decimal(rec.emlThreatProbPct()),
-                                            CellValue.text(rec.filePaths().isEmpty() ? "None" : String.join(", ", rec.filePaths()))
-                                    ))
+                                    rec -> {
+                                        String bulkBatchLabel = ReportDataAggregator.formatBulkBatchLabel(rec);
+                                        detailSheet.writeRow(List.of(
+                                                CellValue.text(laneName),
+                                                CellValue.text(rec.laneUid()),
+                                                CellValue.integer(rec.sequenceNumber()),
+                                                CellValue.text(rec.timeUtcIso().isEmpty() ? rec.timeUtcDisplay() : rec.timeUtcIso()),
+                                                CellValue.text(rec.username()),
+                                                CellValue.integer(rec.adjudicationCode()),
+                                                CellValue.text(rec.dispositionLabel()),
+                                                CellValue.text(rec.dispositionGroup()),
+                                                CellValue.text(rec.isotopes().isEmpty() ? "None" : String.join(", ", rec.isotopes())),
+                                                CellValue.text(rec.secondaryInspectionStatus()),
+                                                CellValue.text(rec.vehicleId()),
+                                                CellValue.text(rec.occupancyObsId()),
+                                                CellValue.text(rec.formattedSummary()),
+                                                CellValue.text(rec.emlDecision().isEmpty() ? "-" : rec.emlDecision()),
+                                                CellValue.text(rec.emlSourceType().isEmpty() ? "-" : rec.emlSourceType()),
+                                                CellValue.decimal(rec.emlNormProbPct()),
+                                                CellValue.decimal(rec.emlNonEmittingProbPct()),
+                                                CellValue.decimal(rec.emlThreatProbPct()),
+                                                CellValue.text(rec.filePaths().isEmpty() ? "None" : String.join(", ", rec.filePaths())),
+                                                CellValue.text(rec.submissionMode() == null || rec.submissionMode().isBlank() ? "-" : rec.submissionMode()),
+                                                CellValue.text(bulkBatchLabel.isEmpty() ? "-" : bulkBatchLabel)
+                                        ));
+                                    }
                             );
                     acc.merge(summary);
                 }
@@ -562,7 +581,9 @@ public class AdjudicationDetailsReport extends Report {
                 "EML NORM (%)",
                 "EML Non-Emitting (%)",
                 "EML Threat (%)",
-                "Attached Files"
+                "Attached Files",
+                "Submission Mode",
+                "Bulk Batch"
         );
     }
 

@@ -32,6 +32,7 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Fle
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.HostHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.IndicatorState;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneHourRollup;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthSeasonalSummary;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.MobileHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.MobileUnitSummary;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Severity;
@@ -54,6 +55,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -163,6 +166,77 @@ public final class SubsystemHealthEvaluator {
             SubsystemDiagnosticsConfig config,
             Instant now
     ) {
+        return evaluate(
+                laneRollupsByUid,
+                mobileRollupsByUid,
+                hostRollups,
+                disconnectEvents,
+                tamperEvents,
+                existingByKey,
+                hostSnapshot,
+                upsSnapshot,
+                tlsStatus,
+                advisorRegistry,
+                ruleRegistry,
+                config,
+                now,
+                Map.of(),
+                ZoneId.systemDefault()
+        );
+    }
+
+    public static EvaluationResult evaluate(
+            Map<String, List<LaneHourRollup>> laneRollupsByUid,
+            Map<String, List<MobileHourRollup>> mobileRollupsByUid,
+            List<HostHourRollup> hostRollups,
+            List<DisconnectEvent> disconnectEvents,
+            List<TamperEvent> tamperEvents,
+            Map<String, DiagnosticIndicator> existingByKey,
+            HostHealthStatus hostSnapshot,
+            UpsStatus upsSnapshot,
+            GatewayTlsStatus tlsStatus,
+            EquipmentDiagnosticAdvisorRegistry advisorRegistry,
+            SubsystemAssessmentRegistry ruleRegistry,
+            SubsystemDiagnosticsConfig config,
+            Instant now,
+            Map<String, List<LaneMonthSeasonalSummary>> laneMonthlySeasonalSummariesByUid
+    ) {
+        return evaluate(
+                laneRollupsByUid,
+                mobileRollupsByUid,
+                hostRollups,
+                disconnectEvents,
+                tamperEvents,
+                existingByKey,
+                hostSnapshot,
+                upsSnapshot,
+                tlsStatus,
+                advisorRegistry,
+                ruleRegistry,
+                config,
+                now,
+                laneMonthlySeasonalSummariesByUid,
+                ZoneId.systemDefault()
+        );
+    }
+
+    public static EvaluationResult evaluate(
+            Map<String, List<LaneHourRollup>> laneRollupsByUid,
+            Map<String, List<MobileHourRollup>> mobileRollupsByUid,
+            List<HostHourRollup> hostRollups,
+            List<DisconnectEvent> disconnectEvents,
+            List<TamperEvent> tamperEvents,
+            Map<String, DiagnosticIndicator> existingByKey,
+            HostHealthStatus hostSnapshot,
+            UpsStatus upsSnapshot,
+            GatewayTlsStatus tlsStatus,
+            EquipmentDiagnosticAdvisorRegistry advisorRegistry,
+            SubsystemAssessmentRegistry ruleRegistry,
+            SubsystemDiagnosticsConfig config,
+            Instant now,
+            Map<String, List<LaneMonthSeasonalSummary>> laneMonthlySeasonalSummariesByUid,
+            ZoneId seasonalTimeZone
+    ) {
         Instant evalTime = now != null ? now : Instant.now();
         SubsystemDiagnosticsConfig cfg = config != null ? config : new SubsystemDiagnosticsConfig();
         EquipmentDiagnosticAdvisorRegistry advRegistry = advisorRegistry != null
@@ -178,6 +252,9 @@ public final class SubsystemHealthEvaluator {
         List<DisconnectEvent> safeDisconnects = disconnectEvents != null ? disconnectEvents : List.of();
         List<TamperEvent> safeTampers = tamperEvents != null ? tamperEvents : List.of();
         Map<String, DiagnosticIndicator> prevMap = existingByKey != null ? existingByKey : Map.of();
+        Map<String, List<LaneMonthSeasonalSummary>> safeSeasonal =
+                laneMonthlySeasonalSummariesByUid != null ? laneMonthlySeasonalSummariesByUid : Map.of();
+        ZoneId safeSeasonalZone = seasonalTimeZone != null ? seasonalTimeZone : ZoneId.systemDefault();
 
         PeerBaselineResult peerBaseline = PeerBaselineNormalizer.computePeerBaseline(
                 safeLanes, cfg.effectivePeerNormalizationMinLanes());
@@ -262,7 +339,9 @@ public final class SubsystemHealthEvaluator {
                 occSpeedPeer,
                 powerLossTamperLanes,
                 simultaneousRebootsByHour,
-                projectedDaysTo85
+                projectedDaysTo85,
+                safeSeasonal,
+                safeSeasonalZone
         );
 
         // ---------------------------------------------------------------------
@@ -502,6 +581,10 @@ public final class SubsystemHealthEvaluator {
                 ruleVersion,
                 null
         ));
+    }
+
+    static Set<Long> identifyRainfallHours(List<LaneHourRollup> series) {
+        return detectRainfallWashoutHours(series, 1.15, 0.10);
     }
 
     static Set<Long> detectRainfallWashoutHours(List<LaneHourRollup> series) {
@@ -3914,6 +3997,17 @@ public final class SubsystemHealthEvaluator {
     }
 
     // =========================================================================
+    // 20. DIAG-GAMMA-SEASONAL (Multi-Year Seasonal Amplitude, YoY Quiet Drift & YoY Peak Fano)
+    // =========================================================================
+    public static List<TriggeredAssessment> evaluateGammaSeasonalRule(
+            AssessmentContext ctx,
+            String ruleId,
+            String ruleVersion
+    ) {
+        return SeasonalAnalysisEngine.evaluateRule(ctx, ruleId, ruleVersion);
+    }
+
+    // =========================================================================
     // Post-Resolution Cutoff (RESOLVE)
     // =========================================================================
     private static Map<String, TriggeredAssessment> applyPostResolutionCutoff(
@@ -3987,6 +4081,7 @@ public final class SubsystemHealthEvaluator {
         long resolvedAtMs = resolvedAt.toEpochMilli();
 
         Map<String, List<LaneHourRollup>> lanes = ctx.laneRollupsByUid();
+        Map<String, List<LaneMonthSeasonalSummary>> seasonalByLane = ctx.laneMonthlySeasonalSummariesByUid();
         Map<String, List<MobileHourRollup>> mobiles = ctx.mobileRollupsByUid();
         List<HostHourRollup> hostRollups = ctx.hostRollups();
         List<DisconnectEvent> disconnects = ctx.disconnectEvents();
@@ -3997,6 +4092,7 @@ public final class SubsystemHealthEvaluator {
         UpsStatus upsSnap = ctx.upsSnapshot();
         GatewayTlsStatus tlsSnap = ctx.tlsStatus();
         Double projectedDaysTo85 = ctx.projectedDaysTo85PctDisk();
+        YearMonth resolvedMonth = YearMonth.from(resolvedAt.atZone(ZoneOffset.UTC));
 
         if ("site:weather".equals(targetUid)) {
             rainfallByLane = filterAllRainfallHoursFrom(rainfallByLane, cutoffHourSec);
@@ -4020,14 +4116,16 @@ public final class SubsystemHealthEvaluator {
             projectedDaysTo85 = computeProjectedDaysTo85PctDisk(hostRollups, hostSnap);
         } else if (mobiles.containsKey(targetUid) || subsystemType == SubsystemType.MOBILE) {
             mobiles = filterSingleMobileRollupsFrom(mobiles, targetUid, cutoffHourSec);
-        } else if (lanes.containsKey(targetUid)) {
+        } else if (lanes.containsKey(targetUid) || seasonalByLane.containsKey(targetUid)) {
             lanes = filterSingleLaneRollupsFrom(lanes, targetUid, cutoffHourSec);
+            seasonalByLane = filterSingleLaneSeasonalSummariesAfter(seasonalByLane, targetUid, resolvedMonth);
             rainfallByLane = filterSingleLaneRainfallHoursFrom(rainfallByLane, targetUid, cutoffHourSec);
             disconnects = filterDisconnectEventsAfter(disconnects, targetUid, resolvedAtMs);
             tampers = filterTamperEventsAfter(tampers, targetUid, resolvedAtMs);
         } else {
             // Custom SPI rule targeting a synthetic UID: scope all telemetry streams strictly after resolvedAt
             lanes = filterAllLaneRollupsFrom(lanes, cutoffHourSec);
+            seasonalByLane = filterAllLaneSeasonalSummariesAfter(seasonalByLane, resolvedMonth);
             mobiles = filterAllMobileRollupsFrom(mobiles, cutoffHourSec);
             hostRollups = filterHostRollupsFrom(hostRollups, cutoffHourSec);
             disconnects = filterDisconnectEventsAfter(disconnects, null, resolvedAtMs);
@@ -4061,8 +4159,59 @@ public final class SubsystemHealthEvaluator {
                 ctx.occSpeedPeerStats(),
                 ctx.powerLossTamperLanes(),
                 ctx.simultaneousRebootLaneCountByHour(),
-                projectedDaysTo85
+                projectedDaysTo85,
+                seasonalByLane,
+                ctx.seasonalTimeZone()
         );
+    }
+
+    private static Map<String, List<LaneMonthSeasonalSummary>> filterSingleLaneSeasonalSummariesAfter(
+            Map<String, List<LaneMonthSeasonalSummary>> byLane,
+            String targetUid,
+            YearMonth resolvedMonth
+    ) {
+        if (byLane == null || !byLane.containsKey(targetUid)) {
+            return byLane != null ? byLane : Map.of();
+        }
+        Map<String, List<LaneMonthSeasonalSummary>> copy = new LinkedHashMap<>(byLane);
+        copy.put(targetUid, filterSeasonalSummaryListAfter(byLane.get(targetUid), resolvedMonth));
+        return copy;
+    }
+
+    private static Map<String, List<LaneMonthSeasonalSummary>> filterAllLaneSeasonalSummariesAfter(
+            Map<String, List<LaneMonthSeasonalSummary>> byLane,
+            YearMonth resolvedMonth
+    ) {
+        if (byLane == null || byLane.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<LaneMonthSeasonalSummary>> copy = new LinkedHashMap<>(byLane.size());
+        for (Map.Entry<String, List<LaneMonthSeasonalSummary>> e : byLane.entrySet()) {
+            copy.put(e.getKey(), filterSeasonalSummaryListAfter(e.getValue(), resolvedMonth));
+        }
+        return copy;
+    }
+
+    private static List<LaneMonthSeasonalSummary> filterSeasonalSummaryListAfter(
+            List<LaneMonthSeasonalSummary> list,
+            YearMonth resolvedMonth
+    ) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        List<LaneMonthSeasonalSummary> filtered = new ArrayList<>();
+        for (LaneMonthSeasonalSummary s : list) {
+            if (s == null || s.monthKey() == null) {
+                continue;
+            }
+            try {
+                if (YearMonth.parse(s.monthKey()).isAfter(resolvedMonth)) {
+                    filtered.add(s);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return filtered;
     }
 
     private static Map<String, List<LaneHourRollup>> filterSingleLaneRollupsFrom(
