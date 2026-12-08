@@ -78,13 +78,12 @@ public class LaneConfigI18nTest
     public void translatedLaneBundlesContainEveryEnglishKey() throws Exception
     {
         Properties english = loadProperties(BUNDLE_PATH + ".properties");
-        Properties spanish = loadProperties(BUNDLE_PATH + "_es.properties");
-        Properties french = loadProperties(BUNDLE_PATH + "_fr.properties");
-        Properties greek = loadProperties(BUNDLE_PATH + "_el.properties");
-
-        assertEquals(english.keySet(), spanish.keySet());
-        assertEquals(english.keySet(), french.keySet());
-        assertEquals(english.keySet(), greek.keySet());
+        for (String lang : Arrays.asList("es", "fr", "el", "zh", "hi", "ar", "bn", "pt", "ru", "ur"))
+        {
+            Properties localized = loadProperties(BUNDLE_PATH + "_" + lang + ".properties");
+            assertEquals("Lane ConfigMessages_" + lang + ".properties key mismatch",
+                english.keySet(), localized.keySet());
+        }
     }
 
 

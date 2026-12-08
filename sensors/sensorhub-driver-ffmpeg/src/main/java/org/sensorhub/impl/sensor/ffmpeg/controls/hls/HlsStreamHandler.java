@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.Map;
 import java.util.Objects;
@@ -30,6 +31,35 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     public static final String VIEWER_STATE_HEADER = "X-OSCAR-HLS-Viewer-State";
     public static final String VIEWER_STATE_CLOSING = "closing";
     public static final String VIEWER_STATE_HEARTBEAT = "heartbeat";
+    public static final String MASTER_PLAYLIST_NAME = "master.m3u8";
+    public static final String PRIMARY_PLAYLIST_NAME = "live.m3u8";
+    public static final String LOW_PLAYLIST_NAME = "low.m3u8";
+    public static final String HLS_PLAYLIST_MIME_TYPE = "application/vnd.apple.mpegurl";
+
+    @FunctionalInterface
+    public interface MasterPlaylistRenderer {
+        /**
+         * Renders an RFC 8216 HLS master playlist for the active stream, or returns {@code null}
+         * while the stream is not yet ready (causing the handler to return HTTP 404).
+         */
+        String renderMasterPlaylist(long nowMillis);
+
+        /**
+         * Returns {@code true} when an on-demand low-bandwidth ABR substream is actively warming up
+         * and has not yet published its first {@code low.m3u8} media playlist.
+         */
+        default boolean isSubstreamPending() {
+            return false;
+        }
+
+        /**
+         * Waits up to {@code maxWaitMs} milliseconds for the substream's {@code low.m3u8} playlist
+         * to become ready, returning early as soon as the playlist appears or the substream fails/stops.
+         */
+        default boolean awaitSubstreamPlaylistReady(long maxWaitMs) {
+            return false;
+        }
+    }
 
     private static final Pattern HLS_PATTERN = Pattern.compile(".*\\.(m3u8|ts)$");
     static final long STREAM_TIMEOUT_MS = 30000;
@@ -45,7 +75,7 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     private final Map<String, ConcurrentHashMap<String, Long>> closedViewersByStream = new ConcurrentHashMap<>();
     private final String streamBucketName;
 
-    private record ActiveStream(HLSControl<?> control, long lastAccessMillis) {}
+    private record ActiveStream(HLSControl<?> control, MasterPlaylistRenderer masterRenderer, long lastAccessMillis) {}
 
     public HlsStreamHandler(IBucketService service) {
         this(service, HLSControl.VIDEO_BUCKET);
@@ -82,8 +112,8 @@ public class HlsStreamHandler extends DefaultObjectHandler {
             return;
         }
         if (viewerId != null && VIEWER_STATE_HEARTBEAT.equalsIgnoreCase(trimmedViewerState)) {
-            if (objectKey.endsWith(M3U8_SUFFIX)) {
-                refreshManifestActivity(bucketName, objectKey, now);
+            if (objectKey.endsWith(M3U8_SUFFIX) || objectKey.endsWith(TS_SUFFIX)) {
+                refreshStreamActivity(bucketName, objectKey, now);
             }
             recordViewerLease(bucketName, objectKey, viewerId, now);
             ctx.getResponse().setHeader("Cache-Control", "no-store");
@@ -92,28 +122,81 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         }
 
         boolean manifestRequest = objectKey.endsWith(M3U8_SUFFIX);
-        if (manifestRequest) {
-            // A client polling while FFmpeg waits for its first keyframe is active even though
-            // there is intentionally no placeholder manifest to serve yet.
-            refreshManifestActivity(bucketName, objectKey, now);
+        boolean segmentRequest = objectKey.endsWith(TS_SUFFIX);
+        if (manifestRequest || segmentRequest) {
+            // A client polling while FFmpeg waits for its first keyframe (or switching between
+            // High/Low ABR playlists and segments) is active even before the playlist is ready.
+            refreshStreamActivity(bucketName, objectKey, now);
         }
         if (viewerId != null) {
             recordViewerLease(bucketName, objectKey, viewerId, now);
         }
 
+        if (manifestRequest && streamBucketName.equals(bucketName) && isMasterPlaylistKey(objectKey)) {
+            ActiveStream active = activeStreams.get(objectKey);
+            if (active != null && active.masterRenderer() != null) {
+                String masterContent = active.masterRenderer().renderMasterPlaylist(now);
+                if (masterContent == null || masterContent.isBlank()) {
+                    throw ServiceErrors.notFound(objectKey + " is not ready");
+                }
+                byte[] body = masterContent.getBytes(StandardCharsets.UTF_8);
+                ctx.getResponse().setHeader("Cache-Control", "no-store");
+                ctx.getResponse().setContentType(HLS_PLAYLIST_MIME_TYPE);
+                ctx.getResponse().setContentLength(body.length);
+                ctx.getResponse().getOutputStream().write(body);
+                ctx.getResponse().getOutputStream().flush();
+                return;
+            }
+        }
+
         boolean objectExists = bucketStore.objectExists(bucketName, objectKey);
+        boolean playlistEmpty = false;
+        if (objectExists && manifestRequest) {
+            try {
+                playlistEmpty = bucketStore.getObjectSize(bucketName, objectKey) == 0;
+            } catch (DataStoreException e) {
+                throw ServiceErrors.internalError(IBucketStore.FAILED_GET_OBJECT + bucketName);
+            }
+        }
+
+        if ((!objectExists || playlistEmpty)
+                && manifestRequest
+                && streamBucketName.equals(bucketName)
+                && isLowPlaylistKey(objectKey)) {
+            String streamKey = resolveStreamKey(bucketName, objectKey);
+            ActiveStream active = streamKey != null ? activeStreams.get(streamKey) : null;
+            MasterPlaylistRenderer substreamWaiter = active != null
+                    ? (active.control() != null ? active.control() : active.masterRenderer())
+                    : null;
+            if (substreamWaiter != null && substreamWaiter.isSubstreamPending()) {
+                long beforeWait = System.currentTimeMillis();
+                refreshStreamActivity(bucketName, objectKey, beforeWait);
+                if (viewerId != null) {
+                    recordViewerLease(bucketName, objectKey, viewerId, beforeWait);
+                }
+                substreamWaiter.awaitSubstreamPlaylistReady(HLSControl.SUBSTREAM_PLAYLIST_WAIT_MS);
+                long afterWait = System.currentTimeMillis();
+                refreshStreamActivity(bucketName, objectKey, afterWait);
+                if (viewerId != null) {
+                    recordViewerLease(bucketName, objectKey, viewerId, afterWait);
+                }
+                objectExists = bucketStore.objectExists(bucketName, objectKey);
+                playlistEmpty = false;
+                if (objectExists) {
+                    try {
+                        playlistEmpty = bucketStore.getObjectSize(bucketName, objectKey) == 0;
+                    } catch (DataStoreException e) {
+                        throw ServiceErrors.internalError(IBucketStore.FAILED_GET_OBJECT + bucketName);
+                    }
+                }
+            }
+        }
 
         if (!objectExists)
             throw ServiceErrors.notFound(objectKey + " in bucket " + bucketName);
 
-        if (manifestRequest) {
-            try {
-                if (bucketStore.getObjectSize(bucketName, objectKey) == 0) {
-                    throw ServiceErrors.notFound(objectKey + " is not ready");
-                }
-            } catch (DataStoreException e) {
-                throw ServiceErrors.internalError(IBucketStore.FAILED_GET_OBJECT + bucketName);
-            }
+        if (manifestRequest && playlistEmpty) {
+            throw ServiceErrors.notFound(objectKey + " is not ready");
         }
 
         String mimeType;
@@ -127,7 +210,10 @@ public class HlsStreamHandler extends DefaultObjectHandler {
             throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
 
         try {
-            if (manifestRequest) {
+            // Both playlists (.m3u8) and transport segments (.ts) must bypass browser and proxy
+            // caches: FFmpeg resets segment numbering (live0.ts, low0.ts, ...) on every stream
+            // restart, so a cached segment from a prior session has mismatched PTS/DTS timestamps.
+            if (manifestRequest || segmentRequest) {
                 ctx.getResponse().setHeader("Cache-Control", "no-store");
             }
             ctx.getResponse().setContentType(mimeType);
@@ -186,24 +272,40 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         return normalized;
     }
 
-    private String resolveStreamKey(String bucketName, String objectKey) {
+    static boolean isMasterPlaylistKey(String normalizedKey) {
+        return normalizedKey != null
+                && (MASTER_PLAYLIST_NAME.equals(normalizedKey)
+                        || normalizedKey.endsWith("/" + MASTER_PLAYLIST_NAME));
+    }
+
+    static boolean isLowPlaylistKey(String normalizedKey) {
+        return normalizedKey != null
+                && (LOW_PLAYLIST_NAME.equals(normalizedKey)
+                        || normalizedKey.endsWith("/" + LOW_PLAYLIST_NAME));
+    }
+
+    String resolveStreamKey(String bucketName, String objectKey) {
         String normalizedKey = normalizeStreamKey(objectKey);
         if (!streamBucketName.equals(bucketName) || normalizedKey == null || normalizedKey.isEmpty()) {
             return null;
         }
-        if (normalizedKey.endsWith(M3U8_SUFFIX)) {
+        if (!normalizedKey.endsWith(M3U8_SUFFIX) && !normalizedKey.endsWith(TS_SUFFIX)) {
+            return null;
+        }
+        if (activeStreams.containsKey(normalizedKey)) {
             return normalizedKey;
         }
-        if (normalizedKey.endsWith(TS_SUFFIX)) {
-            int lastSlash = normalizedKey.lastIndexOf('/');
-            if (lastSlash > 0) {
-                String candidate = normalizedKey.substring(0, lastSlash + 1) + "live.m3u8";
-                if (activeStreams.containsKey(candidate)) {
-                    return candidate;
-                }
-            }
+        int lastSlash = normalizedKey.lastIndexOf('/');
+        String dirPrefix = lastSlash >= 0 ? normalizedKey.substring(0, lastSlash + 1) : "";
+        String masterCandidate = dirPrefix + MASTER_PLAYLIST_NAME;
+        if (activeStreams.containsKey(masterCandidate)) {
+            return masterCandidate;
         }
-        return null;
+        String liveCandidate = dirPrefix + PRIMARY_PLAYLIST_NAME;
+        if (activeStreams.containsKey(liveCandidate)) {
+            return liveCandidate;
+        }
+        return normalizedKey.endsWith(M3U8_SUFFIX) ? normalizedKey : null;
     }
 
     void recordViewerLease(String bucketName, String objectKey, String viewerId, long now) {
@@ -248,11 +350,11 @@ public class HlsStreamHandler extends DefaultObjectHandler {
     }
 
     public boolean hasActiveViewers(String streamName, long now) {
-        String normalizedName = normalizeStreamKey(streamName);
-        if (normalizedName == null || normalizedName.isBlank() || !activeStreams.containsKey(normalizedName)) {
+        String streamKey = resolveStreamKey(streamBucketName, streamName);
+        if (streamKey == null || !activeStreams.containsKey(streamKey)) {
             return false;
         }
-        ConcurrentHashMap<String, Long> leases = viewerLeasesByStream.get(normalizedName);
+        ConcurrentHashMap<String, Long> leases = viewerLeasesByStream.get(streamKey);
         if (leases == null || leases.isEmpty()) {
             return false;
         }
@@ -270,13 +372,25 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         if (!streamBucketName.equals(bucketName) || normalizedKey == null || !normalizedKey.endsWith(M3U8_SUFFIX)) {
             return false;
         }
+        return refreshStreamActivity(bucketName, normalizedKey, accessTime);
+    }
 
-        return activeStreams.computeIfPresent(normalizedKey,
-                (key, stream) -> new ActiveStream(stream.control(), accessTime)) != null;
+    boolean refreshStreamActivity(String bucketName, String objectKey, long accessTime) {
+        String streamKey = resolveStreamKey(bucketName, objectKey);
+        if (streamKey == null) {
+            return false;
+        }
+
+        return activeStreams.computeIfPresent(streamKey,
+                (key, stream) -> new ActiveStream(stream.control(), stream.masterRenderer(), accessTime)) != null;
     }
 
     // Called by ffmpeg hlscontrols
     public void addControl(String streamName, HLSControl<?> control) {
+        addControl(streamName, control, control);
+    }
+
+    void addControl(String streamName, HLSControl<?> control, MasterPlaylistRenderer masterRenderer) {
         String normalizedName = normalizeStreamKey(streamName);
         if (normalizedName == null || normalizedName.isEmpty()) {
             return;
@@ -285,7 +399,7 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         // forever, while authorized manifest polling (including pre-manifest 404s) refreshes it.
         viewerLeasesByStream.remove(normalizedName);
         closedViewersByStream.remove(normalizedName);
-        activeStreams.put(normalizedName, new ActiveStream(control, System.currentTimeMillis()));
+        activeStreams.put(normalizedName, new ActiveStream(control, masterRenderer, System.currentTimeMillis()));
     }
 
     public void removeControl(String stream, HLSControl<?> control) {

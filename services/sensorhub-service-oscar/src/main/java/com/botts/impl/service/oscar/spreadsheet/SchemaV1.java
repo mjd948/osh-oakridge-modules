@@ -78,6 +78,8 @@ public class SchemaV1 {
     public static final String CODEC = "Codec";
     public static final String CAMERA_USERNAME = "Username";
     public static final String CAMERA_PASSWORD = "Password";
+    public static final String CAMERA_LOW_BITRATE_PATH = "LowBitrateStreamPath";
+    public static final String CAMERA_SUBSTREAM_PATH = "SubstreamPath";
 
     public static final String CAMERA_TYPE_0 = "CameraType0";
     public static final String CAMERA_HOST_0 = "CameraHost0";
@@ -205,14 +207,25 @@ public class SchemaV1 {
     }
 
     public List<String> getHeaders(int numCams) {
-        List<String> tempHeaders = new ArrayList<>(headers);
-        for (int i = 1; i < numCams; i++) {
+        return getHeaders(numCams, false);
+    }
+
+    public List<String> getHeaders(int numCams, boolean includeSubstreamColumn) {
+        List<String> tempHeaders = new ArrayList<>();
+        for (var mainHeader : MAIN_HEADERS) {
+            tempHeaders.add(mainHeader);
+        }
+        int totalCams = Math.max(1, numCams);
+        for (int i = 0; i < totalCams; i++) {
             tempHeaders.add(CAMERA_TYPE + i);
             tempHeaders.add(CAMERA_HOST + i);
             tempHeaders.add(CAMERA_PATH + i);
             tempHeaders.add(CODEC + i);
             tempHeaders.add(CAMERA_USERNAME + i);
             tempHeaders.add(CAMERA_PASSWORD + i);
+            if (includeSubstreamColumn) {
+                tempHeaders.add(CAMERA_LOW_BITRATE_PATH + i);
+            }
         }
         return tempHeaders;
     }

@@ -124,6 +124,9 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
         		mpegTsProcessor = null;
         	}
         }
+        if (hlsControl != null) {
+            hlsControl.forceCleanupSubstream();
+        }
         releaseStreamLease();
         // We also have to clear out the video output since its settings may have changed (based on having a new input
         // video, for example).
@@ -178,6 +181,9 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
             super.doStop();
             stopStream();
         } finally {
+            if (hlsControl != null) {
+                hlsControl.forceCleanupSubstream();
+            }
             releaseStreamLease();
             shutdownExecutor();
         }
@@ -197,12 +203,16 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
                 this.fileControl.submitCommand(new CommandData(1L, command.getData())).join();
             }
             if (hlsControl != null) {
-                hlsControl.prepareForceStop();
-                var command = hlsControl.getCommandDescription().copy();
-                command.renewDataBlock();
-                var cat = (Category) command.getComponent(0);
-                cat.setValue(HLSControl.CMD_END_STREAM);
-                hlsControl.submitCommand(new CommandData(1L, command.getData())).join();
+                try {
+                    hlsControl.prepareForceStop();
+                    var command = hlsControl.getCommandDescription().copy();
+                    command.renewDataBlock();
+                    var cat = (Category) command.getComponent(0);
+                    cat.setValue(HLSControl.CMD_END_STREAM);
+                    hlsControl.submitCommand(new CommandData(1L, command.getData())).join();
+                } finally {
+                    hlsControl.forceCleanupSubstream();
+                }
             }
 
         } catch (Exception e) { logger.error("Error stopping video output", e); }

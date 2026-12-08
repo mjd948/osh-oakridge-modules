@@ -42,6 +42,7 @@ import com.botts.impl.service.oscar.stats.StatisticsOutput;
 import com.botts.impl.service.oscar.video.VideoRetention;
 import com.botts.impl.service.oscar.media.MediaResourceHandler;
 import com.botts.impl.service.oscar.media.MediaSetStore;
+import com.botts.impl.system.lane.IOfflineAdjudicationController;
 import org.sensorhub.impl.utils.rad.interfaces.IWebIdProvider;
 import org.sensorhub.impl.utils.rad.interfaces.IAdjudicationCodeProvider;
 import org.sensorhub.impl.utils.rad.dailyfile.IDailyFileJournalService;
@@ -76,7 +77,8 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> implements IWebIdProvider, IAdjudicationCodeProvider {
+public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
+        implements IWebIdProvider, IAdjudicationCodeProvider, IOfflineAdjudicationController {
     static final long STOP_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(8);
     static final long BUCKET_SERVICE_WAIT_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(60);
     static final long BUCKET_SERVICE_ACTIVE_START_EXTENSION_MS = TimeUnit.SECONDS.toMillis(60);
@@ -118,6 +120,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
     SupportBundleHandler supportBundleHandler;
     MediaSetStore retainedMediaStore;
     ApplicationReadiness applicationReadiness;
+    volatile OfflineAdjudicationManager offlineAdjudicationManager;
     volatile Flow.Subscription staticGuideMimeSubscription;
     volatile boolean staticGuideMimeStopped;
     volatile boolean stoppingRequested;
@@ -362,6 +365,8 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
         if (subsystemHealthManager != null)
             subsystemHealthManager.start();
 
+        startOfflineAdjudicationManager();
+
         deployRuntimeExtensionsServlet();
         startStaticGuideMimeRegistration();
         startApplicationReadiness();
@@ -377,6 +382,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
         // application as ready.
         failure = runStopStep(failure, "application readiness", this::stopApplicationReadiness);
         failure = runStopStep(failure, "base OSCAR module", this::stopBaseModule);
+        failure = runStopStep(failure, "offline adjudication manager", this::stopOfflineAdjudicationManager);
 
         // Cancellation must be broadcast before waiting for any one worker. A JDBC call can
         // legitimately take the whole bounded stop interval to acknowledge cancellation. If the
@@ -1007,6 +1013,44 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig> imple
 
     public com.botts.impl.service.oscar.diagnostics.health.OperatorAssessmentManager getOperatorAssessmentManager() {
         return subsystemHealthManager != null ? subsystemHealthManager.getOperatorAssessmentManager() : null;
+    }
+
+    public OfflineAdjudicationManager getOfflineAdjudicationManager() {
+        return offlineAdjudicationManager;
+    }
+
+    void startOfflineAdjudicationManager() {
+        if (!hasParentHub()) {
+            return;
+        }
+        OfflineAdjudicationManager manager = offlineAdjudicationManager;
+        if (manager == null) {
+            manager = new OfflineAdjudicationManager(getParentHub(), getLogger());
+            manager.addAuditListener(event -> {
+                var assessmentManager = getOperatorAssessmentManager();
+                if (assessmentManager != null) {
+                    assessmentManager.recordLiveAdjudication(event);
+                }
+            });
+            offlineAdjudicationManager = manager;
+        }
+        manager.start();
+    }
+
+    void stopOfflineAdjudicationManager() {
+        OfflineAdjudicationManager manager = offlineAdjudicationManager;
+        offlineAdjudicationManager = null;
+        if (manager != null) {
+            manager.stop();
+        }
+    }
+
+    @Override
+    public void releaseOfflineAdjudication(String systemUid) {
+        OfflineAdjudicationManager manager = offlineAdjudicationManager;
+        if (manager != null) {
+            manager.releaseSystem(systemUid);
+        }
     }
 
     private void deployRuntimeExtensionsServlet() {

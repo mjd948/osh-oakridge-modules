@@ -79,14 +79,21 @@ public final class GenericEquipmentDiagnosticAdvisor implements EquipmentDiagnos
                     null,
                     List.of("THERMAL-SWING", "QUALIFIED-TECH-REVIEW")
             ));
-            case DIAG_GAMMA_DRIFT -> Optional.of(new AdvisorGuidance(
-                    ADVISOR_ID,
-                    "Sustained gamma baseline shift can affect detection sensitivity and alarm thresholds.",
-                    List.of("Possible nearby shielding change, recent servicing adjustment, or detector gain drift"),
-                    List.of("Check around the portal for newly parked cargo, structural changes, or recent maintenance activity; coordinate with qualified maintenance or reachback personnel to verify baseline calibration before adjusting hardware."),
-                    null,
-                    List.of("BASELINE-DRIFT", "QUALIFIED-TECH-REVIEW")
-            ));
+            case DIAG_GAMMA_DRIFT -> {
+                boolean upwardSlowRamp = ctx.flag("longTermSlowRamp") && ctx.doubleMetric("shiftPct", 0.0) > 0.0;
+                yield Optional.of(new AdvisorGuidance(
+                        ADVISOR_ID,
+                        "Sustained gamma baseline shift can affect detection sensitivity and alarm thresholds.",
+                        upwardSlowRamp
+                                ? List.of("Possible gradual detector gain or high-voltage baseline drift relative to peer portals, or persistent local background elevation")
+                                : List.of("Possible nearby shielding change, recent servicing adjustment, or detector gain drift"),
+                        upwardSlowRamp
+                                ? List.of("Compare the multi-month baseline trend against peer portals and coordinate with qualified maintenance or reachback personnel to verify baseline calibration before adjusting hardware.")
+                                : List.of("Check around the portal for newly parked cargo, structural changes, or recent maintenance activity; coordinate with qualified maintenance or reachback personnel to verify baseline calibration before adjusting hardware."),
+                        null,
+                        List.of("BASELINE-DRIFT", "QUALIFIED-TECH-REVIEW")
+                ));
+            }
             case DIAG_GAMMA_ALIGNMENT -> Optional.of(new AdvisorGuidance(
                     ADVISOR_ID,
                     "Channel-to-channel divergence may create uneven detection sensitivity across the portal.",

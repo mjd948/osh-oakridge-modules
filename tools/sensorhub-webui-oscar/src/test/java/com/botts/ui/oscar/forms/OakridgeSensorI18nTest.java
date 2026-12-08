@@ -10,10 +10,13 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.Test;
 import org.sensorhub.api.comm.CommProviderConfig;
 import org.sensorhub.impl.comm.HTTPConfig;
@@ -70,11 +73,15 @@ public class OakridgeSensorI18nTest
 {
     private static final Locale SPANISH = new Locale("es");
     private static final Locale GREEK = new Locale("el");
+    private static final List<String> ALL_NON_ENGLISH_LANGS = Arrays.asList(
+        "es", "fr", "el", "zh", "hi", "ar", "bn", "pt", "ru", "ur");
 
-    private static final List<String> BUNDLE_PATHS = Arrays.asList(
+    private static final List<String> CORE_BUNDLE_PATHS = Arrays.asList(
         "/org/sensorhub/api/comm/i18n/ConfigMessages",
         "/org/sensorhub/impl/comm/i18n/ConfigMessages",
-        "/org/sensorhub/impl/module/i18n/ConfigMessages",
+        "/org/sensorhub/impl/module/i18n/ConfigMessages");
+
+    private static final List<String> OAKRIDGE_BUNDLE_PATHS = Arrays.asList(
         "/com/botts/impl/sensor/aspect/i18n/ConfigMessages",
         "/com/botts/impl/sensor/aspect/comm/i18n/ConfigMessages",
         "/org/sensorhub/impl/sensor/ffmpeg/config/i18n/ConfigMessages",
@@ -85,6 +92,8 @@ public class OakridgeSensorI18nTest
         "/com/botts/impl/sensor/rapiscan/i18n/ConfigMessages",
         "/com/botts/impl/sensor/rs350/i18n/ConfigMessages",
         "/org/sensorhub/impl/sensor/tstar/i18n/ConfigMessages",
+        "/com/botts/impl/system/lane/config/i18n/ConfigMessages",
+        "/com/botts/impl/system/lane/mobile/config/i18n/ConfigMessages",
         "/com/botts/impl/sensor/ds100/i18n/ConfigMessages",
         "/com/botts/impl/sensor/wadwaz1/i18n/ConfigMessages",
         "/com/botts/impl/sensor/wapirz1/i18n/ConfigMessages",
@@ -103,8 +112,33 @@ public class OakridgeSensorI18nTest
         "/com/botts/impl/process/occupancy/i18n/ConfigMessages",
         "/com/botts/impl/process/rs350/occupancy/i18n/ConfigMessages",
         "/com/botts/impl/process/d5/occupancy/i18n/ConfigMessages",
-        "/com/botts/impl/system/lane/mobile/config/i18n/ConfigMessages",
         "/com/botts/ui/oscar/forms/i18n/ConfigMessages");
+
+    private static final List<Class<?>> OAKRIDGE_README_CONFIGS = Arrays.asList(
+        OSCARServiceConfig.class,
+        AspectConfig.class,
+        ModbusTCPCommProviderConfig.class,
+        FFMPEGConfig.class,
+        D3sConfig.class,
+        D5Config.class,
+        ProximityConfig.class,
+        RapiscanConfig.class,
+        RS350Config.class,
+        TSTARConfig.class,
+        LaneConfig.class,
+        MobileDetectorConfig.class,
+        DS100Config.class,
+        WADWAZ1Config.class,
+        WAPIRZ1Config.class,
+        ZSE18Config.class,
+        ZW100Config.class,
+        BucketServiceConfig.class,
+        DailyFileJournalServiceConfig.class,
+        BasicSessionConfig.class,
+        OccupancyProcessConfig.class,
+        Rs350OccupancyProcessConfig.class,
+        D5OccupancyProcessConfig.class,
+        ZwaveCommServiceConfig.class);
 
     private static final List<Class<?>> MODULE_CONFIGS = Arrays.asList(
         TCPCommProviderConfig.class,
@@ -283,16 +317,39 @@ public class OakridgeSensorI18nTest
     @Test
     public void translatedSensorBundlesContainEveryEnglishKey() throws Exception
     {
-        for (String bundlePath: BUNDLE_PATHS)
+        for (String bundlePath: CORE_BUNDLE_PATHS)
         {
             Properties english = loadProperties(bundlePath + ".properties");
-            Properties spanish = loadProperties(bundlePath + "_es.properties");
-            Properties french = loadProperties(bundlePath + "_fr.properties");
-            Properties greek = loadProperties(bundlePath + "_el.properties");
+            for (String lang: Arrays.asList("es", "fr", "el"))
+            {
+                Properties localized = loadProperties(bundlePath + "_" + lang + ".properties");
+                assertEquals(bundlePath + " has different " + lang + " keys", english.keySet(), localized.keySet());
+            }
+        }
 
-            assertEquals(bundlePath + " has different Spanish keys", english.keySet(), spanish.keySet());
-            assertEquals(bundlePath + " has different French keys", english.keySet(), french.keySet());
-            assertEquals(bundlePath + " has different Greek keys", english.keySet(), greek.keySet());
+        for (String bundlePath: OAKRIDGE_BUNDLE_PATHS)
+        {
+            Properties english = loadProperties(bundlePath + ".properties");
+            for (String lang: ALL_NON_ENGLISH_LANGS)
+            {
+                Properties localized = loadProperties(bundlePath + "_" + lang + ".properties");
+                assertEquals(bundlePath + " has different " + lang + " keys", english.keySet(), localized.keySet());
+                for (String key: english.stringPropertyNames())
+                {
+                    String enVal = english.getProperty(key);
+                    String locVal = localized.getProperty(key);
+                    assertTrue(bundlePath + "_" + lang + " has empty value for " + key,
+                        locVal != null && !locVal.trim().isEmpty());
+                    for (String placeholder: Arrays.asList("{0}", "{1}", "{2}"))
+                    {
+                        if (enVal.contains(placeholder))
+                        {
+                            assertTrue(bundlePath + "_" + lang + " is missing placeholder " + placeholder + " for " + key,
+                                locVal.contains(placeholder));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -311,19 +368,76 @@ public class OakridgeSensorI18nTest
             assertNotEquals(configClass.getName() + " French help was not translated", english, french);
             assertNotEquals(configClass.getName() + " Greek help was not translated", english, greek);
         }
+
+        for (Class<?> configClass: OAKRIDGE_README_CONFIGS)
+        {
+            String english = loadHelp(configClass, "i18n/README.md");
+            for (String lang: ALL_NON_ENGLISH_LANGS)
+            {
+                String localized = loadHelp(configClass, "i18n/README_" + lang + ".md");
+                assertNotEquals(configClass.getName() + " " + lang + " help was not translated", english, localized);
+            }
+        }
     }
 
 
     @Test
     public void oscarManualCoversEveryDocumentedWorkflowInEverySupportedLanguage() throws Exception
     {
-        for (String resourceName: Arrays.asList(
-            "i18n/README.md",
-            "i18n/README_es.md",
-            "i18n/README_fr.md",
-            "i18n/README_el.md"))
+        List<String> allManuals = new ArrayList<>();
+        allManuals.add("i18n/README.md");
+        for (String lang: ALL_NON_ENGLISH_LANGS)
+        {
+            allManuals.add("i18n/README_" + lang + ".md");
+        }
+
+        List<Integer> expectedMediaDefaults = Arrays.asList(0, 5, 6, 24, 360, 2, 24, 24, 15, 200, 200, 5, 85, 24);
+        Pattern titleVersionPattern = Pattern.compile("^# .*OSCAR (\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?).*$", Pattern.MULTILINE);
+        Pattern oscarVersionPattern = Pattern.compile("\\bOSCAR (\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)");
+        Pattern section43Pattern = Pattern.compile("^### 4\\.3[^\\n]*\\n([\\s\\S]*?)(?=\\n### |\\z)", Pattern.MULTILINE);
+
+        String expectedVersion = null;
+        for (String resourceName: allManuals)
         {
             String manual = loadHelp(OSCARServiceConfig.class, resourceName);
+
+            Matcher titleMatcher = titleVersionPattern.matcher(manual);
+            assertTrue(resourceName + " is missing OSCAR version in H1 title", titleMatcher.find());
+            String titleVersion = titleMatcher.group(1);
+            if (expectedVersion == null)
+            {
+                expectedVersion = titleVersion;
+            }
+            else
+            {
+                assertEquals(resourceName + " H1 OSCAR version does not match English manual",
+                    expectedVersion, titleVersion);
+            }
+
+            Matcher allVersions = oscarVersionPattern.matcher(manual);
+            while (allVersions.find())
+            {
+                assertEquals(resourceName + " contains stale OSCAR version label",
+                    expectedVersion, allVersions.group(1));
+            }
+
+            Matcher sec43Matcher = section43Pattern.matcher(manual);
+            assertTrue(resourceName + " is missing localized video-retention section ### 4.3", sec43Matcher.find());
+            List<Integer> numericDefaults = new ArrayList<>();
+            for (String line: sec43Matcher.group(1).split("\\r?\\n"))
+            {
+                if (!line.startsWith("|"))
+                    continue;
+                String[] rawParts = line.split("\\|", -1);
+                if (rawParts.length < 4)
+                    continue;
+                String defaultCell = rawParts[2].trim();
+                if (defaultCell.matches("\\d+"))
+                    numericDefaults.add(Integer.valueOf(defaultCell));
+            }
+            assertEquals(resourceName + " Section 4.3 numeric defaults mismatch",
+                expectedMediaDefaults, numericDefaults);
+
             for (String requiredContent: Arrays.asList(
                 "config.csv",
                 "01-certificate-warning.png",

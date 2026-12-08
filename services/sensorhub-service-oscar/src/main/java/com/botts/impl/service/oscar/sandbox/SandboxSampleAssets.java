@@ -299,7 +299,14 @@ public final class SandboxSampleAssets {
                         "en": "Code 101: Verified Agricultural Potassium-40 Manifest",
                         "es": "Código 101: Manifiesto agrícola de Potasio-40 verificado",
                         "fr": "Code 101 : Manifeste agricole Potassium-40 vérifié",
-                        "el": "Κωδικός 101: Επαληθευμένο αγροτικό δηλωτικό Καλίου-40"
+                        "el": "Κωδικός 101: Επαληθευμένο αγροτικό δηλωτικό Καλίου-40",
+                        "zh": "代码 101：已核验农业钾-40 舱单",
+                        "hi": "कोड 101: सत्यापित कृषि पोटैशियम-40 मैनिफ़ेस्ट",
+                        "ar": "الرمز 101: بيان شحن زراعي مُتحقَّق منه للبوتاسيوم-40",
+                        "bn": "কোড 101: যাচাইকৃত কৃষি পটাশিয়াম-40 ম্যানিফেস্ট",
+                        "pt": "Código 101: Manifesto agrícola de Potássio-40 verificado",
+                        "ru": "Код 101: Подтверждённый сельскохозяйственный манифест калия-40",
+                        "ur": "کوڈ 101: تصدیق شدہ زرعی پوٹاشیم-40 مینی فیسٹ"
                       }
                     },
                     {
@@ -309,7 +316,14 @@ public final class SandboxSampleAssets {
                         "en": "Code 102: Secondary RIID + Cargo NII Cleared",
                         "es": "Código 102: Inspección secundaria RIID + Carga NII aprobada",
                         "fr": "Code 102 : Inspection secondaire RIID + Cargo NII validée",
-                        "el": "Κωδικός 102: Δευτερογενής έλεγχος RIID + Φορτίου NII ολοκληρώθηκε"
+                        "el": "Κωδικός 102: Δευτερογενής έλεγχος RIID + Φορτίου NII ολοκληρώθηκε",
+                        "zh": "代码 102：二次 RIID + 货物非侵入式检查（NII）已放行",
+                        "hi": "कोड 102: द्वितीयक RIID + कार्गो NII जांच स्वीकृत",
+                        "ar": "الرمز 102: تم اجتياز الفحص الثانوي RIID وفحص الشحنات غير التداخلي NII",
+                        "bn": "কোড 102: মাধ্যমিক RIID + কার্গো NII পরীক্ষায় ছাড়পত্রপ্রাপ্ত",
+                        "pt": "Código 102: Inspeção secundária RIID + Carga NII liberada",
+                        "ru": "Код 102: Вторичная проверка RIID + досмотр груза NII пройдены",
+                        "ur": "کوڈ 102: ثانوی RIID + کارگو NII معائنہ کلیئر ہو گیا"
                       }
                     }
                   ],

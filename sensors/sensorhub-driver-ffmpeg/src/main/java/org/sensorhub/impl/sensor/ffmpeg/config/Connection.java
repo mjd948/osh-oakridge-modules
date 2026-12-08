@@ -42,6 +42,9 @@ public class Connection {
     @DisplayInfo(label = "Connection String", desc = "Connection string that the driver will pass to ffmpeg to connect to the MISB STANAG 4609 MPEG-TS stream. This value is ignored if an input file path is also set in the configuration. See https://www.ffmpeg.org/ffmpeg-protocols.html#Protocols for details of allowed values.")
     public String connectionString;
 
+    @DisplayInfo(label = "Low-Bandwidth Substream URL (Optional)", desc = "Optional RTSP URL for a lower-resolution/lower-bitrate camera substream used for Adaptive Bitrate (ABR) live HLS playback on constrained WAN or cellular links. Opened on demand only while live viewing is active; leave blank for single-stream cameras.")
+    public String lowBitrateConnectionString;
+
     @DisplayInfo(label = "Ignore Data Timestamps", desc = "This ignores any data timestamps and defaults to current system time. This is necessary if video stream does not contain any timestamps")
     public boolean ignoreDataTimestamps = true;
 

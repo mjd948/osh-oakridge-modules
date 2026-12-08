@@ -13,6 +13,7 @@ The **FFmpeg Video Driver** connects to an IP camera stream (RTSP/HTTP) or video
 ## Connection
 
 - **Connection String** / **File Path**: Set **Connection String** for a live RTSP/HTTP camera stream, or **File Path** for recorded video playback.
+- **Low-Bandwidth Substream URL (Optional)** (`lowBitrateConnectionString`): Optional secondary H.264 RTSP substream (typically `480×360` or `640×360`, `10–15 fps`, `300–450 kbps`, 1-second closed GOP) used on demand for adaptive bitrate (ABR) HLS (`master.m3u8` → `live.m3u8` + `low.m3u8`) on mobile or weak cellular links. Opens zero idle substream sockets, performs zero server-side software transcoding, and falls back automatically to the primary stream if unreachable.
 - **Use TCP**: Enable TCP transport for RTSP cameras on lossy or firewalled networks; otherwise UDP is used.
 - **Ignore Data Timestamps**: Enable when the camera's internal clock is unset or unreliable so OSCAR stamps frames using the server clock.
 

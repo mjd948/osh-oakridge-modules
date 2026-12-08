@@ -238,4 +238,27 @@ public class SpreadsheetTests {
         assertFalse(parser.getRetentionPolicyConfig().enableSecondaryFramePruning);
     }
 
+    @Test
+    public void testOptionalLowBitrateSubstreamColumnImportAndRoundTrip() throws IOException {
+        // Legacy 6-column CSV without substreams serializes without adding a 7th column
+        var legacyLanes = parser.deserialize(readFile("1-camera.csv"));
+        assertNull(legacyLanes.get(0).laneOptionsConfig.ffmpegConfig.get(0).lowBitrateStreamPath);
+        String legacySerialized = parser.serialize(legacyLanes);
+        assertFalse(legacySerialized.lines().findFirst().orElseThrow().contains("LowBitrateStreamPath0"));
+
+        // Adding lowBitrateStreamPath round-trips cleanly through LowBitrateStreamPath0
+        legacyLanes.get(0).laneOptionsConfig.ffmpegConfig.get(0).lowBitrateStreamPath = "/cam_01_low";
+        String dualSerialized = parser.serialize(legacyLanes);
+        assertTrue(dualSerialized.lines().findFirst().orElseThrow().contains("LowBitrateStreamPath0"));
+        var dualRoundTripped = parser.deserialize(dualSerialized);
+        assertEquals("/cam_01_low",
+                dualRoundTripped.get(0).laneOptionsConfig.ffmpegConfig.get(0).lowBitrateStreamPath);
+
+        // Also accept SubstreamPath0 alias in operator-authored CSVs
+        String substreamAliasCsv = dualSerialized.replace("LowBitrateStreamPath0", "SubstreamPath0");
+        var aliasParsed = parser.deserialize(substreamAliasCsv);
+        assertEquals("/cam_01_low",
+                aliasParsed.get(0).laneOptionsConfig.ffmpegConfig.get(0).lowBitrateStreamPath);
+    }
+
 }

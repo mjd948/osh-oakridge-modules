@@ -22,6 +22,7 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Sev
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.SparklineSeries;
 import com.botts.impl.service.oscar.diagnostics.health.rule.AssessmentContext;
 import com.botts.impl.service.oscar.diagnostics.health.rule.TriggeredAssessment;
+import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
 
 import java.time.Instant;
 import java.time.YearMonth;
@@ -361,7 +362,7 @@ public final class SeasonalAnalysisEngine {
             List<LaneHourRollup> series = new ArrayList<>(byHour.values());
             Set<Long> rainHours = SubsystemHealthEvaluator.identifyRainfallHours(series);
 
-            String laneLabel = laneUid;
+            String laneLabel = BuiltInRuleHelpers.resolveLaneLabel(series, laneUid);
             String equipmentFamily = "GENERIC_RPM";
             String driverModel = null;
             String operationalView = null;
@@ -384,7 +385,7 @@ public final class SeasonalAnalysisEngine {
             List<Double> neutronFanoVals = new ArrayList<>();
 
             for (LaneHourRollup r : series) {
-                if (r.laneLabel != null && !r.laneLabel.isBlank()) {
+                if (r.laneLabel != null && !r.laneLabel.isBlank() && !BuiltInRuleHelpers.isUrnLabel(r.laneLabel)) {
                     laneLabel = r.laneLabel.trim();
                 }
                 if (r.equipmentFamily != null && !r.equipmentFamily.isBlank()) {
@@ -1178,11 +1179,22 @@ public final class SeasonalAnalysisEngine {
         LaneHourRollup latestRollup = (liveRollups != null && !liveRollups.isEmpty())
                 ? liveRollups.get(liveRollups.size() - 1) : null;
 
-        String laneLabel = firstNonBlank(
-                latestRollup != null ? latestRollup.laneLabel : null,
-                latestSummary.laneLabel(),
-                laneUid
-        );
+        String summaryLabel = null;
+        for (int i = laneSummaries.size() - 1; i >= 0; i--) {
+            LaneMonthSeasonalSummary s = laneSummaries.get(i);
+            if (s != null && s.laneLabel() != null && !s.laneLabel().isBlank()
+                    && !BuiltInRuleHelpers.isUrnLabel(s.laneLabel())) {
+                summaryLabel = s.laneLabel().trim();
+                break;
+            }
+        }
+        String laneLabel = (liveRollups != null && !liveRollups.isEmpty())
+                ? BuiltInRuleHelpers.safeLabel(
+                        BuiltInRuleHelpers.resolveLaneLabel(liveRollups, summaryLabel != null ? summaryLabel : latestSummary.laneLabel()),
+                        laneUid)
+                : BuiltInRuleHelpers.safeLabel(
+                        summaryLabel != null ? summaryLabel : latestSummary.laneLabel(),
+                        laneUid);
         String equipmentFamily = firstNonBlank(
                 latestRollup != null ? latestRollup.equipmentFamily : null,
                 latestSummary.equipmentFamily(),

@@ -1113,6 +1113,55 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 passkeySetupBtn = "\u03a1\u03cd\u03b8\u03bc\u03b9\u03c3\u03b7 Passkey & \u03c3\u03cd\u03bd\u03b4\u03b5\u03c3\u03b7 (\u03a3\u03c5\u03bd\u03b9\u03c3\u03c4\u03ac\u03c4\u03b1\u03b9)";
                 passkeyNamePlaceholder = "\u03a0\u03c1\u03bf\u03b1\u03b9\u03c1\u03b5\u03c4\u03b9\u03ba\u03ae \u03b5\u03c4\u03b9\u03ba\u03ad\u03c4\u03b1 (\u03c0.\u03c7. iPhone, Windows Hello \u03ae YubiKey)";
                 break;
+            case "zh":
+                welcomeTitle = "激活您的 OSCAR 账户";
+                welcomeSub = "一键设置通行密钥（Passkey）或设置私人密码以完成登录。";
+                invalidInviteMsg = "此注册邀请链接无效、已过期或已被使用。";
+                passkeySetupBtn = "设置通行密钥并登录（推荐）";
+                passkeyNamePlaceholder = "可选设备标签（例如 iPhone、Windows Hello 或 YubiKey）";
+                break;
+            case "hi":
+                welcomeTitle = "अपना OSCAR खाता सक्रिय करें";
+                welcomeSub = "साइन इन पूरा करने के लिए 1-टैप Passkey सेट करें या निजी पासवर्ड चुनें।";
+                invalidInviteMsg = "यह नामांकन आमंत्रण लिंक अमान्य है, समाप्त हो चुका है या पहले ही उपयोग किया जा चुका है।";
+                passkeySetupBtn = "Passkey सेट करें और साइन इन करें (अनुशंसित)";
+                passkeyNamePlaceholder = "वैकल्पिक डिवाइस लेबल (उदा. iPhone, Windows Hello, या YubiKey)";
+                break;
+            case "ar":
+                welcomeTitle = "تفعيل حساب OSCAR الخاص بك";
+                welcomeSub = "قم بإعداد مفتاح مرور (Passkey) بلمسة واحدة أو اختر كلمة مرور خاصة لإتمام تسجيل الدخول.";
+                invalidInviteMsg = "رابط دعوة التسجيل هذا غير صالح أو منتهي الصلاحية أو تم استخدامه بالفعل.";
+                passkeySetupBtn = "إعداد مفتاح المرور وتسجيل الدخول (موصى به)";
+                passkeyNamePlaceholder = "تسمية اختيارية للجهاز (مثل iPhone أو Windows Hello أو YubiKey)";
+                break;
+            case "bn":
+                welcomeTitle = "আপনার OSCAR অ্যাকাউন্ট সক্রিয় করুন";
+                welcomeSub = "সাইন ইন সম্পন্ন করতে ১-ট্যাপ Passkey সেট করুন অথবা একটি ব্যক্তিগত পাসওয়ার্ড বেছে নিন।";
+                invalidInviteMsg = "এই নিবন্ধন আমন্ত্রণ লিঙ্কটি অবৈধ, মেয়াদোত্তীর্ণ বা ইতিমধ্যে ব্যবহৃত হয়েছে।";
+                passkeySetupBtn = "Passkey সেট আপ ও সাইন ইন করুন (প্রস্তাবিত)";
+                passkeyNamePlaceholder = "ঐচ্ছিক ডিভাইস লেবেল (যেমন iPhone, Windows Hello বা YubiKey)";
+                break;
+            case "pt":
+                welcomeTitle = "Ative sua conta OSCAR";
+                welcomeSub = "Configure uma chave de acesso (Passkey) com um toque ou escolha uma senha privada para concluir o acesso.";
+                invalidInviteMsg = "Este link de convite de cadastro é inválido, expirou ou já foi utilizado.";
+                passkeySetupBtn = "Configurar Passkey e entrar (Recomendado)";
+                passkeyNamePlaceholder = "Rótulo opcional do dispositivo (ex.: iPhone, Windows Hello ou YubiKey)";
+                break;
+            case "ru":
+                welcomeTitle = "Активация учетной записи OSCAR";
+                welcomeSub = "Настройте ключ доступа (Passkey) в одно касание или задайте личный пароль для завершения входа.";
+                invalidInviteMsg = "Эта ссылка-приглашение недействительна, просрочена или уже использована.";
+                passkeySetupBtn = "Настроить Passkey и войти (Рекомендуется)";
+                passkeyNamePlaceholder = "Необязательная метка устройства (например, iPhone, Windows Hello или YubiKey)";
+                break;
+            case "ur":
+                welcomeTitle = "اپنا OSCAR اکاؤنٹ فعال کریں";
+                welcomeSub = "سائن ان مکمل کرنے کے لیے 1-ٹیپ Passkey سیٹ کریں یا ذاتی پاس ورڈ منتخب کریں۔";
+                invalidInviteMsg = "یہ اندراج دعوتی لنک غلط ہے، میعاد ختم ہو چکی ہے، یا پہلے ہی استعمال ہو چکا ہے۔";
+                passkeySetupBtn = "Passkey سیٹ کریں اور سائن ان کریں (تجویز کردہ)";
+                passkeyNamePlaceholder = "اختیاری ڈیوائس لیبل (مثلاً iPhone، Windows Hello، یا YubiKey)";
+                break;
             default:
                 welcomeTitle = "Activate your OSCAR account";
                 welcomeSub = "Set up a 1-tap Passkey or choose a private password to finish signing in.";
@@ -1123,7 +1172,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         }
 
         StringBuilder bodyHtml = new StringBuilder();
-        bodyHtml.append("<!doctype html><html lang=\"").append(escapeHtml(copy.lang)).append("\"><head><meta charset=\"utf-8\">")
+        bodyHtml.append("<!doctype html><html lang=\"").append(escapeHtml(copy.lang))
+                .append("\" dir=\"").append(directionForLanguage(copy.lang)).append("\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
                 .append("<title>").append(escapeHtml(welcomeTitle)).append("</title><style>")
                 .append("body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}")
@@ -2419,15 +2469,30 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + renderLanguageLink("fr", "Fran\u00e7ais", copy.lang, encodedContinue)
                 + "<span aria-hidden=\"true\">&middot;</span>"
                 + renderLanguageLink("el", "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("zh", "\u4e2d\u6587", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("hi", "\u0939\u093f\u0928\u094d\u0926\u0940", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("ar", "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("bn", "\u09ac\u09be\u0982\u09b2\u09be", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("pt", "Portugu\u00eas", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("ru", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", copy.lang, encodedContinue)
+                + "<span aria-hidden=\"true\">&middot;</span>"
+                + renderLanguageLink("ur", "\u0627\u0631\u062f\u0648", copy.lang, encodedContinue)
                 + "</nav>";
 
-        String page = "<!doctype html><html lang=\"" + escapeHtml(copy.lang) + "\"><head><meta charset=\"utf-8\">"
+        String page = "<!doctype html><html lang=\"" + escapeHtml(copy.lang)
+                + "\" dir=\"" + directionForLanguage(copy.lang) + "\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>" + escapeHtml(copy.title) + "</title><style>"
                 + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;"
                 + "display:grid;place-items:center;min-height:100vh;margin:0}"
                 + "main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;"
-                + "width:min(25rem,calc(100% - 2.5rem))}"
+                + "width:min(26rem,calc(100% - 2.5rem))}"
                 + "h1{margin:0 0 .25rem;font-size:1.6rem;letter-spacing:.02em}p.sub{margin:0 0 1rem;color:#475569}"
                 + "label{display:block;margin-top:1rem;font-weight:500;font-size:.95rem}"
                 + "input[type=text],input[type=password],button,.sso-link{display:block;width:100%;box-sizing:border-box;font:inherit}"
@@ -2496,7 +2561,8 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 + " autocomplete=\"current-password\" spellcheck=\"false\" autocorrect=\"off\" autocapitalize=\"none\" autofocus>"
                 : "";
         String newPasswordAutofocus = requireCurrentPassword ? "" : " autofocus";
-        String page = "<!doctype html><html lang=\"" + escapeHtml(copy.lang) + "\"><head><meta charset=\"utf-8\">"
+        String page = "<!doctype html><html lang=\"" + escapeHtml(copy.lang)
+                + "\" dir=\"" + directionForLanguage(copy.lang) + "\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>" + escapeHtml(copy.changePasswordTitle) + "</title><style>"
                 + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}"
@@ -2540,8 +2606,9 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
 
     private static String renderLanguageLink(String code, String label, String activeLang, String encodedContinue) {
         String currentAttr = code.equals(activeLang) ? " aria-current=\"true\"" : "";
+        String dirAttr = isRtlLanguage(code) ? " dir=\"rtl\"" : "";
         return "<a href=\"" + LOGIN_PATH + "?lang=" + code + "&amp;continue=" + escapeHtml(encodedContinue)
-                + "\" lang=\"" + code + "\"" + currentAttr + ">" + escapeHtml(label) + "</a>";
+                + "\" lang=\"" + code + "\"" + dirAttr + currentAttr + ">" + escapeHtml(label) + "</a>";
     }
 
     // -------------------------------------------------------------------------
@@ -2926,10 +2993,25 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             case "es":
             case "fr":
             case "el":
+            case "zh":
+            case "hi":
+            case "ar":
+            case "bn":
+            case "pt":
+            case "ru":
+            case "ur":
                 return cleaned;
             default:
                 return null;
         }
+    }
+
+    static boolean isRtlLanguage(String lang) {
+        return "ar".equals(lang) || "ur".equals(lang);
+    }
+
+    static String directionForLanguage(String lang) {
+        return isRtlLanguage(lang) ? "rtl" : "ltr";
     }
 
     private void setLanguageCookie(HttpServletResponse response, String lang) {
@@ -3261,14 +3343,218 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 "\u039f\u03b9 \u03ba\u03c9\u03b4\u03b9\u03ba\u03bf\u03af \u03b4\u03b5\u03bd \u03c4\u03b1\u03b9\u03c1\u03b9\u03ac\u03b6\u03bf\u03c5\u03bd.",
                 "\u0393\u03bb\u03ce\u03c3\u03c3\u03b1");
 
+        private static final LoginCopy ZH = new LoginCopy(
+                "zh",
+                "登录 OSCAR",
+                "请登录以继续。",
+                "用户名或密码无效。",
+                "失败尝试次数过多。请等待一分钟后再试。",
+                "用户名",
+                "密码",
+                "显示",
+                "隐藏",
+                "保持登录状态直到我注销",
+                "登录",
+                "或",
+                "使用通行密钥（Passkey）登录",
+                "此通行密钥未在此 OSCAR 节点上注册或已被移除。",
+                "无法完成通行密钥登录。请使用密码登录或重试。",
+                "浏览器立即阻止了通行密钥访问。请检查地址栏中是否有证书警告图标（\u26a0\ufe0f / 不安全）。在 Android 上安装 OSCAR 根 CA 证书后，请打开设置 \u2192 应用 \u2192 Chrome \u2192 强行停止，然后在新标签页中重新打开 OSCAR 直至警告消失再重试。",
+                "使用以下方式登录：",
+                "组织单点登录（SSO）当前无法连接。请使用本地 OSCAR 密码或通行密钥登录。",
+                "更新您的 OSCAR 密码",
+                "请选择新密码（至少 14 个字符）以完成登录。",
+                "当前密码",
+                "新密码",
+                "确认新密码",
+                "保存密码并继续",
+                "两次输入的密码不匹配。",
+                "语言");
+
+        private static final LoginCopy HI = new LoginCopy(
+                "hi",
+                "OSCAR साइन इन",
+                "जारी रखने के लिए साइन इन करें।",
+                "अमान्य उपयोगकर्ता नाम या पासवर्ड।",
+                "बहुत अधिक विफल प्रयास। कृपया फिर से प्रयास करने से पहले एक मिनट प्रतीक्षा करें।",
+                "उपयोगकर्ता नाम",
+                "पासवर्ड",
+                "दिखाएँ",
+                "छिपाएँ",
+                "लॉग आउट करने तक मुझे साइन इन रखें",
+                "साइन इन करें",
+                "या",
+                "Passkey से साइन इन करें",
+                "यह Passkey अब इस OSCAR नोड पर पंजीकृत नहीं है।",
+                "Passkey साइन इन पूरा नहीं हो सका। अपने पासवर्ड का उपयोग करें या पुनः प्रयास करें।",
+                "आपके ब्राउज़र ने Passkey एक्सेस तुरंत ब्लॉक कर दिया। एड्रेस बार में प्रमाणपत्र चेतावनी आइकन (\u26a0\ufe0f / असुरक्षित) जांचें। Android पर OSCAR का Root CA प्रमाणपत्र इंस्टॉल करने के बाद, Settings \u2192 Apps \u2192 Chrome \u2192 Force stop खोलें, चेतावनी हटने तक नए टैब में OSCAR फिर से खोलें और पुनः प्रयास करें।",
+                "इसके साथ साइन इन करें",
+                "संगठन SSO वर्तमान में अनुपलब्ध है। अपने स्थानीय OSCAR पासवर्ड या Passkey से साइन इन करें।",
+                "अपना OSCAR पासवर्ड अपडेट करें",
+                "साइन इन पूरा करने के लिए एक नया पासवर्ड (कम से कम 14 वर्ण) चुनें।",
+                "वर्तमान पासवर्ड",
+                "नया पासवर्ड",
+                "नए पासवर्ड की पुष्टि करें",
+                "पासवर्ड सहेजें और जारी रखें",
+                "पासवर्ड मेल नहीं खाते।",
+                "भाषा");
+
+        private static final LoginCopy AR = new LoginCopy(
+                "ar",
+                "تسجيل الدخول إلى OSCAR",
+                "سجّل الدخول للمتابعة.",
+                "اسم المستخدم أو كلمة المرور غير صالحة.",
+                "محاولات فاشلة كثيرة جدًا. يرجى الانتظار دقيقة واحدة قبل المحاولة مرة أخرى.",
+                "اسم المستخدم",
+                "كلمة المرور",
+                "إظهار",
+                "إخفاء",
+                "إبقائي مسجّل الدخول حتى أقوم بتسجيل الخروج",
+                "تسجيل الدخول",
+                "أو",
+                "تسجيل الدخول باستخدام مفتاح المرور (Passkey)",
+                "مفتاح المرور هذا لم يعد مسجّلًا على عقدة OSCAR هذه.",
+                "تعذّر إكمال تسجيل الدخول بمفتاح المرور. استخدم كلمة المرور أو حاول مرة أخرى.",
+                "قام المتصفح بحظر الوصول إلى مفتاح المرور فورًا. تحقّق من شريط العنوان بحثًا عن أيقونة تحذير الشهادة (\u26a0\ufe0f / غير آمن). على Android بعد تثبيت شهادة Root CA لنظام OSCAR، افتح الإعدادات \u2192 التطبيقات \u2192 Chrome \u2192 فرض الإيقاف، ثم أعد فتح OSCAR في علامة تبويب جديدة حتى يختفي التحذير وحاول مرة أخرى.",
+                "تسجيل الدخول باستخدام",
+                "خدمة الدخول الموحّد (SSO) للمؤسسة غير متاحة حاليًا. سجّل الدخول بكلمة مرور OSCAR المحلية أو مفتاح المرور.",
+                "تحديث كلمة مرور OSCAR",
+                "اختر كلمة مرور جديدة (14 حرفًا على الأقل) لإكمال تسجيل الدخول.",
+                "كلمة المرور الحالية",
+                "كلمة المرور الجديدة",
+                "تأكيد كلمة المرور الجديدة",
+                "حفظ كلمة المرور والمتابعة",
+                "كلمتا المرور غير متطابقتين.",
+                "اللغة");
+
+        private static final LoginCopy BN = new LoginCopy(
+                "bn",
+                "OSCAR সাইন ইন",
+                "চালিয়ে যেতে সাইন ইন করুন।",
+                "অবৈধ ব্যবহারকারীর নাম বা পাসওয়ার্ড।",
+                "অতিরিক্ত ব্যর্থ চেষ্টা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করার আগে এক মিনিট অপেক্ষা করুন।",
+                "ব্যবহারকারীর নাম",
+                "পাসওয়ার্ড",
+                "দেখান",
+                "লুকান",
+                "লগ আউট না করা পর্যন্ত আমাকে সাইন ইন রাখুন",
+                "সাইন ইন",
+                "অথবা",
+                "Passkey দিয়ে সাইন ইন করুন",
+                "এই Passkey টি আর এই OSCAR নোডে নিবন্ধিত নেই।",
+                "Passkey সাইন ইন সম্পন্ন করা যায়নি। আপনার পাসওয়ার্ড ব্যবহার করুন বা আবার চেষ্টা করুন।",
+                "আপনার ব্রাউজার তাৎক্ষণিকভাবে Passkey অ্যাক্সেস ব্লক করেছে। অ্যাড্রেস বারে সার্টিফিকেট সতর্কতা আইকন (\u26a0\ufe0f / নিরাপদ নয়) পরীক্ষা করুন। Android-এ OSCAR-এর Root CA সার্টিফিকেট ইনস্টল করার পরে Settings \u2192 Apps \u2192 Chrome \u2192 Force stop খুলুন, সতর্কতা দূর না হওয়া পর্যন্ত নতুন ট্যাবে OSCAR পুনরায় খুলুন এবং আবার চেষ্টা করুন।",
+                "এর মাধ্যমে সাইন ইন করুন",
+                "প্রতিষ্ঠানের SSO বর্তমানে অপ্রাপ্য। আপনার স্থানীয় OSCAR পাসওয়ার্ড বা Passkey দিয়ে সাইন ইন করুন।",
+                "আপনার OSCAR পাসওয়ার্ড আপডেট করুন",
+                "সাইন ইন সম্পূর্ণ করতে একটি নতুন পাসওয়ার্ড (অন্তত ১৪ অক্ষরের) বেছে নিন।",
+                "বর্তমান পাসওয়ার্ড",
+                "নতুন পাসওয়ার্ড",
+                "নতুন পাসওয়ার্ড নিশ্চিত করুন",
+                "পাসওয়ার্ড সংরক্ষণ ও চালিয়ে যান",
+                "পাসওয়ার্ড দুটি মেলেনি।",
+                "ভাষা");
+
+        private static final LoginCopy PT = new LoginCopy(
+                "pt",
+                "Entrar no OSCAR",
+                "Entre para continuar.",
+                "Nome de usuário ou senha inválidos.",
+                "Muitas tentativas malsucedidas. Aguarde um minuto antes de tentar novamente.",
+                "Usuário",
+                "Senha",
+                "Mostrar",
+                "Ocultar",
+                "Manter-me conectado até sair",
+                "Entrar",
+                "ou",
+                "Entrar com chave de acesso (Passkey)",
+                "Esta chave de acesso não está mais registrada neste nó OSCAR.",
+                "Não foi possível concluir o acesso com Passkey. Use sua senha ou tente novamente.",
+                "Seu navegador bloqueou imediatamente o acesso por Passkey. Verifique a barra de endereços quanto a um ícone de aviso de certificado (\u26a0\ufe0f / Não seguro). No Android, após instalar o certificado CA Raiz do OSCAR, abra Configurações \u2192 Apps \u2192 Chrome \u2192 Forçar parada, reabra o OSCAR em uma nova guia até o aviso desaparecer e tente novamente.",
+                "Entrar com",
+                "O SSO da organização está indisponível no momento. Entre com sua senha local do OSCAR ou Passkey.",
+                "Atualizar sua senha do OSCAR",
+                "Escolha uma nova senha (pelo menos 14 caracteres) para concluir o acesso.",
+                "Senha atual",
+                "Nova senha",
+                "Confirmar nova senha",
+                "Salvar senha e continuar",
+                "As senhas não coincidem.",
+                "Idioma");
+
+        private static final LoginCopy RU = new LoginCopy(
+                "ru",
+                "Вход в OSCAR",
+                "Войдите, чтобы продолжить.",
+                "Неверное имя пользователя или пароль.",
+                "Слишком много неудачных попыток. Подождите одну минуту перед повторной попыткой.",
+                "Имя пользователя",
+                "Пароль",
+                "Показать",
+                "Скрыть",
+                "Оставаться в системе до явного выхода",
+                "Войти",
+                "или",
+                "Войти с помощью ключа доступа (Passkey)",
+                "Этот ключ доступа больше не зарегистрирован на данном узле OSCAR.",
+                "Не удалось выполнить вход по ключу доступа. Используйте пароль или повторите попытку.",
+                "Браузер немедленно заблокировал доступ к Passkey. Проверьте адресную строку на наличие значка предупреждения о сертификате (\u26a0\ufe0f / Не защищено). На Android после установки корневого сертификата CA OSCAR откройте Настройки \u2192 Приложения \u2192 Chrome \u2192 Остановить, откройте OSCAR в новой вкладке до исчезновения предупреждения и повторите попытку.",
+                "Войти через",
+                "Корпоративный SSO сейчас недоступен. Войдите с помощью локального пароля OSCAR или ключа Passkey.",
+                "Обновление пароля OSCAR",
+                "Задайте новый пароль (не менее 14 символов), чтобы завершить вход.",
+                "Текущий пароль",
+                "Новый пароль",
+                "Подтвердите новый пароль",
+                "Сохранить пароль и продолжить",
+                "Пароли не совпадают.",
+                "Язык");
+
+        private static final LoginCopy UR = new LoginCopy(
+                "ur",
+                "OSCAR سائن ان",
+                "جاری رکھنے کے لیے سائن ان کریں۔",
+                "صارف نام یا پاس ورڈ غلط ہے۔",
+                "بہت زیادہ ناکام کوششیں۔ براہ کرم دوبارہ کوشش کرنے سے پہلے ایک منٹ انتظار کریں۔",
+                "صارف نام",
+                "پاس ورڈ",
+                "دکھائیں",
+                "چھپائیں",
+                "لاگ آؤٹ کرنے تک مجھے سائن ان رکھیں",
+                "سائن ان کریں",
+                "یا",
+                "Passkey کے ساتھ سائن ان کریں",
+                "یہ Passkey اب اس OSCAR نوڈ پر رجسٹرڈ نہیں ہے۔",
+                "Passkey سائن ان مکمل نہ ہو سکا۔ اپنا پاس ورڈ استعمال کریں یا دوبارہ کوشش کریں۔",
+                "آپ کے براؤزر نے Passkey رسائی فوری طور پر بلاک کر دی۔ ایڈریس بار میں سرٹیفکیٹ انتباہی آئیکن (\u26a0\ufe0f / غیر محفوظ) چیک کریں۔ Android پر OSCAR کا Root CA سرٹیفکیٹ انسٹال کرنے کے بعد، Settings \u2192 Apps \u2192 Chrome \u2192 Force stop کھولیں، انتباہ ختم ہونے تک نئے ٹیب میں OSCAR دوبارہ کھولیں اور پھر کوشش کریں۔",
+                "اس کے ساتھ سائن ان کریں",
+                "تنظیم کا SSO فی الحال دستیاب نہیں ہے۔ اپنے مقامی OSCAR پاس ورڈ یا Passkey سے سائن ان کریں۔",
+                "اپنا OSCAR پاس ورڈ اپ ڈیٹ کریں",
+                "سائن ان مکمل کرنے کے لیے نیا پاس ورڈ (کم از کم 14 حروف) منتخب کریں۔",
+                "موجودہ پاس ورڈ",
+                "نیا پاس ورڈ",
+                "نئے پاس ورڈ کی تصدیق کریں",
+                "پاس ورڈ محفوظ کریں اور جاری رکھیں",
+                "پاس ورڈ مماثل نہیں ہیں۔",
+                "زبان");
+
         static LoginCopy forLanguage(String lang) {
-            if ("es".equals(lang))
-                return ES;
-            if ("fr".equals(lang))
-                return FR;
-            if ("el".equals(lang))
-                return EL;
-            return EN;
+            if (lang == null)
+                return EN;
+            switch (lang) {
+                case "es": return ES;
+                case "fr": return FR;
+                case "el": return EL;
+                case "zh": return ZH;
+                case "hi": return HI;
+                case "ar": return AR;
+                case "bn": return BN;
+                case "pt": return PT;
+                case "ru": return RU;
+                case "ur": return UR;
+                default: return EN;
+            }
         }
     }
 

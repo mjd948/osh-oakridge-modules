@@ -425,6 +425,7 @@ public class SubsystemHealthDetectorsAndRearmTest {
             hr.nvmeAvailableSparePct = 12.0;
             hr.nvmeMediaErrors = 2L;
             hr.diskUsedPct = 72.0 + ((96 - h) / 96.0) * 8.0; // +2%/day -> reaches 85% in ~2.5 days
+            hr.cpuTempCMax = (h <= 5) ? 90.0 : 58.0;
             hr.cpuThermalThrottleDelta = (h <= 5) ? 1 : 0;
             hr.nicLinkSpeedMbps = h > 10 ? 1000 : 100;
             hr.ntpMaxOffsetMs = h == 0 ? 720.0 : 2.0;
@@ -2001,16 +2002,36 @@ public class SubsystemHealthDetectorsAndRearmTest {
         assertTrue(downInd.observedText.contains("link speed downgraded from 1000 Mbps to 100 Mbps"));
         assertTrue(downInd.observedText.contains("4 link carrier changes in 24h"));
 
-        // 4. Massive sustained RX drops (>= 50,000) -> triggers with sustained RX drops wording
-        HostHourRollup massiveDropsHr = new HostHourRollup();
-        massiveDropsHr.bucketHourEpochSec = endHour - 3600L;
-        massiveDropsHr.nicLinkSpeedMbps = 1000;
-        massiveDropsHr.nicRxDroppedDelta = 60_000L;
-        EvaluationResult massiveRes = evaluate(Map.of(), Map.of(), List.of(massiveDropsHr), List.of(), List.of(),
+        // 4. Benign Linux ~60k/24h kernel multicast/broadcast RX drops (~2.5k/hr, 0 HW errors, 0 bursts) -> NO alert!
+        List<HostHourRollup> benignLinuxDrops24h = new ArrayList<>();
+        for (int h = 23; h >= 0; h--) {
+            HostHourRollup hr = new HostHourRollup();
+            hr.bucketHourEpochSec = endHour - (h * 3600L);
+            hr.nicLinkSpeedMbps = 1000;
+            hr.nicRxTxErrorsDelta = 0L;
+            hr.nicRxDroppedDelta = 2_500L; // 60,000/24h benign software drops
+            hr.nicCarrierChangesDelta = 0L;
+            benignLinuxDrops24h.add(hr);
+        }
+        EvaluationResult benignLinuxRes = evaluate(Map.of(), Map.of(), benignLinuxDrops24h, List.of(), List.of(),
+                Map.of(), healthyNicSnap, null, null);
+        assertNull("60,000 benign Linux rx_dropped over 24h with 0 HW errors/bursts must NOT fire DIAG-NET-CORRELATED-DROP",
+                findDtc(benignLinuxRes, DtcCode.DIAG_NET_CORRELATED_DROP));
+
+        // 4a. Unmistakable catastrophic RX drop flood (>= 500,000 across >=2 high-drop hours) -> triggers with sustained RX drops wording
+        List<HostHourRollup> massiveDropsSeries = new ArrayList<>();
+        for (int h = 3; h >= 1; h--) {
+            HostHourRollup massiveDropsHr = new HostHourRollup();
+            massiveDropsHr.bucketHourEpochSec = endHour - (h * 3600L);
+            massiveDropsHr.nicLinkSpeedMbps = 1000;
+            massiveDropsHr.nicRxDroppedDelta = 200_000L; // 600,000 sustained over 3 hours
+            massiveDropsSeries.add(massiveDropsHr);
+        }
+        EvaluationResult massiveRes = evaluate(Map.of(), Map.of(), massiveDropsSeries, List.of(), List.of(),
                 Map.of(), healthyNicSnap, null, null);
         DiagnosticIndicator massiveInd = findDtc(massiveRes, DtcCode.DIAG_NET_CORRELATED_DROP);
         assertNotNull(massiveInd);
-        assertTrue(massiveInd.observedText.contains("60000 sustained RX packet drops in 24h"));
+        assertTrue(massiveInd.observedText.contains("600000 sustained RX packet drops in 24h"));
 
         // 4b. Moderate RX drops (150) paired with correlated 3-lane outage burst -> triggers sustained RX packet drops
         long burstMs = NOW.minusSeconds(3600).toEpochMilli();
@@ -2538,7 +2559,10 @@ public class SubsystemHealthDetectorsAndRearmTest {
             HostHourRollup hr = new HostHourRollup();
             hr.bucketHourEpochSec = endHour - h * 3600L;
             hr.diskUsedPct = 79.0 + ((72 - h) / 72.0) * 3.0; // +1%/day -> 82% now, ~3.0 days to 85%
-            if (h < 4) hr.cpuThermalThrottleDelta = 2;
+            if (h < 4) {
+                hr.cpuTempCMax = 90.0;
+                hr.cpuThermalThrottleDelta = 2;
+            }
             hostSeries.add(hr);
         }
         GatewayTlsStatus tlsSnap = new GatewayTlsStatus(true, GatewayTlsCertInspector.STATUS_CRITICAL, 10L,

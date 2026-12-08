@@ -257,11 +257,78 @@ public final class LaneEndpointSync {
         return endpoint.toString();
     }
 
+    /**
+     * Resolves an optional {@link FFMpegConfig#lowBitrateStreamPath} into a full RTSP connection
+     * string. Accepts either a full URL (e.g. {@code rtsp://...} or {@code rtsps://...}) or a
+     * relative stream path (e.g. {@code /cam_01_low}) resolved against this camera's host, port,
+     * and credentials. Returns {@code null} when unconfigured/blank.
+     */
+    public static String buildCameraLowBitrateConnectionString(FFMpegConfig ffmpegConfig) {
+        if (ffmpegConfig == null || ffmpegConfig.lowBitrateStreamPath == null
+                || ffmpegConfig.lowBitrateStreamPath.isBlank()) {
+            return null;
+        }
+        sanitizeSimpleCameraConfig(ffmpegConfig);
+        String raw = ffmpegConfig.lowBitrateStreamPath.trim();
+        int schemeIdx = raw.indexOf("://");
+        if (schemeIdx > 0) {
+            return raw;
+        }
+        if (ffmpegConfig.remoteHost == null || ffmpegConfig.remoteHost.isBlank()) {
+            return null;
+        }
+
+        String host = ffmpegConfig.remoteHost.trim();
+        StringBuilder endpoint = new StringBuilder("rtsp://");
+        if (ffmpegConfig.username != null && !ffmpegConfig.username.isBlank()) {
+            endpoint.append(ffmpegConfig.username);
+            endpoint.append(":");
+            endpoint.append(ffmpegConfig.password != null ? ffmpegConfig.password : "");
+            endpoint.append("@");
+        }
+        endpoint.append(host);
+
+        if (!remoteHostHasExplicitPort(host) && LEGACY_PORT_STREAM_PATH.matcher(raw).matches()) {
+            endpoint.append(raw);
+            return endpoint.toString();
+        }
+        if (ffmpegConfig instanceof SonyCameraConfig && !remoteHostHasExplicitPort(host)) {
+            endpoint.append(":554");
+        }
+        endpoint.append(LaneSystem.normalizeStreamPath(raw, "/"));
+        return endpoint.toString();
+    }
+
+    private static String normalizeOptionalConnectionString(String connectionString) {
+        if (connectionString == null) {
+            return null;
+        }
+        String trimmed = connectionString.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String extractLowBitrateStreamPath(String lowBitrateConnectionString, ParsedRtspEndpoint primaryParsed) {
+        String normalizedLow = normalizeOptionalConnectionString(lowBitrateConnectionString);
+        if (normalizedLow == null) {
+            return null;
+        }
+        ParsedRtspEndpoint parsedLow = parseRtspConnectionString(normalizedLow);
+        if (parsedLow != null && primaryParsed != null
+                && "rtsp".equals(parsedLow.scheme())
+                && Objects.equals(parsedLow.username(), primaryParsed.username())
+                && Objects.equals(parsedLow.password(), primaryParsed.password())
+                && Objects.equals(parsedLow.remoteHost(), primaryParsed.remoteHost())) {
+            return parsedLow.streamPath();
+        }
+        return normalizedLow;
+    }
+
     public static FFMPEGConfig createInitialFFmpegChildConfig(
             LaneConfig laneConfig,
             FFMpegConfig ffmpegConfig,
             int videoIndex) {
         String connectionString = buildCameraConnectionString(ffmpegConfig);
+        String lowBitrateConnectionString = buildCameraLowBitrateConnectionString(ffmpegConfig);
         FFMPEGConfig config = new FFMPEGConfig();
         config.connection.useTCP = true;
         config.connection.fps = 30;
@@ -269,13 +336,14 @@ public final class LaneEndpointSync {
         config.serialNumber = cameraSerialNumber(laneConfig.uniqueID, videoIndex);
         config.autoStart = true;
         config.connection.connectionString = connectionString;
+        config.connection.lowBitrateConnectionString = lowBitrateConnectionString;
         config.moduleClass = FFMPEGSensor.class.getCanonicalName();
         config.connectionConfig.connectTimeout = 4500;
         config.connectionConfig.reconnectAttempts = -1;
         config.output.useHLS = true;
         config.output.useVideoFrames = false;
         config.connection.bufferSize = ffmpegConfig.bufferSize;
-        ffmpegConfig.markSyncedEndpoint(cameraSyncToken(connectionString, ffmpegConfig.bufferSize));
+        ffmpegConfig.markSyncedEndpoint(cameraSyncToken(connectionString, ffmpegConfig.bufferSize, lowBitrateConnectionString));
         return config;
     }
 
@@ -360,6 +428,9 @@ public final class LaneEndpointSync {
         String connStr = (childConfig != null && childConfig.connection != null)
                 ? childConfig.connection.connectionString
                 : null;
+        String lowConnStr = (childConfig != null && childConfig.connection != null)
+                ? normalizeOptionalConnectionString(childConfig.connection.lowBitrateConnectionString)
+                : null;
         int bufferSize = (childConfig != null && childConfig.connection != null)
                 ? childConfig.connection.bufferSize
                 : (existingSimple != null ? existingSimple.bufferSize : 0);
@@ -368,6 +439,7 @@ public final class LaneEndpointSync {
         if (parsed == null) {
             return existingSimple;
         }
+        String simpleLowPath = extractLowBitrateStreamPath(lowConnStr, parsed);
 
         FFMpegConfig target;
         if (existingSimple instanceof AxisCameraConfig axisCfg) {
@@ -392,7 +464,8 @@ public final class LaneEndpointSync {
             sonyCfg.username = parsed.username();
             sonyCfg.password = parsed.password();
             sonyCfg.bufferSize = bufferSize;
-            sonyCfg.markSyncedEndpoint(cameraSyncToken(connStr, bufferSize));
+            sonyCfg.lowBitrateStreamPath = simpleLowPath;
+            sonyCfg.markSyncedEndpoint(cameraSyncToken(connStr.trim(), bufferSize, lowConnStr));
             return sonyCfg;
         } else if (existingSimple instanceof CustomCameraConfig customCfg) {
             customCfg.streamPath = parsed.streamPath();
@@ -407,7 +480,8 @@ public final class LaneEndpointSync {
         target.username = parsed.username();
         target.password = parsed.password();
         target.bufferSize = bufferSize;
-        target.markSyncedEndpoint(cameraSyncToken(connStr.trim(), bufferSize));
+        target.lowBitrateStreamPath = simpleLowPath;
+        target.markSyncedEndpoint(cameraSyncToken(connStr.trim(), bufferSize, lowConnStr));
         return target;
     }
 
@@ -423,12 +497,16 @@ public final class LaneEndpointSync {
         }
 
         String parentConn = buildCameraConnectionString(simpleConfig);
-        String parentToken = cameraSyncToken(parentConn, simpleConfig.bufferSize);
+        String parentLowConn = buildCameraLowBitrateConnectionString(simpleConfig);
+        String parentToken = cameraSyncToken(parentConn, simpleConfig.bufferSize, parentLowConn);
         String childConn = existingChildConfig.connection != null && existingChildConfig.connection.connectionString != null
                 ? existingChildConfig.connection.connectionString.trim()
                 : "";
+        String childLowConn = existingChildConfig.connection != null
+                ? normalizeOptionalConnectionString(existingChildConfig.connection.lowBitrateConnectionString)
+                : null;
         int childBuffer = existingChildConfig.connection != null ? existingChildConfig.connection.bufferSize : 0;
-        String childToken = cameraSyncToken(childConn, childBuffer);
+        String childToken = cameraSyncToken(childConn, childBuffer, childLowConn);
 
         String lastSynced = normalizeCameraToken(simpleConfig.lastSyncedEndpoint(), simpleConfig.bufferSize);
 
@@ -447,6 +525,7 @@ public final class LaneEndpointSync {
 
         if (parentWins || childConn.isEmpty()) {
             existingChildConfig.connection.connectionString = parentConn;
+            existingChildConfig.connection.lowBitrateConnectionString = parentLowConn;
             existingChildConfig.connection.bufferSize = simpleConfig.bufferSize;
             if (existingChildConfig.serialNumber == null || existingChildConfig.serialNumber.isBlank()) {
                 existingChildConfig.serialNumber = cameraSerialNumber(
@@ -797,8 +876,10 @@ public final class LaneEndpointSync {
                 || (rpmConfig instanceof PhoneRPMConfig && childConfig instanceof PhonePushConfig);
     }
 
-    private static String cameraSyncToken(String connectionString, int bufferSize) {
-        return (connectionString == null ? "" : connectionString.trim()) + "|buf=" + bufferSize;
+    private static String cameraSyncToken(String connectionString, int bufferSize, String lowBitrateConnectionString) {
+        String base = (connectionString == null ? "" : connectionString.trim()) + "|buf=" + bufferSize;
+        String normalizedLow = normalizeOptionalConnectionString(lowBitrateConnectionString);
+        return normalizedLow == null ? base : base + "|low=" + normalizedLow;
     }
 
     private static String normalizeCameraToken(String stored, int fallbackBufferSize) {
@@ -808,7 +889,7 @@ public final class LaneEndpointSync {
         if (stored.contains("|buf=")) {
             return stored;
         }
-        return cameraSyncToken(stored, fallbackBufferSize);
+        return cameraSyncToken(stored, fallbackBufferSize, null);
     }
 
     static String rpmSyncToken(RPMConfig rpm) {

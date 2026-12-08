@@ -34,8 +34,9 @@ import java.util.Map;
  *       users ({@code {"sandboxMode": false}} in production; full Training Coach state and
  *       verification snapshot when {@code OSCAR_SANDBOX_MODE=true}).</li>
  *   <li>{@code GET /samples/<file>}: Downloads built-in practice files inside sandbox mode.</li>
- *   <li>{@code POST /inject}, {@code POST /stage-track}, {@code POST /certificate}:
- *       Interactive Training Coach controls inside sandbox mode (CSRF-protected).</li>
+ *   <li>{@code POST /inject}, {@code POST /stage-track}, {@code POST /certificate},
+ *       {@code POST /presence}: Interactive Training Coach and in-memory sandbox
+ *       presence endpoints active strictly inside sandbox mode (CSRF-protected).</li>
  *   <li>{@code GET|POST /host}: Host sandbox launcher/status bridge available from
  *       {@code Guided Walkthrough} and {@code Help (?)}. Any authenticated user may inspect
  *       host status/shutdown countdown and queue an idempotent {@code start}; only
@@ -114,14 +115,14 @@ public final class TrainingSandboxServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String sub = normalizeSubpath(req);
+        if (!requireAuthenticatedUser(req, resp)) {
+            return;
+        }
         if (!verifyCsrfHeaderOrSameOrigin(req, resp)) {
             return;
         }
 
         if ("/host".equals(sub)) {
-            if (!requireAuthenticatedUser(req, resp)) {
-                return;
-            }
             String username = OscarServletSecurity.resolveUsername(req);
             boolean isAdmin = isEffectiveAdmin(username, req);
             try {
@@ -150,9 +151,6 @@ public final class TrainingSandboxServlet extends HttpServlet {
             return;
         }
 
-        if (!requireAuthenticatedUser(req, resp)) {
-            return;
-        }
         if (!TrainingSandboxEnvironment.isSandboxMode()) {
             sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN,
                     "Training Sandbox simulation controls are strictly disabled on operational nodes.");
@@ -161,6 +159,16 @@ public final class TrainingSandboxServlet extends HttpServlet {
 
         try {
             switch (sub) {
+                case "/presence" -> {
+                    JsonObject body = parseJsonBody(req);
+                    // Derive username strictly server-side; ignore any client-supplied username field.
+                    String username = OscarServletSecurity.resolveUsername(req);
+                    String tabId = optStringPrimitive(body, "tabId");
+                    String activeTrack = optStringPrimitive(body, "activeTrack");
+                    boolean leaving = parseOptionalBoolean(body, "leaving", false);
+                    sendJson(resp, HttpServletResponse.SC_OK,
+                            manager.recordPresence(tabId, username, activeTrack, leaving));
+                }
                 case "/inject" -> {
                     JsonObject body = parseJsonBody(req);
                     String scenario = body.has("scenario") && body.get("scenario").isJsonPrimitive()
@@ -324,6 +332,26 @@ public final class TrainingSandboxServlet extends HttpServlet {
             return "";
         }
         return obj.get(key).getAsString().trim();
+    }
+
+    private static String optStringPrimitive(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return null;
+        }
+        if (!obj.get(key).isJsonPrimitive() || !obj.getAsJsonPrimitive(key).isString()) {
+            return null;
+        }
+        return obj.getAsJsonPrimitive(key).getAsString();
+    }
+
+    private static boolean parseOptionalBoolean(JsonObject obj, String key, boolean fallback) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return fallback;
+        }
+        if (!obj.get(key).isJsonPrimitive() || !obj.getAsJsonPrimitive(key).isBoolean()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a boolean");
+        }
+        return obj.getAsJsonPrimitive(key).getAsBoolean();
     }
 
     private static String normalizeSubpath(HttpServletRequest req) {

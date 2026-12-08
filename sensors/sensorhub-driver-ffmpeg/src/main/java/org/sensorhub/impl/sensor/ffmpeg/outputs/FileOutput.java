@@ -33,7 +33,10 @@ import org.vast.swe.SWEHelper;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -70,6 +73,13 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
     private volatile long recordingGeneration;
     private volatile long packetsDroppedBeforeInitialKeyFrame;
     private volatile long seededPacketsWritten;
+    private volatile int videoWidth;
+    private volatile int videoHeight;
+    private volatile long configuredBitRateBps;
+    private volatile long estimatedBitrateBps;
+    private long packetBytesWritten;
+    private long firstWrittenOrderingTs = AV_NOPTS_VALUE;
+    private long lastWrittenOrderingTs = AV_NOPTS_VALUE;
     private boolean waitingForInitialKeyFrame;
     private long lastSeededOrderingTimestamp = AV_NOPTS_VALUE;
     private boolean headerWritten;
@@ -185,6 +195,7 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
 
             AVRational packetTimeBase = populatePacketTiming(avPacket, record);
             normalizeAndRescalePacket(avPacket, packetTimeBase);
+            long normalizedOrderingTs = avPacket.dts() != AV_NOPTS_VALUE ? avPacket.dts() : avPacket.pts();
             avPacket.stream_index(outputVideoStream.index());
             avPacket.pos(-1);
 
@@ -193,6 +204,7 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
                 recordWriteFailure(ffmpegIOException("Could not write video packet", writeRet));
             } else {
                 packetsWritten++;
+                recordBitrateSampleLocked(data.length, normalizedOrderingTs);
                 recordingReadiness.packetWritten(recordingGeneration);
             }
         } catch (IOException e) {
@@ -220,10 +232,21 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
 
     /**
      * Write video data to a file. Format determined by file name suffix.
-     * @param fileName
-     * @throws IOException
+     * @param fileName target output path or HLS playlist path
+     * @throws IOException if the parent sensor stream is unavailable or FFmpeg cannot open the output
      */
     public void openFile(String fileName) throws IOException {
+        openFile(fileName, this.parentSensor != null ? this.parentSensor.getProcessor() : null);
+    }
+
+    /**
+     * Write video data to a file using an explicit {@link MpegTsProcessor} source instead of the
+     * parent sensor's primary processor (used for on-demand low-bandwidth ABR HLS substreams).
+     * @param fileName target output path or HLS playlist path
+     * @param processorOverride live processor supplying codec parameters, seed GOPs, and packets
+     * @throws IOException if the processor stream is unavailable or FFmpeg cannot open the output
+     */
+    public void openFile(String fileName, MpegTsProcessor processorOverride) throws IOException {
         AVDictionary options = null;
         AVCodecParameters avCodecParameters = null;
 
@@ -240,6 +263,13 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
                 this.packetsWritten = 0;
                 this.packetsDroppedBeforeInitialKeyFrame = 0;
                 this.seededPacketsWritten = 0;
+                this.videoWidth = 0;
+                this.videoHeight = 0;
+                this.configuredBitRateBps = 0L;
+                this.estimatedBitrateBps = 0L;
+                this.packetBytesWritten = 0L;
+                this.firstWrittenOrderingTs = AV_NOPTS_VALUE;
+                this.lastWrittenOrderingTs = AV_NOPTS_VALUE;
                 this.timestampDiscontinuityLogged = false;
                 // A newly opened recording must not begin in the middle of a GOP. Besides being
                 // independently decodable, the first successfully muxed keyframe is the readiness
@@ -253,7 +283,7 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
                 writeCallback = null;
                 seekCallback = null;
 
-                var processor = this.parentSensor.getProcessor();
+                var processor = processorOverride;
                 if (processor == null || !processor.isStreamOpen() || !processor.isAlive()) {
                     throw new IOException("Video input stream is not available");
                 }
@@ -269,6 +299,10 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
                         || avCodecParameters.height() <= 0) {
                     throw new IOException("Video input codec parameters do not contain valid dimensions and codec metadata");
                 }
+                this.videoWidth = avCodecParameters.width();
+                this.videoHeight = avCodecParameters.height();
+                long codecBitRate = avCodecParameters.bit_rate();
+                this.configuredBitRateBps = (codecBitRate >= 50_000L && codecBitRate <= 50_000_000L) ? codecBitRate : 0L;
 
                 if (streamSnapshot.timeBaseNumerator() <= 0
                         || streamSnapshot.timeBaseDenominator() <= 0) {
@@ -621,23 +655,83 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
         return options;
     }
 
+    static final int HLS_LIST_SIZE = 12;
+    static final int HLS_DELETE_THRESHOLD = 6;
+    static final int HLS_SEGMENT_TIME_SECONDS = 1;
+
+    static Map<String, String> hlsMuxerOptionValues() {
+        Map<String, String> values = new LinkedHashMap<>();
+        // RFC 8216 requires at least 3 segments in a sliding live playlist. Keeping 12 listed
+        // segments (12s live window) plus a 6-segment delete threshold keeps segments reachable
+        // for ~18s before deletion so cellular / WAN / Zero-Trust tunnel viewers survive transient
+        // stalls without skipping segments or hitting MediaSource holes.
+        values.put("hls_list_size", Integer.toString(HLS_LIST_SIZE));
+        values.put("hls_delete_threshold", Integer.toString(HLS_DELETE_THRESHOLD));
+        values.put("hls_time", Integer.toString(HLS_SEGMENT_TIME_SECONDS));
+        // Publish only complete playlists/segments, emit #EXT-X-PROGRAM-DATE-TIME so hls.js and
+        // iOS Safari align primary and low-bitrate substream variants by wall-clock time across
+        // independent RTSP sockets, and omit append_list so restarted streams never serve stale media.
+        values.put("hls_flags", "delete_segments+independent_segments+program_date_time+temp_file");
+        values.put("hls_segment_type", "mpegts");
+        values.put("use_localtime", "1");
+        values.put("max_delay", "0");
+        values.put("muxdelay", "0");
+        values.put("muxpreload", "0");
+        return Collections.unmodifiableMap(values);
+    }
+
     private static AVDictionary hlsOptions() {
         AVDictionary options = new AVDictionary();
-        av_dict_set(options, "hls_list_size", "2", 0);
-        av_dict_set(options, "hls_time", "1", 0);
         //avutil.av_dict_set(options, "hls_segment_type", "ts", 0);
         //avutil.av_dict_set(options, "movflags", "faststart+default_base_moof", 0);
-        // Publish only complete playlists/segments and promise independent segments only after
-        // FileOutput has admitted the first keyframe. Removing append_list also prevents a stale
-        // manifest from carrying media into a restarted stream.
-        av_dict_set(options, "hls_flags", "delete_segments+independent_segments+temp_file", 0);
-        av_dict_set(options, "hls_segment_type", "mpegts", 0);
-        av_dict_set(options, "use_localtime", "1", 0);
-        av_dict_set(options, "max_delay", "0", 0);
-        av_dict_set(options, "muxdelay", "0", 0);
-        av_dict_set(options, "muxpreload", "0", 0);
+        for (Map.Entry<String, String> entry : hlsMuxerOptionValues().entrySet()) {
+            av_dict_set(options, entry.getKey(), entry.getValue(), 0);
+        }
         //av_dict_set(options, "hls_fmp4_init_filename", "init.mp4", 0);
         return options;
+    }
+
+    /** Probed video width (pixels) of the currently open output, or {@code 0} when unavailable. */
+    public int getVideoWidth() {
+        return videoWidth;
+    }
+
+    /** Probed video height (pixels) of the currently open output, or {@code 0} when unavailable. */
+    public int getVideoHeight() {
+        return videoHeight;
+    }
+
+    /**
+     * Measured video bitrate in bits/sec over the normalized media timeline (falling back to the
+     * stream's probed codec bitrate when available), or {@code 0} if not yet known.
+     */
+    public long getEstimatedBitrateBps() {
+        long measured = estimatedBitrateBps;
+        return measured > 0L ? measured : configuredBitRateBps;
+    }
+
+    private void recordBitrateSampleLocked(int packetByteLength, long normalizedOrderingTs) {
+        packetBytesWritten += packetByteLength;
+        if (normalizedOrderingTs == AV_NOPTS_VALUE) {
+            return;
+        }
+        if (firstWrittenOrderingTs == AV_NOPTS_VALUE) {
+            firstWrittenOrderingTs = normalizedOrderingTs;
+        }
+        if (lastWrittenOrderingTs == AV_NOPTS_VALUE || normalizedOrderingTs > lastWrittenOrderingTs) {
+            lastWrittenOrderingTs = normalizedOrderingTs;
+        }
+        if (timeBase != null && timeBase.num() > 0 && timeBase.den() > 0
+                && lastWrittenOrderingTs > firstWrittenOrderingTs) {
+            double mediaSpanSeconds = (lastWrittenOrderingTs - firstWrittenOrderingTs)
+                    * ((double) timeBase.num() / (double) timeBase.den());
+            if (mediaSpanSeconds >= 0.5) {
+                long bps = Math.round((packetBytesWritten * 8.0) / mediaSpanSeconds);
+                if (bps >= 50_000L && bps <= 50_000_000L) {
+                    estimatedBitrateBps = bps;
+                }
+            }
+        }
     }
 
     /** Number of packets intentionally skipped while aligning a new output to an IDR. */
@@ -806,6 +900,13 @@ public class FileOutput<FFMPEGConfigType extends FFMPEGConfig> extends AbstractS
         headerWritten = false;
         waitingForInitialKeyFrame = false;
         lastSeededOrderingTimestamp = AV_NOPTS_VALUE;
+        videoWidth = 0;
+        videoHeight = 0;
+        configuredBitRateBps = 0L;
+        estimatedBitrateBps = 0L;
+        packetBytesWritten = 0L;
+        firstWrittenOrderingTs = AV_NOPTS_VALUE;
+        lastWrittenOrderingTs = AV_NOPTS_VALUE;
         return failure;
     }
 

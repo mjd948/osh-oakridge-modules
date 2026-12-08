@@ -1,4 +1,4 @@
-# Manuel d'administration et d'exploitation d'OSCAR 4.2.0 (Ramen)
+# Manuel d'administration et d'exploitation d'OSCAR 4.3.5 (Ramen)
 
 Ce manuel couvre la première utilisation et l'exploitation complète : certificat, connexion, plan géoréférencé, import/création des voies, adjudication et preuves, événements, statistiques nationales, rapports et fédération de nœuds.
 
@@ -7,6 +7,13 @@ L'interface d'administration sélectionne automatiquement le manuel correspondan
 - [English](README.md)
 - [Español](README_es.md)
 - [Ελληνικά](README_el.md)
+- [中文](README_zh.md)
+- [हिन्दी](README_hi.md)
+- [العربية](README_ar.md)
+- [বাংলা](README_bn.md)
+- [Português](README_pt.md)
+- [Русский](README_ru.md)
+- [اردو](README_ur.md)
 
 > **Portée et sécurité.** Les valeurs visibles dans les captures ne sont que des exemples. Utilisez le nom d'hôte, les coordonnées, adresses, ports, identifiants, mots de passe, règles de conservation et base de données du site réel. Les changements nécessitent un compte administrateur OSCAR. Vérifiez l'empreinte du certificat auprès de l'administrateur du déploiement avant de lui faire confiance. N'importez jamais un certificat non vérifié et ne réutilisez pas les identifiants d'exemple.
 
@@ -32,7 +39,7 @@ L'interface d'administration sélectionne automatiquement le manuel correspondan
 
 Vous avez besoin :
 
-- d'un déploiement OSCAR 4.2.0 installé et démarré ;
+- d'un déploiement OSCAR 4.3.5 installé et démarré ;
 - de l'URL OSCAR, généralement `https://oscar.local/` sauf si un autre hôte a été choisi ;
 - d'un compte administrateur pour `/sensorhub/admin` ;
 - de l'image de site approuvée et des coordonnées des coins inférieur gauche et supérieur droit ;
@@ -65,7 +72,7 @@ Pour tout nouveau site en production, l'**installation automatique sur serveur p
 | **Fichier quotidien et codes (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Journal CSV quotidien par voie contenant les messages RPM bruts enregistrés de façon synchrone dans le journal récupérable après incident (sans dupliquer les lignes dans PostgreSQL ni dans Parquet) et servis sans coupure sur l'activité du jour comme sur les journées clôturées. Codes clés : `GB`/`NB` = bruit de fond gamma/neutrons, `GS` = début d'occupation, `GC`/`NC` = profil de comptage, `GA`/`NA`/`NS` = alarme gamma/neutrons, `GX` = fin d'occupation, `TT`/`TC` = défaut/rétablissement de sabotage, et `SG1`–`SG3`/`SN1`–`SN2` = paramètres quotidiens de configuration matérielle (appliqués automatiquement au pilote Rapiscan). |
 | **UUID d'événement (`Event UUID`)** | Identifiant unique global attribué à chaque événement d'occupation pour la recherche, l'exportation QR et le suivi dans les rapports et nœuds fédérés. |
 | **Vue opérationnelle (`Operational View`)** | Filtre nommé sélectionnable depuis le menu déroulant **Vue opérationnelle** de la barre supérieure (ou via `?view=<clé>` / `/view/<clé>`) limitant le Tableau de bord, les Événements, l'État de santé, la Carte et le Générateur de rapports à un groupe de voies précis dans le respect des droits d'accès de chaque utilisateur. |
-| **Niveau froid Parquet (`PARQUET_PRIMARY`)** | Mode de stockage unique d'OSCAR 4.2.0 sur PostgreSQL et PostGIS. PostgreSQL conserve une fenêtre active de 30 minutes avant que l'archivage automatique n'exporte les partitions terminées en archives Apache Parquet compressées — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables — tandis que le fichier quotidien alimente directement le journal sans triple stockage. |
+| **Niveau froid Parquet (`PARQUET_PRIMARY`)** | Mode de stockage unique d'OSCAR 4.3.5 sur PostgreSQL et PostGIS. PostgreSQL conserve une fenêtre active de 30 minutes avant que l'archivage automatique n'exporte les partitions terminées en archives Apache Parquet compressées — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables — tandis que le fichier quotidien alimente directement le journal sans triple stockage. |
 | **Médias conservés à 5 images** | Pour chaque occupation avec alarme, OSCAR extrait 5 instantanés JPEG (`frame-01.jpg` à `frame-05.jpg`). Après 30 jours, les images secondaires (`01`, `02`, `04`, `05`) sont purgées et l'image centrale (`frame-03.jpg`) est conservée. |
 | **OCR des conteneurs et plaques (`OCR des véhicules`)** | Lecture optique facultative par voie (désactivée par défaut) analysant de façon asynchrone les codes conteneur ISO 6346 (avec chiffre de contrôle) et les plaques d'immatriculation selon les ressources disponibles du serveur. Elle conserve des vignettes JPEG classées par date avec `frame-03.jpg` (365 jours par défaut) et préremplit l'**ID véhicule** pour les conteneurs vérifiés ou les plaques `>= 85%` ; si **Alarmes uniquement** est décoché, les séquences hors alarme sont analysées puis supprimées immédiatement. |
 | **Fret NII (`WCO UFF 2.0` et `3.0.0`)** | Intégration facultative (désactivée par défaut) pour les archives d'inspection radiographique du fret (`.uff`). Les opérateurs peuvent téléverser des fichiers `.uff` locaux dans **Inspection secondaire** à tout moment, ou les administrateurs peuvent connecter un partage réseau en lecture seule avec indexation asynchrone fragmentée du plus récent au plus ancien, visionnage radiographique 16 bits et corrélation exacte ou tolérante à 1 caractère. |
@@ -155,7 +162,7 @@ Ouvrez `https://<hote-oscar>/sensorhub/admin` et saisissez les identifiants cré
 
 ### 3.1 Langue
 
-Utilisez le sélecteur de langue (ou **Paramètres**, repéré par l’**icône d’engrenage**) en haut de l’administration ou d’OSCAR Viewer. Anglais, espagnol, français et grec sont pris en charge. Le choix est partagé entre les deux interfaces et s’applique au chargement ou rechargement. Cet onglet README ouvre automatiquement le manuel localisé, et les 40 guides vidéo hors ligne `1080p` à `30 i/s` intègrent des pistes natives de sous-titres en anglais (`en`), espagnol (`es`), français (`fr`) et grec (`el`) qui basculent automatiquement selon la langue choisie par l’opérateur. Après toute mise à niveau d’OSCAR, ouvrez **Aide (`?`) → Nouveautés** pour consulter les changements de commandes et accéder directement aux rubriques d’aide et guides vidéo mis à jour.
+Utilisez le sélecteur de langue (ou **Paramètres**, repéré par l’**icône d’engrenage**) en haut de l’administration ou d’OSCAR Viewer. Sur les écrans de téléphone étroits (`< 900 px`), la barre supérieure d’OSCAR Viewer affiche un bouton compact associant globe et code langue (par exemple `FR`) pour ouvrir le menu complet, tout en conservant le sélecteur dans le tiroir de navigation et dans **Paramètres**. Anglais, espagnol, français et grec sont pris en charge. Le choix est partagé entre les deux interfaces et s’applique au chargement ou rechargement. Cet onglet README ouvre automatiquement le manuel localisé, et les 40 guides vidéo hors ligne `1080p` à `30 i/s` intègrent des pistes natives de sous-titres en anglais (`en`), espagnol (`es`), français (`fr`) et grec (`el`) qui basculent automatiquement selon la langue choisie par l’opérateur. Après toute mise à niveau d’OSCAR, ouvrez **Aide (`?`) → Nouveautés** pour consulter les changements de commandes et accéder directement aux rubriques d’aide et guides vidéo mis à jour.
 
 ### 3.2 Trois actions différentes
 
@@ -281,7 +288,7 @@ requête de production reste de 5 minutes par défaut.
 
 La purge sous pression supprime uniquement les objets éligibles du compartiment `videos` dans l'ordre de publication sans parcourir toute l'arborescence. En complément, l'archive froide Parquet protège automatiquement l'espace disque : à `85%` (cible `80%`), les plus anciennes archives de télémétrie brute âgées de plus de `365 jours` (ou `30 jours` dès `>= 92%` critique) sont récupérées en toute sécurité tout en protégeant **100% des événements, adjudications, gels légaux, CSV quotidiens et enregistrements d'état récent**. Les sauvegardes automatiques `config.json.bak.*` sont limitées à `25` fichiers tout en conservant les sauvegardes nommées manuellement. Surveillez également l'espace disque au niveau du système d'exploitation : ce mécanisme d'urgence ne remplace pas une politique de sauvegarde.
 
-OSCAR suit les observations traitées et les médias purgés sous pression grâce à des index internes compacts et vérifiés par somme de contrôle dans `videos/retained-media/v1`, empêchant la réconciliation historique de recréer des médias supprimés. Sauvegardez et restaurez toujours l'ensemble du dossier `videos/retained-media/v1` avec la base de données comme une seule unité et n'exécutez jamais une version antérieure d'OSCAR sur un stockage 4.2.0.
+OSCAR suit les observations traitées et les médias purgés sous pression grâce à des index internes compacts et vérifiés par somme de contrôle dans `videos/retained-media/v1`, empêchant la réconciliation historique de recréer des médias supprimés. Sauvegardez et restaurez toujours l'ensemble du dossier `videos/retained-media/v1` avec la base de données comme une seule unité et n'exécutez jamais une version antérieure d'OSCAR sur un stockage 4.3.5.
 
 ### 4.5 Onglet Configuration du diagnostic des sous-systèmes
 
@@ -445,6 +452,8 @@ CameraType0,CameraHost0,CameraPath0,Codec0,Username0,Password0
 CameraType1,CameraHost1,CameraPath1,Codec1,Username1,Password1
 ```
 
+Chaque groupe de caméra peut également comporter une 7e colonne optionnelle, `LowBitrateStreamPath0` (ou son alias `SubstreamPath0`, avec indexation séquentielle par caméra), pour activer le HLS à débit adaptatif (ABR) double flux. Les exports CSV n'incluent cette colonne que lorsqu'au moins une caméra configure un sous-flux.
+
 L'analyseur CSV n'impose pas de nombre maximal de groupes séquentiels, mais l'hôte doit être dimensionné pour le nombre total de flux du site. La galerie de médias conservés à cinq images plafonne chaque événement à `8` caméras, `120` mégapixels et `64 MiB` pour les cinq images par caméra (jusqu'à `8` caméras par voie en `1080p`, `4` en `5 MP` `3072×1728` ou `2` en `4K` `3840×2160`). Chaque ligne doit comporter exactement autant de cellules que l'en-tête. L'analyseur sépare simplement sur les virgules : n'insérez ni virgule ni saut de ligne dans une valeur, même entre guillemets. Utilisez des cellules vides non citées.
 
 ### 6.3 Colonnes de voie et RPM
@@ -473,6 +482,7 @@ L'analyseur CSV n'impose pas de nombre maximal de groupes séquentiels, mais l'h
 | `CameraPathN` | Custom uniquement. Commence par `/`, par exemple `/stream1`. Sony et Axis génèrent leur chemin. |
 | `CodecN` | Axis uniquement. `H264`/`H.264` choisit H.264 ; `MJPEG`/`JPEG` choisit Motion JPEG. |
 | `UsernameN` / `PasswordN` | Identifiants de caméra. Protégez le CSV et supprimez les copies non sécurisées. |
+| `LowBitrateStreamPathN` (optionnel ; alias `SubstreamPathN`) | 7e colonne optionnelle indiquant le chemin RTSP du sous-flux H.264 bas débit natif de la caméra (par exemple `/cam_01_low` ou `/Streaming/Channels/102`) ou une URL `rtsp://` complète. Active le HLS ABR à la demande sans connexion inactive ni transcodage logiciel serveur ; laissez vide ou omettez-la pour les caméras mono-flux. |
 
 Le CSV n'expose pas la **Longueur du tampon vidéo** ; les caméras importées utilisent `0`. Modifiez ensuite le module enfant si nécessaire.
 
@@ -614,7 +624,7 @@ Ne devinez pas le port ni la plage Aspect. La panne d'un RPM ne doit pas arrête
 
 #### Types de caméra
 
-Tous exposent **Hôte distant**, **Nom d'utilisateur**, **Mot de passe** et **Longueur du tampon vidéo** (défaut `0`). Conservez zéro sauf tests concluants : augmenter le tampon peut consommer de la mémoire et ajouter de la latence.
+Tous exposent **Hôte distant**, **Nom d'utilisateur**, **Mot de passe**, **Longueur du tampon vidéo** (défaut `0`) et **Chemin du sous-flux bas débit (optionnel)**. Conservez zéro pour le tampon sauf tests concluants : l'augmenter peut consommer de la mémoire et ajouter de la latence. Renseignez **Chemin du sous-flux bas débit (optionnel)** avec un chemin RTSP relatif (par exemple `/cam_01_low` ou `/Streaming/Channels/102`) ou une URL `rtsp://` complète pour activer le HLS ABR double flux à la demande sur liaisons cellulaires ou WAN, sans connexion inactive, sans transcodage logiciel serveur et avec repli automatique sur le flux principal s'il est inaccessible.
 
 | Type | Comportement du flux |
 | --- | --- |
@@ -1022,6 +1032,8 @@ Ouvrez les **Détails de la voie** pour une voie dotée d'une caméra configuré
 
 La caméra doit fournir une vidéo H.264 avec un GOP fermé et une image IDR/clé toutes les une à deux secondes. Un GOP ouvert ou plus long peut retarder le démarrage ou empêcher le décodage indépendant du premier segment.
 
+Lorsqu'une caméra expose un sous-flux bas débit configuré, le lecteur en direct affiche le sélecteur **Qualité vidéo** (**Auto** / **Élevée** / **Basse**). **Auto** bascule de manière fluide entre le flux principal et le sous-flux sur les liaisons cellulaires ou WAN faibles sans transcodage logiciel serveur, et revient automatiquement au flux principal si le sous-flux est inaccessible. Lors des micro-coupures cellulaires ou WAN, OSCAR conserve la dernière image affichée sous le badge non bloquant **Mise en mémoire tampon de la vidéo en direct…** au lieu d'effacer le lecteur.
+
 L'enregistrement d'une alarme applique la même exigence d'image clé. Une commande `OPEN` reste en attente pendant cinq secondes au maximum, jusqu'à ce que la génération d'enregistrement courante ait correctement multiplexé sa première image clé ; les paquets commençant au milieu d'un GOP sont rejetés. Une commande `CLOSE` pour une occupation très courte attend derrière cette commande `OPEN` et, si nécessaire, la décision limitée d'alarme/enregistrement d'OSCAR. Le délai de surveillance des commandes de chaque caméra ne commence qu'après ces deux attentes et l'envoi effectif de l'opération à la caméra ; aucune de ces périodes d'attente n'est considérée comme une panne de caméra. Si l'image clé n'arrive pas, ou si l'enregistreur s'arrête ou échoue, OSCAR annule cette génération et supprime son fichier partiel caché au lieu d'associer à l'événement un MP4 vide ou indécodable. Lorsqu'une alarme n'a pas de vidéo, vérifiez que l'intervalle d'images clés H.264 ne dépasse pas cinq secondes.
 
 Si la récupération automatique limitée est épuisée, le panneau affiche **La vidéo en direct n’a pas pu être lue.** Vérifiez que la caméra et le réseau sont accessibles, puis sélectionnez **Réessayer**. Cette action arrête la tentative précédente et en lance une nouvelle ; elle ne nécessite ni réinitialisation ni redémarrage d'OSCAR, ni réimportation des voies, ni suppression de l'état de l'application ou des volumes Docker.
@@ -1217,9 +1229,9 @@ Nom, réseau, TLS/mode et carte sont enregistrés, jamais utilisateur ni mot de 
 
 ## 12. Conservation des données et stockage
 
-OSCAR 4.2.0 (Ramen) repose sur une architecture de stockage à niveaux sur PostgreSQL 19.0 + PostGIS 3.7.0 et Apache Parquet V2 conçue pour 10 ans d'exploitation continue sur 50 voies :
+OSCAR 4.3.5 (Ramen) repose sur une architecture de stockage à niveaux sur PostgreSQL 19.0 + PostGIS 3.7.0 et Apache Parquet V2 conçue pour 10 ans d'exploitation continue sur 50 voies :
 
-- **Stockage hiérarchisé PostgreSQL et Parquet (`PARQUET_PRIMARY`) :** `PARQUET_PRIMARY` est l'unique mode de stockage d'OSCAR 4.2.0 (le bac à sable éphémère fonctionne également en `PARQUET_PRIMARY` avec archivage froid désactivé). Les sorties opérationnelles, probantes et de détecteurs mobiles arrivent dans des fenêtres actives PostgreSQL de 30 minutes puis sont archivées automatiquement en fichiers Apache Parquet V2 compressés cinq minutes après la clôture de chaque fenêtre — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Après vérification exacte des lignes et de l'intégrité, les partitions temporaires sont supprimées automatiquement pour garder la base compacte. Les adjudications et ré-adjudications d'événements archivés s'appliquent sans réécrire les archives Parquet historiques, et chaque suppression vérifie au préalable la propriété, l'intégrité et les gels légaux actifs en mode fermé.
+- **Stockage hiérarchisé PostgreSQL et Parquet (`PARQUET_PRIMARY`) :** `PARQUET_PRIMARY` est l'unique mode de stockage d'OSCAR 4.3.5 (le bac à sable éphémère fonctionne également en `PARQUET_PRIMARY` avec archivage froid désactivé). Les sorties opérationnelles, probantes et de détecteurs mobiles arrivent dans des fenêtres actives PostgreSQL de 30 minutes puis sont archivées automatiquement en fichiers Apache Parquet V2 compressés cinq minutes après la clôture de chaque fenêtre — séparant la télémétrie en écriture unique des archives d'événements compactées et consultables (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Après vérification exacte des lignes et de l'intégrité, les partitions temporaires sont supprimées automatiquement pour garder la base compacte. Les adjudications et ré-adjudications d'événements archivés s'appliquent sans réécrire les archives Parquet historiques, et chaque suppression vérifie au préalable la propriété, l'intégrité et les gels légaux actifs en mode fermé.
 - **Journal direct des fichiers quotidiens :** Chaque pilote RPM enregistre les messages bruts de façon synchrone dans un journal binaire récupérable après incident et publie chaque journée clôturée en CSV immuable avec manifeste SHA-256. Le fichier quotidien alimente directement le journal sans triple stockage dans PostgreSQL ni Parquet, et **Détails de l'événement** comme **Vue de voie** affichent sans rupture l'activité du jour et les journées clôturées (y compris à cheval sur minuit). Les segments scellés sont conservés 30 jours après publication vérifiée, avec contrôle facultatif de confirmation de sauvegarde (`requireBackupBeforeSealedJournalDeletion`). La conservation en base ne remplace jamais ce journal.
 - **Vidéos d'alarme et médias conservés à 5 images :** Chaque enregistrement est lié à sa voie, sa caméra, son horodatage et sa génération exacts ; les enregistrements en échec, hors alarme ou partiels sont supprimés proprement au lieu d'être réutilisés. Les clips d'alarme éligibles sont convertis en arrière-plan en cinq JPEG vérifiés (voir sections 4.3 et 4.4 pour les délais et seuils de pression), conservent le MP4 source pendant 24 heures de grâce et suppriment les images secondaires après 30 jours tout en préservant l'image centrale (`frame-03.jpg`). La purge sous pression ne retire que des ensembles complets éligibles et ne supprime jamais les fichiers quotidiens, rapports, adjudications, gels légaux ni archives Parquet.
 - **Résumés de santé prédictive, d'opérateurs et d'analytique (`<stateDir>/subsystem-health/`) :** Les résumés horaires bornés `O(1)`, le cache mensuel clôturé d'analytique opérationnelle (`operational-analytics-cache.v1.json.gz`), les synthèses mensuelles compactes d'opérateurs, les annotations de maintenance et l'état des indicateurs sont conservés en JSON atomiques et fragments NDJSON compressés (`YYYY-MM.ndjson.gz`), avec zéro index SQL croissant et zéro ouverture DuckDB sur les requêtes interactives ou les rapports.
@@ -1359,7 +1371,7 @@ Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`) :
 
 - [ ] ID de nœud unique ; base, Web ID, statistiques et démarrage automatique vérifiés.
 - [ ] Conservation vidéo et pression examinées avant toute purge.
-- [ ] Une base/configuration OSCAR 4.2.0 neuve ou une mise à niveau sur place 4.x approuvée est utilisée ; l'état et l'intégrité de l'archive sont valides.
+- [ ] Une base/configuration OSCAR 4.3.5 neuve ou une mise à niveau sur place 4.x approuvée est utilisée ; l'état et l'intégrité de l'archive sont valides.
 - [ ] Le mode de sauvegarde est consigné. Le mode désactivé ne crée aucune sauvegarde gérée par OSCAR ; si `single` est activé, son instantané courant est vérifié, sa clé externe est séquestrée séparément et un exercice de restauration isolé a réussi.
 - [ ] Une voie témoin publie CSV/manifeste depuis le journal ; les événements retenus montrent cinq JPEG et les anciens restent lisibles.
 - [ ] Services de compartiments et OSCAR démarrés.
@@ -1402,6 +1414,7 @@ Sur les sites équipés de scanners rayons X NII (`UFF 2.0` ou `UFF 3.0.0`) :
   - **Windows 11 + WSL 2 :** `.\oscar.bat sandbox start` (arrêt et purge avec `.\oscar.bat sandbox stop`).
 - **Isolation et simulateurs intégrés :** Le bac à sable réutilise les images OSCAR installées sur `https://<hôte>:8444` avec volumes jetables, copie unidirectionnelle des identifiants/Passkeys (aucune écriture vers `:443`), contrôle préalable de `>= 3,5 Gio` de RAM libre, mode `PARQUET_PRIMARY` sans archivage froid, extinction automatique après `120 min` (2 heures) avec effacement total à l'expiration et filigrane `TRAINING SANDBOX — NON-OPERATIONAL` sur chaque export.
 - **23 ateliers guidés et attestation PDF :** Des simulateurs intégrés de RPM Rapiscan, sac à dos RS-350, caméra RTSP et `WebRelay-Quad` alimentent les **23 ateliers** (`8` Opérateur/Lecteur, `6` Superviseur — incluant État prédictif des sous-systèmes et tri groupé — et `9` Administrateur : alarmes, `Code 9999`/`9998`, Tableaux personnalisés, EML/OCR/Proxy, WebRelay, Détecteur mobile, Sauvegardes USB, canaux de mise à jour et vue scindée `/sensorhub/admin`). Téléchargez l'attestation PDF d'une page avant la fin du minuteur.
+- **Présence de session partagée (`:8444`) et OSCAR Academy multi-locataires :** Lorsque plusieurs participants ouvrent simultanément le bac à sable partagé sur `:8444`, un indicateur de présence en mémoire (`POST /sensorhub/oscar/sandbox/presence`, sans aucune écriture SQL ni disque) avertit les stagiaires avant l'injection d'alarmes ou la réinitialisation de l'état partagé. Pour les salles de classe dédiées ou la formation à distance, les administrateurs peuvent déployer en option **OSCAR Academy multi-locataires** (`sudo bash oscar-academy.sh`) afin de fournir à la demande un bac à sable éphémère isolé par utilisateur.
 
 ![Coach de formation et atelier opérateur dans le bac à sable isolé](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
@@ -1439,7 +1452,7 @@ Les administrateurs peuvent mettre à niveau OSCAR directement depuis **OSCAR Vi
   </video>
 </details>
 
-Pour les nouveaux déploiements en production, l'**installation automatique sur serveur physique Ubuntu Server par clé USB (Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 ou 26.04 LTS) est la **méthode privilégiée et recommandée**. L'installation manuelle Docker (`oscar.sh`) et Windows 11 + WSL 2 (`oscar.bat`) restent prises en charge. Téléchargez **`oscar-4.2.0-autoinstall-usb-creator.zip`** (`~73 KiB`) avec l'image ISO d'Ubuntu Server et `oscar-4.2.0-ubuntu-x86_64-offline-full.zip` (sans décompresser le paquet hors ligne au préalable) :
+Pour les nouveaux déploiements en production, l'**installation automatique sur serveur physique Ubuntu Server par clé USB (Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 ou 26.04 LTS) est la **méthode privilégiée et recommandée**. L'installation manuelle Docker (`oscar.sh`) et Windows 11 + WSL 2 (`oscar.bat`) restent prises en charge. Téléchargez **`oscar-4.3.5-autoinstall-usb-creator.zip`** (`~73 KiB`) avec l'image ISO d'Ubuntu Server et `oscar-4.3.5-ubuntu-x86_64-offline-full.zip` (sans décompresser le paquet hors ligne au préalable) :
 
 - **Trois modes de création :** Lancez l'**interface graphique (GUI)** (`create-autoinstall-usb.bat` sous Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` sous Ubuntu), le **TUI interactif** (`-Tui` / `--tui`) ou la **CLI** pour préparer une clé USB d'installation UEFI Secure-Boot tout en protégeant les disques internes du système et `OSCAR_BACKUP`.
 - **Sécurité et préconfiguration clé en main :** Configurez un hachage salé robuste du mot de passe Linux, un chiffrement complet LUKS2 facultatif de 12+ caractères, `--require-sudo-password` et `--ssh-keys-only`. Vous pouvez également préconfigurer le mot de passe initial `admin` d'OSCAR sous forme hachée (`14+` caractères, aucun texte en clair sur la clé), `lanes.csv` ou `config.json` et l'initialisation automatique au premier démarrage (`-AutoInitOscar` / `--auto-init-oscar`) afin qu'il ne reste sur site qu'à ouvrir `https://<hostname>/`, inscrire les opérateurs et téléverser `.pmtiles` ou le plan du site.
@@ -1470,7 +1483,7 @@ Pour les nouveaux déploiements en production, l'**installation automatique sur 
 | Tuiles OSM 403/bloquées | N'utilisez pas directement des serveurs bénévoles contrairement à leur politique. Configurez un fournisseur/proxy OSM approuvé ou utilisez Esri pendant la correction. |
 | CSV refusé | Vérifiez en-tête/ordre, groupes de six, index continus, nombre de cellules, nombres, cellules vides non citées et absence de virgules internes. |
 | Voie manquante après CSV | Cherchez un UniqueID déjà chargé, un nom trop long, des erreurs d'enfants et attendez le chargement asynchrone. |
-| **Capteurs** est vide après un redémarrage suivant le téléversement du CSV | Le téléversement a créé des modules en mémoire, mais la configuration complète n'a pas été persistée. Téléversez de nouveau si nécessaire, attendez toutes les voies et tous les enfants, utilisez l'action globale **Enregistrer**, redémarrez OSCAR et vérifiez encore **Capteurs**. Si un nœud OSCAR 4.2.0 perd toujours les voies, consultez les journaux OSCAR et vérifiez que le propriétaire peut écrire dans `/var/lib/oscar/config.json`. |
+| **Capteurs** est vide après un redémarrage suivant le téléversement du CSV | Le téléversement a créé des modules en mémoire, mais la configuration complète n'a pas été persistée. Téléversez de nouveau si nécessaire, attendez toutes les voies et tous les enfants, utilisez l'action globale **Enregistrer**, redémarrez OSCAR et vérifiez encore **Capteurs**. Si un nœud OSCAR 4.3.5 perd toujours les voies, consultez les journaux OSCAR et vérifiez que le propriétaire peut écrire dans `/var/lib/oscar/config.json`. |
 | Vue opérationnelle vide ou clé rejetée | Vérifiez que les **Clés de vue opérationnelle** de la voie contiennent exactement la clé en minuscules, appliquez et enregistrez globalement, redémarrez la voie si nécessaire, puis utilisez `?view=<clé>` ou `/view/<clé>`. Une affectation vide ne correspond jamais à une vue limitée. |
 | RPM ne démarre pas | Testez hôte, port, pare-feu, plage Aspect et disponibilité ; consultez l'erreur du pilote enfant. |
 | Caméra ne démarre pas | Testez RTSP/identifiants, retirez `rtsp://` de l'hôte, évitez un port en double, vérifiez codec Axis ou chemin Custom depuis l'hôte OSCAR. |
@@ -1523,6 +1536,7 @@ Pour l'assistance technique, exportez une archive de diagnostic expurgée (`.zip
 - [Guide des extensions d’exécution et cartes hors ligne](https://github.com/ORNL/oscar/blob/main/docs/PLUGGABLE_EXTENSIONS_GUIDE.md)
 - [Guide d’inspection non intrusive du fret (OMD UFF 2.0 et 3.0)](https://github.com/ORNL/oscar/blob/main/docs/CARGO_UFF_INTEGRATION.md)
 - [Guide du bac à sable de formation pratique et de l’académie guidée](https://github.com/ORNL/oscar/blob/main/docs/TRAINING_SANDBOX_GUIDE.md)
+- [Guide d'OSCAR Academy multi-locataires](https://github.com/ORNL/oscar/blob/main/docs/OSCAR_ACADEMY_GUIDE.md)
 - [Guide des vues opérationnelles et des tableaux personnalisés à widgets (`/dashboards`)](https://github.com/ORNL/oscar/blob/main/docs/OPERATIONAL_VIEWS.md)
 - [Guide des pilotes de détecteurs de rayonnement et du Système de détecteur mobile](https://github.com/ORNL/oscar/blob/main/docs/RADIATION_DETECTOR_DRIVER_GUIDE.md)
 - [Guide des feux et de la sirène physiques du RPM par voie (`WebRelay-Quad`)](https://github.com/ORNL/oscar/blob/main/docs/LANE_WEBRELAY_GUIDE.md)
@@ -1537,4 +1551,4 @@ Pour l'assistance technique, exportez une archive de diagnostic expurgée (`.zip
 
 ---
 
-Référence du document : comportement du code OSCAR 4.2.0 (Ramen), revu le 2026-12-05. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.
+Référence du document : comportement du code OSCAR 4.3.5 (Ramen), revu le 2026-12-06. Si une version ultérieure change les champs ou procédures, mettez à jour ensemble le manuel canonique anglais et les trois traductions.

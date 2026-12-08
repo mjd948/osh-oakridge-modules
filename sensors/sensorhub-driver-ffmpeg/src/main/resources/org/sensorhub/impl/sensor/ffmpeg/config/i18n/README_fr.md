@@ -13,6 +13,7 @@ Le **Pilote vidéo FFmpeg** se connecte au flux d'une caméra IP (RTSP/HTTP) ou 
 ## Connexion
 
 - **Chaîne de connexion (`Connection String`)** / **Chemin du fichier (`File Path`)** : Renseignez la chaîne de connexion pour un flux RTSP/HTTP en direct ou le chemin d'un fichier vidéo enregistré.
+- **URL du sous-flux bas débit (optionnel)** (`lowBitrateConnectionString`) : Sous-flux RTSP H.264 secondaire optionnel (généralement `480×360` ou `640×360`, `10–15 fps`, `300–450 kbps`, GOP fermé de 1 seconde) utilisé à la demande pour le HLS à débit adaptatif (ABR) (`master.m3u8` → `live.m3u8` + `low.m3u8`) sur liaisons mobiles ou cellulaires faibles. Il n'ouvre aucun socket inactif, n'effectue aucun transcodage logiciel côté serveur et bascule automatiquement sur le flux principal s'il est inaccessible.
 - **Utiliser TCP (`Use TCP`)** : Active le transport TCP pour les flux RTSP lorsque le réseau l'exige.
 - **Ignorer les horodatages des données (`Ignore Data Timestamps`)** : Activez cette option lorsque l'horloge de la caméra n'est pas synchronisée afin qu'OSCAR utilise l'horloge du serveur.
 

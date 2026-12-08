@@ -1214,6 +1214,7 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         for (int h = 5; h >= 1; h--) {
             HostHourRollup hr = new HostHourRollup();
             hr.bucketHourEpochSec = endHour - (h * 3600L);
+            hr.cpuTempCMax = 89.0;
             hr.cpuThermalThrottleDelta = 2;
             hr.diskUsedPct = 86.5;
             hr.tlsCertDaysRemaining = 12;

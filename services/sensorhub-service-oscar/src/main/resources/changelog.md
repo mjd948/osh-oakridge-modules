@@ -1,6 +1,12 @@
 # OSCAR Service Change Log
 All notable changes to this project will be documented in this file. 
 
+## [4.3.0] - 2026-12-06 (Ramen)
+### Added
+- **Multi-Tenant OSCAR Academy Auth Seeder & Environment Metadata (`#187`):** Added atomic `SandboxAuthConfigSeeder configure-academy` CLI mode (renaming the disposable container's local bootstrap `admin` account to `academy-system` and configuring verified tunnel headers without weakening `OscarIdentityStore` SSO collision checks) plus opt-in `TrainingSandboxEnvironment` Academy metadata getters (`OSCAR_ACADEMY_MODE`, `OSCAR_ACADEMY_OWNER`, `OSCAR_ACADEMY_IDLE_TTL_MINUTES`, `OSCAR_ACADEMY_CONTROL_BASE`) strictly inert outside sandbox mode.
+- **Shared `:8444` In-Memory Sandbox Session Presence (`#187`):** Added strictly in-memory, zero-disk, zero-SQL `TrainingSandboxManager` presence tracking (`ConcurrentHashMap`, bounded `128`-tab cap, `45 s` default TTL, deterministic participant snapshots) and authenticated, CSRF-protected `POST /sensorhub/oscar/sandbox/presence` in `TrainingSandboxServlet` (server-derived `username`, `Cache-Control: no-store`, fail-closed HTTP `403` when `sandboxMode=false`).
+- **Maintainer Architecture Invariant Guides:** Updated repository `AGENTS.md` and `.github/PULL_REQUEST_TEMPLATE.md` to codify `v4.2.0`/`v4.3.0` 10-year rollup, DuckDB-bounded cold scan, zero-`docker.sock` host-admin, in-memory sandbox presence, Academy auth seeder, and 4-locale manual/built-in rule parity invariants.
+
 ## [4.2.0] - 2026-12-05 (Ramen)
 ### Added
 - **Operator Assessment & Oversight (`#178`):** Added compact monthly operator rollups (`OperatorAssessmentManager` / `OperatorAssessmentStore`), bulk-adjudication provenance (`OSCAR_ADJ_META:` sentinel without altering SWE Common DataBlocks) and guardrails, multi-actor initial triage vs. re-adjudication/supervisor review tracking, `GET /sensorhub/oscar/diagnostics/operator-assessment`, `POST /sensorhub/oscar/diagnostics/operator-assessment/backfill`, and streaming 4-format `OPERATOR_ASSESSMENT` reports (`PDF`, `CSV`, `JSON`, `XLSX`).

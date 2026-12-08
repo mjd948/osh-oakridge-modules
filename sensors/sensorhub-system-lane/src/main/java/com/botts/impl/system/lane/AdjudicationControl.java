@@ -1,33 +1,38 @@
 package com.botts.impl.system.lane;
 
-import net.opengis.swe.v20.DataArray;
 import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
+import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.*;
 import org.sensorhub.api.common.BigId;
 import org.sensorhub.api.common.IdEncoder;
-import org.sensorhub.api.data.ObsData;
-import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.datastore.obs.IObsStore;
 import org.sensorhub.impl.sensor.AbstractSensorControl;
 import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.interfaces.IAdjudicationCodeProvider;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
-import org.sensorhub.impl.utils.rad.model.Occupancy;
 import org.sensorhub.impl.utils.rad.model.OccupancyExtended;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.vast.data.DataArrayImpl;
 import org.vast.swe.SWEHelper;
 import org.vast.util.TimeExtent;
 
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntPredicate;
 
 public class AdjudicationControl extends AbstractSensorControl<LaneSystem> implements IStreamingControlInterfaceWithResult {
 
@@ -60,25 +65,108 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
     public static final String RES_NAME = "adjudicationResult";
     public static final String RES_LABEL = "Adjudication Result";
     public static final String RES_DESCRIPTION = "Adjudications of occupancy events";
-    private static final int MAX_CONCURRENT_ADJUDICATION_COMMANDS = 8;
+
+    /**
+     * Extended command ACK timeout (25 s) so cold {@code PARQUET_PRIMARY} archive adjudications
+     * on slower filesystems (e.g. Windows 9P NTFS) do not prematurely return {@code PENDING}
+     * at OSH's 5-second default before {@code obsStore.put(...)} commits.
+     */
+    public static final long ADJUDICATION_ACK_TIMEOUT_MS = 25_000L;
+    public static final int MAX_CONCURRENT_ADJUDICATION_COMMANDS = 8;
+
     private static final int OBSERVATION_LOCK_STRIPES = 64;
+    private static final Object[] OBSERVATION_LOCKS = createObservationLocks();
     private static final ExecutorService ADJUDICATION_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
+    private static final DataComponent SHARED_RESULT_STRUCTURE = createResultStructure();
+    private static final Object SHARED_RESULT_STRUCTURE_LOCK = new Object();
+    private static final Logger STATIC_LOG = LoggerFactory.getLogger(AdjudicationControl.class);
+    private static final Map<ISensorHub, CopyOnWriteArrayList<Consumer<String>>> OFFLINE_RELEASE_HOOKS =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     DataComponent commandStructure;
     DataComponent resultStructure;
     RADHelper fac;
     IdEncoder obsIdEncoder;
     IObsStore obsStore;
-    private final Object[] observationLocks = new Object[OBSERVATION_LOCK_STRIPES];
     private final Object resultStructureLock = new Object();
     private final CopyOnWriteArrayList<AdjudicationAuditListener> auditListeners = new CopyOnWriteArrayList<>();
 
+    private static Object[] createObservationLocks() {
+        Object[] locks = new Object[OBSERVATION_LOCK_STRIPES];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
+    }
+
+    public static DataComponent createResultStructure() {
+        RADHelper helper = new RADHelper();
+        return helper.createRecord()
+                .name(RES_NAME)
+                .label(RES_LABEL)
+                .description(RES_DESCRIPTION)
+                .definition(RADHelper.getRadUri("Adjudication"))
+                .addField("username", helper.createText()
+                        .label("Username")
+                        .definition(SWEHelper.getPropertyUri("Username"))
+                        .build())
+                .addAllFields(helper.createAdjudicationRecord())
+                .build();
+    }
+
+    public static ExecutorService getAdjudicationExecutor() {
+        return ADJUDICATION_EXECUTOR;
+    }
+
+    public static void registerOfflineReleaseHook(ISensorHub hub, Consumer<String> hook) {
+        if (hub == null || hook == null) {
+            return;
+        }
+        synchronized (OFFLINE_RELEASE_HOOKS) {
+            OFFLINE_RELEASE_HOOKS
+                    .computeIfAbsent(hub, k -> new CopyOnWriteArrayList<>())
+                    .addIfAbsent(hook);
+        }
+    }
+
+    public static void unregisterOfflineReleaseHook(ISensorHub hub, Consumer<String> hook) {
+        if (hub == null || hook == null) {
+            return;
+        }
+        synchronized (OFFLINE_RELEASE_HOOKS) {
+            CopyOnWriteArrayList<Consumer<String>> hooks = OFFLINE_RELEASE_HOOKS.get(hub);
+            if (hooks != null) {
+                hooks.remove(hook);
+                if (hooks.isEmpty()) {
+                    OFFLINE_RELEASE_HOOKS.remove(hub);
+                }
+            }
+        }
+    }
+
+    static void notifyOfflineReleaseHooks(ISensorHub hub, String systemUid) {
+        if (hub == null || systemUid == null || systemUid.isBlank()) {
+            return;
+        }
+        CopyOnWriteArrayList<Consumer<String>> hooks;
+        synchronized (OFFLINE_RELEASE_HOOKS) {
+            hooks = OFFLINE_RELEASE_HOOKS.get(hub);
+        }
+        if (hooks == null || hooks.isEmpty()) {
+            return;
+        }
+        for (Consumer<String> hook : hooks) {
+            try {
+                hook.accept(systemUid);
+            } catch (Throwable t) {
+                STATIC_LOG.debug("Ignoring offline adjudication release hook failure for {}: {}", systemUid, t.getMessage());
+            }
+        }
+    }
+
     protected AdjudicationControl(LaneSystem parentSensor) {
         super(NAME, parentSensor);
-        for (int i = 0; i < observationLocks.length; i++) {
-            observationLocks[i] = new Object();
-        }
 
         var hub = getParentProducer().getParentHub();
         obsIdEncoder = hub.getIdEncoders().getObsIdEncoder();
@@ -86,18 +174,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         fac = new RADHelper();
 
         this.commandStructure = fac.createAdjudicationRecord();
-
-        this.resultStructure = fac.createRecord()
-                .name(RES_NAME)
-                .label(RES_LABEL)
-                .description(RES_DESCRIPTION)
-                .definition(RADHelper.getRadUri("Adjudication"))
-                .addField("username", fac.createText()
-                        .label("Username")
-                        .definition(SWEHelper.getPropertyUri("Username"))
-                        .build())
-                .addAllFields(fac.createAdjudicationRecord())
-                .build();
+        this.resultStructure = createResultStructure();
     }
 
     public void setObsStore(IObsStore obsStore) {
@@ -159,138 +236,266 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         return MAX_CONCURRENT_ADJUDICATION_COMMANDS;
     }
 
-    private Object observationLockFor(BigId obsId) {
+    /**
+     * Extends OSH's default 5-second command ACK window to {@link #ADJUDICATION_ACK_TIMEOUT_MS}
+     * (25 s) so cold {@code PARQUET_PRIMARY} archive adjudications on Windows 9P NTFS complete
+     * without prematurely returning {@code PENDING}.
+     *
+     * <p>Implements {@code IStreamingControlInterface.getCommandAckTimeoutMs()} (introduced in
+     * {@code osh-core#18}); {@code @Override} is intentionally omitted while {@code ORNL/oscar@main}
+     * pins an earlier {@code osh-core} commit for cross-repo CI compatibility.
+     */
+    public long getCommandAckTimeoutMs() {
+        return ADJUDICATION_ACK_TIMEOUT_MS;
+    }
+
+    public static Object observationLockFor(BigId obsId) {
         int hash = Objects.hashCode(obsId);
         hash ^= (hash >>> 16);
-        return observationLocks[hash & (OBSERVATION_LOCK_STRIPES - 1)];
+        return OBSERVATION_LOCKS[hash & (OBSERVATION_LOCK_STRIPES - 1)];
     }
 
     @Override
     public CompletableFuture<ICommandStatus> submitCommand(ICommandData command) {
-        DataBlock cmdData = command.getParams();
+        var parent = getParentProducer();
+        var hub = parent.getParentHub();
+        String laneUid = parent.getUniqueIdentifier();
+        String laneName = parent.getName() != null && !parent.getName().isBlank()
+                ? parent.getName()
+                : laneUid;
+        String dbLookupUid = parent.getParentSystemUID() != null
+                ? parent.getParentSystemUID()
+                : laneUid;
+
+        return executeAdjudicationAsync(
+                hub,
+                command,
+                laneUid,
+                laneName,
+                this::isAdjudicationCodeSupported,
+                obsId -> this.obsStore,
+                obsId -> resolveLiveWriteObsStore(hub, dbLookupUid, obsId),
+                this.resultStructure,
+                this.resultStructureLock,
+                this::notifyAuditListeners,
+                getLogger()
+        );
+    }
+
+    private static IObsStore resolveLiveWriteObsStore(ISensorHub hub, String systemUID, BigId decodedObsId) {
+        if (hub == null) {
+            return null;
+        }
+        if (systemUID != null && hub.getSystemDriverRegistry() != null) {
+            var obsDb = hub.getSystemDriverRegistry().getDatabase(systemUID);
+            if (obsDb != null && !obsDb.isReadOnly() && obsDb.getObservationStore() != null) {
+                return obsDb.getObservationStore();
+            }
+        }
+        if (decodedObsId != null && hub.getDatabaseRegistry() != null) {
+            var byScope = hub.getDatabaseRegistry().getObsDatabaseByNum(decodedObsId.getScope());
+            if (byScope != null && !byScope.isReadOnly() && byScope.getObservationStore() != null) {
+                return byScope.getObservationStore();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Asynchronously executes a stateless adjudication command on the shared virtual-thread
+     * executor. Shared by live {@link AdjudicationControl} instances and offline fallback
+     * adjudication receivers so validation, striped locking, occupancy mutation, audit event
+     * publication, and inline {@code adjudicationResult} construction remain 100% identical.
+     */
+    public static CompletableFuture<ICommandStatus> executeAdjudicationAsync(
+            ISensorHub hub,
+            ICommandData command,
+            String laneUid,
+            String laneName,
+            IntPredicate codeValidator,
+            Function<BigId, IObsStore> readObsStoreResolver,
+            Function<BigId, IObsStore> writeObsStoreResolver,
+            DataComponent resultStructureTemplate,
+            Object resultStructureLock,
+            AdjudicationAuditListener auditListener,
+            Logger logger) {
         Instant start = Instant.now();
-        return CompletableFuture.supplyAsync(() -> {
-           try {
-               var adj = Adjudication.toAdjudication(cmdData);
+        return CompletableFuture.supplyAsync(() -> executeAdjudication(
+                hub,
+                command,
+                start,
+                laneUid,
+                laneName,
+                codeValidator,
+                readObsStoreResolver,
+                writeObsStoreResolver,
+                resultStructureTemplate,
+                resultStructureLock,
+                auditListener,
+                logger
+        ), ADJUDICATION_EXECUTOR);
+    }
 
-               if (!isAdjudicationCodeSupported(adj.getAdjudicationCode()))
-                   return CommandStatus.failed(command.getID(), "Unknown adjudication code: " + adj.getAdjudicationCode()
-                           + ". Use a built-in code (0-11) or a configured custom disposition code.");
+    /**
+     * Synchronously executes the core stateless adjudication workflow and returns the resulting
+     * {@link ICommandStatus} ({@code COMPLETED} with inline {@code adjudicationResult}, or
+     * {@code FAILED} with an operator-readable error message).
+     */
+    public static ICommandStatus executeAdjudication(
+            ISensorHub hub,
+            ICommandData command,
+            Instant start,
+            String laneUid,
+            String laneName,
+            IntPredicate codeValidator,
+            Function<BigId, IObsStore> readObsStoreResolver,
+            Function<BigId, IObsStore> writeObsStoreResolver,
+            DataComponent resultStructureTemplate,
+            Object resultStructureLock,
+            AdjudicationAuditListener auditListener,
+            Logger logger) {
+        Logger log = logger != null ? logger : STATIC_LOG;
+        Instant effectiveStart = start != null ? start : Instant.now();
+        try {
+            DataBlock cmdData = command.getParams();
+            var adj = Adjudication.toAdjudication(cmdData);
 
-               // Validate obs ID is present
-               String occupancyObsId = adj.getOccupancyObsId();
-               if (occupancyObsId == null || occupancyObsId.isBlank())
-                   return CommandStatus.failed(command.getID(), "Occupancy Observation ID field must not be blank.");
+            IntPredicate effectiveValidator = codeValidator != null
+                    ? codeValidator
+                    : code -> isAdjudicationCodeSupported(hub, code);
+            if (!effectiveValidator.test(adj.getAdjudicationCode())) {
+                return CommandStatus.failed(command.getID(), "Unknown adjudication code: " + adj.getAdjudicationCode()
+                        + ". Use a built-in code (0-11) or a configured custom disposition code.");
+            }
 
-               // Validate obs ID is valid
-               BigId decodedObsId = obsIdEncoder.decodeID(occupancyObsId);
-               if (decodedObsId == null)
-                   return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is invalid.");
+            // Validate obs ID is present
+            String occupancyObsId = adj.getOccupancyObsId();
+            if (occupancyObsId == null || occupancyObsId.isBlank()) {
+                return CommandStatus.failed(command.getID(), "Occupancy Observation ID field must not be blank.");
+            }
 
-               if (adj.getSecondaryInspectionStatus() == null)
-                   return CommandStatus.failed(command.getID(), "Please specify a secondary inspection status");
+            // Validate obs ID is valid
+            IdEncoder obsIdEncoder = hub.getIdEncoders().getObsIdEncoder();
+            BigId decodedObsId = obsIdEncoder.decodeID(occupancyObsId);
+            if (decodedObsId == null) {
+                return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is invalid.");
+            }
 
-               if (obsStore == null)
-                   return CommandStatus.failed(command.getID(), "Please attach this lane to a database, or restart the lane");
+            if (adj.getSecondaryInspectionStatus() == null) {
+                return CommandStatus.failed(command.getID(), "Please specify a secondary inspection status");
+            }
 
-               AdjudicationAuditEvent auditEvent;
+            IObsStore readObsStore = readObsStoreResolver != null ? readObsStoreResolver.apply(decodedObsId) : null;
+            if (readObsStore == null) {
+                return CommandStatus.failed(command.getID(), "Please attach this lane to a database, or restart the lane");
+            }
 
-               // ----------------------------------------------------------------------------------------------------------
-               // Append this immutable adjudication command ID to the occupancy's adjudication list.
-               // Lock per observation stripe so distinct alarms on the same lane adjudicate concurrently
-               // (enabling tiered-store cold-read and overlay-write batching) while concurrent updates to
-               // the same observation remain strictly serialized.
-               synchronized (observationLockFor(decodedObsId)) {
-                   var obs = obsStore.get(decodedObsId);
-                   if (obs == null)
-                       return CommandStatus.failed(command.getID(), "The provided occupancy observation ID was not found in the database.");
+            AdjudicationAuditEvent auditEvent;
 
-                   var ds = obsStore.getDataStreams().get(new DataStreamKey(obs.getDataStreamID()));
-                   if (ds == null)
-                       return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+            // Append this immutable adjudication command ID to the occupancy's adjudication list.
+            // Lock per observation stripe so distinct alarms adjudicate concurrently (enabling
+            // tiered-store cold-read and overlay-write batching) while concurrent updates to the
+            // same observation remain strictly serialized across live and offline receivers.
+            synchronized (observationLockFor(decodedObsId)) {
+                var obs = readObsStore.get(decodedObsId);
+                if (obs == null) {
+                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID was not found in the database.");
+                }
 
-                   var dsDef = ds.getRecordStructure().getDefinition();
-                   var expectedDef = RADHelper.getRadUri("Occupancy");
-                   if (!Objects.equals(expectedDef, dsDef))
-                       return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+                var ds = readObsStore.getDataStreams().get(new DataStreamKey(obs.getDataStreamID()));
+                if (ds == null) {
+                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+                }
 
-                   var commandId = getParentProducer().getParentHub().getIdEncoders().getCommandIdEncoder().encodeID(command.getID());
-                   var result = obs.getResult();
-                   // Schema-aware so RS350 occupancies (which carry the trailing
-                   // alarmCategoryCode field) are read/written with the matching
-                   // 17-field datablock layout. The base helpers would otherwise
-                   // produce a 16-field datablock that doesn't match the registered
-                   // datastream schema and crash the JSON serializer in put().
-                   var occupancyRecord = ds.getRecordStructure();
-                   var occupancy = OccupancyExtended.readOccupancy(occupancyRecord, result);
+                var dsDef = ds.getRecordStructure().getDefinition();
+                var expectedDef = RADHelper.getRadUri("Occupancy");
+                if (!Objects.equals(expectedDef, dsDef)) {
+                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+                }
 
-                   // Capture initial vs. follow-up state strictly before mutating occupancy.
-                   boolean isInitial = isFirstNonSyntheticAdjudication(occupancy.getAdjudicatedIds());
-                   Integer priorAdjudicationCode = null;
-                   if (!isInitial) {
-                       var latestCode = occupancy.getLatestAdjudicationCode();
-                       if (latestCode.isPresent()) {
-                           priorAdjudicationCode = latestCode.getAsInt();
-                       }
-                   }
-                   Instant fallbackOccTime = obs.getResultTime() != null ? obs.getResultTime() : obs.getPhenomenonTime();
-                   Instant occupancyEndTime = epochSecondsToInstant(occupancy.getEndTime(), fallbackOccTime);
-                   boolean hasGammaAlarm = occupancy.hasGammaAlarm();
-                   boolean hasNeutronAlarm = occupancy.hasNeutronAlarm();
+                var commandId = hub.getIdEncoders().getCommandIdEncoder().encodeID(command.getID());
+                var result = obs.getResult();
+                // Schema-aware so RS350 occupancies (which carry the trailing
+                // alarmCategoryCode field) are read/written with the matching
+                // 17-field datablock layout. The base helpers would otherwise
+                // produce a 16-field datablock that doesn't match the registered
+                // datastream schema and crash the JSON serializer in put().
+                var occupancyRecord = ds.getRecordStructure();
+                var occupancy = OccupancyExtended.readOccupancy(occupancyRecord, result);
 
-                   if (!occupancy.getAdjudicatedIds().contains(commandId)) {
-                       occupancy.addAdjudicatedId(commandId);
-                   }
-                   occupancy.recordAdjudicationCode(adj.getAdjudicationCode());
-                   DataBlock newOccupancyResult = OccupancyExtended.writeOccupancy(occupancyRecord, occupancy);
-                   obs.getResult().setUnderlyingObject(newOccupancyResult.getUnderlyingObject());
-                   obs.getResult().updateAtomCount();
+                // Capture initial vs. follow-up state strictly before mutating occupancy.
+                boolean isInitial = isFirstNonSyntheticAdjudication(occupancy.getAdjudicatedIds());
+                Integer priorAdjudicationCode = null;
+                if (!isInitial) {
+                    var latestCode = occupancy.getLatestAdjudicationCode();
+                    if (latestCode.isPresent()) {
+                        priorAdjudicationCode = latestCode.getAsInt();
+                    }
+                }
+                Instant fallbackOccTime = obs.getResultTime() != null ? obs.getResultTime() : obs.getPhenomenonTime();
+                Instant occupancyEndTime = epochSecondsToInstant(occupancy.getEndTime(), fallbackOccTime);
+                boolean hasGammaAlarm = occupancy.hasGammaAlarm();
+                boolean hasNeutronAlarm = occupancy.hasNeutronAlarm();
 
-                   String systemUID = getParentProducer().getParentSystemUID() != null ?
-                           getParentProducer().getParentSystemUID() :
-                           getParentProducer().getUniqueIdentifier();
-                   var obsDb = getParentProducer().getParentHub().getSystemDriverRegistry().getDatabase(systemUID);
+                if (!occupancy.getAdjudicatedIds().contains(commandId)) {
+                    occupancy.addAdjudicatedId(commandId);
+                }
+                occupancy.recordAdjudicationCode(adj.getAdjudicationCode());
+                DataBlock newOccupancyResult = OccupancyExtended.writeOccupancy(occupancyRecord, occupancy);
+                obs.getResult().setUnderlyingObject(newOccupancyResult.getUnderlyingObject());
+                obs.getResult().updateAtomCount();
 
-                   obsDb.getObservationStore().put(decodedObsId, obs);
+                IObsStore writeObsStore = writeObsStoreResolver != null ? writeObsStoreResolver.apply(decodedObsId) : null;
+                if (writeObsStore == null) {
+                    return CommandStatus.failed(command.getID(), "Please attach this lane to a database, or restart the lane");
+                }
+                writeObsStore.put(decodedObsId, obs);
 
-                   String laneUid = getParentProducer().getUniqueIdentifier();
-                   String laneName = getParentProducer().getName() != null && !getParentProducer().getName().isBlank()
-                           ? getParentProducer().getName()
-                           : laneUid;
-                   auditEvent = new AdjudicationAuditEvent(
-                           laneUid,
-                           laneName,
-                           occupancyObsId,
-                           commandId,
-                           command.getSenderID(),
-                           start,
-                           occupancyEndTime,
-                           isInitial,
-                           priorAdjudicationCode,
-                           hasGammaAlarm,
-                           hasNeutronAlarm,
-                           adj
-                   );
-               }
+                String effectiveLaneName = (laneName != null && !laneName.isBlank()) ? laneName : laneUid;
+                auditEvent = new AdjudicationAuditEvent(
+                        laneUid,
+                        effectiveLaneName,
+                        occupancyObsId,
+                        commandId,
+                        command.getSenderID(),
+                        effectiveStart,
+                        occupancyEndTime,
+                        isInitial,
+                        priorAdjudicationCode,
+                        hasGammaAlarm,
+                        hasNeutronAlarm,
+                        adj
+                );
+            }
 
-               notifyAuditListeners(auditEvent);
+            if (auditListener != null) {
+                try {
+                    auditListener.onAdjudicationRecorded(auditEvent);
+                } catch (Throwable t) {
+                    log.debug("Ignoring adjudication audit listener failure: {}", t.getMessage());
+                }
+            }
 
-               DataBlock resultData;
-               synchronized (resultStructureLock) {
-                   resultData = createResultData(adj, command.getSenderID());
-               }
+            DataBlock resultData;
+            if (resultStructureTemplate != null) {
+                Object lock = resultStructureLock != null ? resultStructureLock : resultStructureTemplate;
+                synchronized (lock) {
+                    resultData = buildResultData(resultStructureTemplate, adj, command.getSenderID());
+                }
+            } else {
+                resultData = buildResultData(adj, command.getSenderID());
+            }
 
-               return new CommandStatus.Builder()
-                       .withCommand(command.getID())
-                       .withStatusCode(ICommandStatus.CommandStatusCode.COMPLETED)
-                       .withResult(CommandResult.withData(resultData))
-                       .withExecutionTime(TimeExtent.endNow(start))
-                       .build();
-           } catch (Exception e) {
-               getLogger().error("Adjudication command failed", e);
-               return CommandStatus.failed(command.getID(), "Failed to accept command: " + e.getMessage());
-           }
-        }, ADJUDICATION_EXECUTOR);
+            return new CommandStatus.Builder()
+                    .withCommand(command.getID())
+                    .withStatusCode(ICommandStatus.CommandStatusCode.COMPLETED)
+                    .withResult(CommandResult.withData(resultData))
+                    .withExecutionTime(TimeExtent.endNow(effectiveStart))
+                    .build();
+        } catch (Exception e) {
+            log.error("Adjudication command failed", e);
+            return CommandStatus.failed(command.getID(), "Failed to accept command: " + e.getMessage());
+        }
     }
 
     @Override
@@ -298,7 +503,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         return commandStructure;
     }
 
-    protected boolean isAdjudicationCodeSupported(int code) {
+    public static boolean isAdjudicationCodeSupported(ISensorHub hub, int code) {
         if (code < 0)
             return false;
         if (code <= 11
@@ -306,12 +511,21 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                 || code == Adjudication.EML_NON_THREAT_CODE)
             return true;
 
+        if (hub == null || hub.getModuleRegistry() == null)
+            return false;
+
         // Resolve on each submission so service configuration updates and module
         // loading order do not require reinitializing every lane.
-        return getParentProducer().getParentHub().getModuleRegistry().getLoadedModules().stream()
+        return hub.getModuleRegistry().getLoadedModules().stream()
                 .filter(IAdjudicationCodeProvider.class::isInstance)
                 .map(IAdjudicationCodeProvider.class::cast)
                 .anyMatch(provider -> provider.isCustomAdjudicationCode(code));
+    }
+
+    protected boolean isAdjudicationCodeSupported(int code) {
+        var parent = getParentProducer();
+        ISensorHub hub = parent != null ? parent.getParentHub() : null;
+        return isAdjudicationCodeSupported(hub, code);
     }
 
     @Override
@@ -319,10 +533,16 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         return resultStructure;
     }
 
-    private DataBlock createResultData(Adjudication adjudication, String username) {
+    public static DataBlock buildResultData(Adjudication adjudication, String username) {
+        synchronized (SHARED_RESULT_STRUCTURE_LOCK) {
+            return buildResultData(SHARED_RESULT_STRUCTURE, adjudication, username);
+        }
+    }
+
+    public static DataBlock buildResultData(DataComponent resultStructureTemplate, Adjudication adjudication, String username) {
         // build the result on a copy so the registered template returned by
         // getResultDescription() keeps its pristine variable-array sizes
-        DataComponent resultCopy = resultStructure.copy();
+        DataComponent resultCopy = resultStructureTemplate.copy();
         DataBlock dataBlock = resultCopy.createDataBlock();
         dataBlock.updateAtomCount();
         resultCopy.setData(dataBlock);
@@ -333,10 +553,10 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         dataBlock.setStringValue(index++, adjudication.getFeedback());
         dataBlock.setIntValue(index++, adjudication.getAdjudicationCode());
 
-        int isotopeCount =  adjudication.getIsotopes().size();
+        int isotopeCount = adjudication.getIsotopes().size();
         dataBlock.setIntValue(index++, isotopeCount);
 
-        var isotopesArray =((DataArrayImpl) resultCopy.getComponent("isotopes"));
+        var isotopesArray = ((DataArrayImpl) resultCopy.getComponent("isotopes"));
         isotopesArray.updateSize();
         dataBlock.updateAtomCount();
 
@@ -348,18 +568,25 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         int filePathCount = adjudication.getFilePaths().size();
         dataBlock.setIntValue(index++, filePathCount);
 
-        var filePathsArray =((DataArrayImpl) resultCopy.getComponent("filePaths"));
+        var filePathsArray = ((DataArrayImpl) resultCopy.getComponent("filePaths"));
         filePathsArray.updateSize();
         dataBlock.updateAtomCount();
 
         for (int i = 0; i < filePathCount; i++)
             dataBlock.setStringValue(index++, adjudication.getFilePaths().get(i));
 
-
         dataBlock.setStringValue(index++, adjudication.getOccupancyObsId());
         dataBlock.setStringValue(index, adjudication.getVehicleId());
 
         return dataBlock;
+    }
+
+    // Preserved with exact signature for reflection-based unit tests
+    // (AdjudicationCodeMarkerBackfillTest, VehicleIncidentSearchAndReportTest, etc.).
+    private DataBlock createResultData(Adjudication adjudication, String username) {
+        synchronized (resultStructureLock) {
+            return buildResultData(resultStructure, adjudication, username);
+        }
     }
 
     /**

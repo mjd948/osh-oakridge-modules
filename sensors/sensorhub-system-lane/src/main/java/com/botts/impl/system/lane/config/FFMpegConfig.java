@@ -18,4 +18,7 @@ public class FFMpegConfig extends ConnectionConfig {
 
     @DisplayInfo(label = "Camera Video Buffer Length")
     public int bufferSize = 0;
+
+    @DisplayInfo(label = "Low-Bandwidth Substream Path (Optional)", desc = "Optional relative RTSP path resolved against this camera's host, port, and credentials (for example /cam_01_low or /h264Preview_01_sub), or a full rtsp:// URL for Adaptive Bitrate (ABR) live HLS playback on cellular/WAN links. Opened on demand only during live viewing; leave blank to disable.")
+    public String lowBitrateStreamPath;
 }

@@ -55,6 +55,7 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -63,13 +64,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * Orchestrates the ephemeral OSCAR Hands-On Training Sandbox &amp; Guided Academy
@@ -86,8 +90,14 @@ public final class TrainingSandboxManager implements Closeable {
     public static final String TRACK_OPERATOR = "operator";
     public static final String TRACK_SUPERVISOR = "supervisor";
     public static final String TRACK_ADMINISTRATOR = "administrator";
+    public static final int MAX_PRESENCE_ENTRIES = 128;
+    public static final int MAX_PRESENCE_PARTICIPANTS = 8;
+
+    private static final Pattern PRESENCE_TAB_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
+    private static final Map<String, Object> INACTIVE_SANDBOX_STATUS = Map.of("sandboxMode", Boolean.FALSE);
 
     public record CompletedLabRecord(String trackId, String labId, String labTitle, String status) {}
+    public record PresenceRecord(String tabId, String username, String activeTrack, long lastSeenEpochMs) {}
 
     private final ISensorHub hub;
     private final OSCARServiceModule oscarModule;
@@ -97,7 +107,12 @@ public final class TrainingSandboxManager implements Closeable {
 
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicLong commandSeq = new AtomicLong(900_000L);
+    private final AtomicLong presenceTouchSeq = new AtomicLong(0L);
     private final Object stageLock = new Object();
+    private final Object presenceLock = new Object();
+
+    private volatile ConcurrentHashMap<String, PresenceRecord> presenceRegistry;
+    private volatile ConcurrentHashMap<String, Long> presenceOrder;
 
     private Path workDir;
     private Path uffShareDir;
@@ -136,6 +151,8 @@ public final class TrainingSandboxManager implements Closeable {
         if (!started.compareAndSet(false, true)) {
             return;
         }
+
+        getOrInitPresenceRegistry();
 
         if (System.getProperty("oscar.sandbox.extendedOccupancySeconds") == null) {
             System.setProperty("oscar.sandbox.extendedOccupancySeconds", "8");
@@ -243,13 +260,27 @@ public final class TrainingSandboxManager implements Closeable {
     }
 
     public Map<String, Object> getSandboxActiveStatus() {
-        Map<String, Object> out = new LinkedHashMap<>();
-        boolean sandbox = TrainingSandboxEnvironment.isSandboxMode();
-        out.put("sandboxMode", sandbox);
-        if (!sandbox) {
-            return out;
+        if (!TrainingSandboxEnvironment.isSandboxMode()) {
+            return INACTIVE_SANDBOX_STATUS;
         }
 
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sandboxMode", true);
+        boolean academyMode = TrainingSandboxEnvironment.isAcademyMode();
+        out.put("academyMode", academyMode);
+        out.put("sessionMode", academyMode ? "dedicated" : "shared");
+        if (academyMode) {
+            String academyOwner = TrainingSandboxEnvironment.getAcademyOwner();
+            if (academyOwner != null && !academyOwner.isEmpty()) {
+                out.put("academyOwner", academyOwner);
+            }
+            out.put("idleTtlMinutes", TrainingSandboxEnvironment.getAcademyIdleTtlMinutes());
+            String controlBase = TrainingSandboxEnvironment.getAcademyControlBase();
+            if (controlBase != null && !controlBase.isEmpty()) {
+                out.put("academyControlBase", controlBase);
+            }
+        }
+        out.put("presence", getPresenceSnapshot());
         out.put("watermark", TrainingSandboxEnvironment.WATERMARK_TEXT);
         out.put("activeTrack", activeTrack);
         out.put("stagingInProgress", stagingInProgress);
@@ -301,6 +332,232 @@ public final class TrainingSandboxManager implements Closeable {
         out.put("samples", SandboxSampleAssets.listAvailableSamples());
         out.put("verification", buildVerificationSnapshot());
         return out;
+    }
+
+    /**
+     * Records or clears an in-memory browser presence heartbeat for the active Training Sandbox.
+     * Strictly in-memory with zero disk/SQL writes and hard-bounded to {@value #MAX_PRESENCE_ENTRIES} tabs.
+     */
+    public Map<String, Object> recordPresence(
+            String tabId,
+            String username,
+            String activeTrack,
+            boolean leaving
+    ) {
+        requireSandboxActive();
+        if (tabId == null || !PRESENCE_TAB_ID_PATTERN.matcher(tabId).matches()) {
+            throw new IllegalArgumentException(
+                    "Invalid or missing tabId (expected 8-64 characters matching [A-Za-z0-9._-])");
+        }
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("Authenticated username is required");
+        }
+        String cleanUser = username.trim();
+        String normalizedTrack = normalizePresenceTrack(activeTrack);
+        ConcurrentHashMap<String, PresenceRecord> reg = getOrInitPresenceRegistry();
+        if (reg == null) {
+            throw new IllegalStateException(
+                    "This endpoint is only active inside the ephemeral Training Sandbox (OSCAR_SANDBOX_MODE=true).");
+        }
+
+        long now = System.currentTimeMillis();
+        long ttlMs = TrainingSandboxEnvironment.getPresenceTtlMs();
+        synchronized (presenceLock) {
+            pruneExpiredPresence(reg, presenceOrder, now, ttlMs);
+            if (leaving) {
+                PresenceRecord existing = reg.get(tabId);
+                if (existing != null && cleanUser.equals(existing.username())) {
+                    reg.remove(tabId, existing);
+                    if (presenceOrder != null) {
+                        presenceOrder.remove(tabId);
+                    }
+                }
+            } else {
+                if (!reg.containsKey(tabId)) {
+                    while (reg.size() >= MAX_PRESENCE_ENTRIES) {
+                        String oldestKey = findOldestPresenceKey(reg, presenceOrder);
+                        if (oldestKey == null) {
+                            break;
+                        }
+                        reg.remove(oldestKey);
+                        if (presenceOrder != null) {
+                            presenceOrder.remove(oldestKey);
+                        }
+                    }
+                }
+                reg.put(tabId, new PresenceRecord(tabId, cleanUser, normalizedTrack, now));
+                if (presenceOrder != null) {
+                    presenceOrder.put(tabId, presenceTouchSeq.incrementAndGet());
+                }
+            }
+        }
+        return buildPresenceSnapshot(reg, now, ttlMs);
+    }
+
+    /**
+     * Returns a deterministic snapshot of active browser tabs and authenticated participants
+     * currently attached to this sandbox instance, pruning stale entries first.
+     */
+    public Map<String, Object> getPresenceSnapshot() {
+        long ttlMs = TrainingSandboxEnvironment.getPresenceTtlMs();
+        if (!TrainingSandboxEnvironment.isSandboxMode()) {
+            return buildEmptyPresenceSnapshot(ttlMs);
+        }
+        ConcurrentHashMap<String, PresenceRecord> reg = getOrInitPresenceRegistry();
+        if (reg == null) {
+            return buildEmptyPresenceSnapshot(ttlMs);
+        }
+        long now = System.currentTimeMillis();
+        return buildPresenceSnapshot(reg, now, ttlMs);
+    }
+
+    private ConcurrentHashMap<String, PresenceRecord> getOrInitPresenceRegistry() {
+        if (!TrainingSandboxEnvironment.isSandboxMode()) {
+            return null;
+        }
+        ConcurrentHashMap<String, PresenceRecord> reg = presenceRegistry;
+        if (reg == null) {
+            synchronized (presenceLock) {
+                reg = presenceRegistry;
+                if (reg == null) {
+                    presenceOrder = new ConcurrentHashMap<>();
+                    reg = new ConcurrentHashMap<>();
+                    presenceRegistry = reg;
+                }
+            }
+        }
+        return reg;
+    }
+
+    private Map<String, Object> buildPresenceSnapshot(
+            ConcurrentHashMap<String, PresenceRecord> reg,
+            long now,
+            long ttlMs
+    ) {
+        final class UserPresenceAgg {
+            int browserCount;
+            String activeTrack;
+            long trackSeenEpochMs = Long.MIN_VALUE;
+            String trackTabId = "";
+        }
+
+        List<PresenceRecord> activeRecords;
+        synchronized (presenceLock) {
+            pruneExpiredPresence(reg, presenceOrder, now, ttlMs);
+            activeRecords = new ArrayList<>(reg.values());
+        }
+
+        TreeMap<String, UserPresenceAgg> byUser = new TreeMap<>(
+                Comparator.comparing((String s) -> s.toLowerCase(Locale.ROOT))
+                        .thenComparing(Comparator.naturalOrder()));
+
+        for (PresenceRecord rec : activeRecords) {
+            if (rec == null || rec.username() == null || rec.username().isBlank()) {
+                continue;
+            }
+            UserPresenceAgg agg = byUser.computeIfAbsent(rec.username(), k -> new UserPresenceAgg());
+            agg.browserCount++;
+            if (rec.activeTrack() != null
+                    && (rec.lastSeenEpochMs() > agg.trackSeenEpochMs
+                    || (rec.lastSeenEpochMs() == agg.trackSeenEpochMs
+                    && rec.tabId().compareTo(agg.trackTabId) > 0))) {
+                agg.activeTrack = rec.activeTrack();
+                agg.trackSeenEpochMs = rec.lastSeenEpochMs();
+                agg.trackTabId = rec.tabId();
+            }
+        }
+
+        List<Map<String, Object>> participants = new ArrayList<>(Math.min(byUser.size(), MAX_PRESENCE_PARTICIPANTS));
+        int added = 0;
+        for (Map.Entry<String, UserPresenceAgg> entry : byUser.entrySet()) {
+            if (added >= MAX_PRESENCE_PARTICIPANTS) {
+                break;
+            }
+            Map<String, Object> participant = new LinkedHashMap<>();
+            participant.put("username", entry.getKey());
+            participant.put("browserCount", entry.getValue().browserCount);
+            participant.put("activeTrack", entry.getValue().activeTrack);
+            participants.add(participant);
+            added++;
+        }
+
+        int distinctUsers = byUser.size();
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("sessionMode", TrainingSandboxEnvironment.isAcademyMode() ? "dedicated" : "shared");
+        snap.put("activeBrowsers", activeRecords.size());
+        snap.put("activeUsers", distinctUsers);
+        snap.put("participants", participants);
+        snap.put("truncatedParticipants", Math.max(0, distinctUsers - MAX_PRESENCE_PARTICIPANTS));
+        snap.put("ttlSeconds", (int) Math.max(1L, ttlMs / 1000L));
+        return snap;
+    }
+
+    private static Map<String, Object> buildEmptyPresenceSnapshot(long ttlMs) {
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("sessionMode", TrainingSandboxEnvironment.isAcademyMode() ? "dedicated" : "shared");
+        snap.put("activeBrowsers", 0);
+        snap.put("activeUsers", 0);
+        snap.put("participants", List.of());
+        snap.put("truncatedParticipants", 0);
+        snap.put("ttlSeconds", (int) Math.max(1L, ttlMs / 1000L));
+        return snap;
+    }
+
+    private static void pruneExpiredPresence(
+            Map<String, PresenceRecord> reg,
+            Map<String, Long> orderMap,
+            long nowEpochMs,
+            long ttlMs
+    ) {
+        var it = reg.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, PresenceRecord> entry = it.next();
+            PresenceRecord rec = entry.getValue();
+            if (rec == null || (nowEpochMs - rec.lastSeenEpochMs()) > ttlMs) {
+                it.remove();
+                if (orderMap != null) {
+                    orderMap.remove(entry.getKey());
+                }
+            }
+        }
+    }
+
+    private static String findOldestPresenceKey(
+            Map<String, PresenceRecord> reg,
+            Map<String, Long> orderMap
+    ) {
+        String oldestKey = null;
+        long oldestSeen = Long.MAX_VALUE;
+        long oldestSeq = Long.MAX_VALUE;
+        for (Map.Entry<String, PresenceRecord> entry : reg.entrySet()) {
+            PresenceRecord rec = entry.getValue();
+            long seen = rec != null ? rec.lastSeenEpochMs() : Long.MIN_VALUE;
+            long seq = (orderMap != null)
+                    ? orderMap.getOrDefault(entry.getKey(), Long.MIN_VALUE)
+                    : Long.MIN_VALUE;
+            if (oldestKey == null
+                    || seen < oldestSeen
+                    || (seen == oldestSeen && seq < oldestSeq)
+                    || (seen == oldestSeen && seq == oldestSeq && entry.getKey().compareTo(oldestKey) < 0)) {
+                oldestKey = entry.getKey();
+                oldestSeen = seen;
+                oldestSeq = seq;
+            }
+        }
+        return oldestKey;
+    }
+
+    private static String normalizePresenceTrack(String rawTrack) {
+        if (rawTrack == null || rawTrack.isBlank()) {
+            return null;
+        }
+        String norm = rawTrack.trim().toLowerCase(Locale.ROOT);
+        if (TRACK_OPERATOR.equals(norm)
+                || TRACK_SUPERVISOR.equals(norm)
+                || TRACK_ADMINISTRATOR.equals(norm)) {
+            return norm;
+        }
+        return null;
     }
 
     public Map<String, Object> injectScenario(String scenario, Integer laneSlot) {
@@ -1193,6 +1450,15 @@ public final class TrainingSandboxManager implements Closeable {
 
     @Override
     public synchronized void close() {
+        ConcurrentHashMap<String, PresenceRecord> reg = presenceRegistry;
+        if (reg != null) {
+            synchronized (presenceLock) {
+                reg.clear();
+                if (presenceOrder != null) {
+                    presenceOrder.clear();
+                }
+            }
+        }
         if (!started.compareAndSet(true, false)) {
             return;
         }

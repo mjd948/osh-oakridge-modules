@@ -23,8 +23,26 @@ public final class TrainingSandboxEnvironment {
     public static final String ENV_SANDBOX_TTL_MINUTES = "OSCAR_SANDBOX_TTL_MINUTES";
     public static final String ENV_SANDBOX_STARTED_EPOCH = "OSCAR_SANDBOX_STARTED_EPOCH_SEC";
 
+    public static final String ENV_ACADEMY_MODE = "OSCAR_ACADEMY_MODE";
+    public static final String PROP_ACADEMY_MODE = "oscar.academy.mode";
+    public static final String ENV_ACADEMY_OWNER = "OSCAR_ACADEMY_OWNER";
+    public static final String PROP_ACADEMY_OWNER = "oscar.academy.owner";
+    public static final String ENV_ACADEMY_IDLE_TTL_MINUTES = "OSCAR_ACADEMY_IDLE_TTL_MINUTES";
+    public static final String PROP_ACADEMY_IDLE_TTL_MINUTES = "oscar.academy.idleTtlMinutes";
+    public static final String ENV_ACADEMY_CONTROL_BASE = "OSCAR_ACADEMY_CONTROL_BASE";
+    public static final String PROP_ACADEMY_CONTROL_BASE = "oscar.academy.controlBase";
+    public static final String ENV_PRESENCE_TTL_MS = "OSCAR_SANDBOX_PRESENCE_TTL_MS";
+    public static final String PROP_PRESENCE_TTL_MS = "oscar.sandbox.presenceTtlMs";
+
     public static final int DEFAULT_SANDBOX_HTTPS_PORT = 8444;
     public static final int DEFAULT_TTL_MINUTES = 120;
+    public static final int DEFAULT_ACADEMY_IDLE_TTL_MINUTES = 45;
+    public static final int MIN_ACADEMY_IDLE_TTL_MINUTES = 5;
+    public static final int MAX_ACADEMY_IDLE_TTL_MINUTES = 480;
+    public static final String DEFAULT_ACADEMY_CONTROL_BASE = "/_academy/api/session";
+    public static final long DEFAULT_PRESENCE_TTL_MS = 45_000L;
+    public static final long MIN_PRESENCE_TTL_MS = 100L;
+    public static final long MAX_PRESENCE_TTL_MS = 300_000L;
     public static final int DEFAULT_RAPISCAN_PORT_1 = 10099;
     public static final int DEFAULT_RAPISCAN_PORT_2 = 10100;
     public static final int DEFAULT_RTSP_PORT = 8554;
@@ -52,6 +70,88 @@ public final class TrainingSandboxEnvironment {
         }
         String env = System.getenv(ENV_SANDBOX_MODE);
         return env != null && ("true".equalsIgnoreCase(env.trim()) || "1".equals(env.trim()));
+    }
+
+    /**
+     * Returns {@code true} only when both {@link #isSandboxMode()} and
+     * {@code OSCAR_ACADEMY_MODE} (or {@code -Doscar.academy.mode}) are enabled.
+     * Strictly {@code false} on operational deployments.
+     */
+    public static boolean isAcademyMode() {
+        if (!isSandboxMode()) {
+            return false;
+        }
+        String prop = System.getProperty(PROP_ACADEMY_MODE);
+        if (prop != null && !prop.isBlank()) {
+            return "true".equalsIgnoreCase(prop.trim()) || "1".equals(prop.trim());
+        }
+        String env = System.getenv(ENV_ACADEMY_MODE);
+        return env != null && ("true".equalsIgnoreCase(env.trim()) || "1".equals(env.trim()));
+    }
+
+    /**
+     * Returns the optional trimmed Academy session owner username when running inside
+     * dedicated Academy mode, or {@code null} when unset or outside Academy mode.
+     */
+    public static String getAcademyOwner() {
+        if (!isAcademyMode()) {
+            return null;
+        }
+        String raw = firstNonBlank(System.getProperty(PROP_ACADEMY_OWNER), System.getenv(ENV_ACADEMY_OWNER));
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() > 128 ? trimmed.substring(0, 128) : trimmed;
+    }
+
+    /**
+     * Returns the Academy session inactivity TTL in minutes (default {@code 45},
+     * clamped to {@code 5..480}).
+     */
+    public static int getAcademyIdleTtlMinutes() {
+        return parseBoundedInt(
+                firstNonBlank(System.getProperty(PROP_ACADEMY_IDLE_TTL_MINUTES), System.getenv(ENV_ACADEMY_IDLE_TTL_MINUTES)),
+                DEFAULT_ACADEMY_IDLE_TTL_MINUTES,
+                MIN_ACADEMY_IDLE_TTL_MINUTES,
+                MAX_ACADEMY_IDLE_TTL_MINUTES);
+    }
+
+    /**
+     * Returns the same-origin Academy session control API base path (default
+     * {@code "/_academy/api/session"}) when running in Academy mode, or {@code null}
+     * outside Academy mode.
+     */
+    public static String getAcademyControlBase() {
+        if (!isAcademyMode()) {
+            return null;
+        }
+        String raw = firstNonBlank(System.getProperty(PROP_ACADEMY_CONTROL_BASE), System.getenv(ENV_ACADEMY_CONTROL_BASE));
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_ACADEMY_CONTROL_BASE;
+        }
+        String clean = raw.trim();
+        while (clean.endsWith("/") && clean.length() > 1) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        if (!clean.startsWith("/") || clean.startsWith("//")
+                || clean.indexOf('\r') >= 0 || clean.indexOf('\n') >= 0) {
+            return DEFAULT_ACADEMY_CONTROL_BASE;
+        }
+        return clean;
+    }
+
+    /**
+     * Returns the in-memory sandbox session presence TTL in milliseconds (default
+     * {@code 45000}, overridable via {@code -Doscar.sandbox.presenceTtlMs} and clamped
+     * to {@code 100..300000}).
+     */
+    public static long getPresenceTtlMs() {
+        return parseBoundedLong(
+                firstNonBlank(System.getProperty(PROP_PRESENCE_TTL_MS), System.getenv(ENV_PRESENCE_TTL_MS)),
+                DEFAULT_PRESENCE_TTL_MS,
+                MIN_PRESENCE_TTL_MS,
+                MAX_PRESENCE_TTL_MS);
     }
 
     public static int getSandboxHttpsPort() {
@@ -178,6 +278,18 @@ public final class TrainingSandboxEnvironment {
         }
         try {
             int parsed = Integer.parseInt(raw.trim());
+            return Math.max(min, Math.min(max, parsed));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static long parseBoundedLong(String raw, long fallback, long min, long max) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            long parsed = Long.parseLong(raw.trim());
             return Math.max(min, Math.min(max, parsed));
         } catch (NumberFormatException ignored) {
             return fallback;

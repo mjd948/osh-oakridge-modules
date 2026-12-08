@@ -58,6 +58,7 @@ import com.botts.impl.service.oscar.diagnostics.health.advisor.EquipmentDiagnost
 import com.botts.impl.service.oscar.diagnostics.health.rule.AssessmentContext;
 import com.botts.impl.service.oscar.diagnostics.health.rule.BuiltinSubsystemAssessmentRules;
 import com.botts.impl.service.oscar.diagnostics.health.rule.SubsystemAssessmentRegistry;
+import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.Gson;
@@ -1052,7 +1053,8 @@ public final class SubsystemHealthManager {
             long endSec = now.getEpochSecond();
             long laneStartSec = endSec - (180L * 86_400L);
             long startSec = endSec - (30L * 86_400L);
-            Map<String, List<LaneHourRollup>> lanes = store.queryLaneRollups(laneStartSec, endSec, null);
+            Map<String, List<LaneHourRollup>> lanes = enrichLaneLabelsFromLiveStates(
+                    store.queryLaneRollups(laneStartSec, endSec, null));
             Map<String, List<MobileHourRollup>> mobiles = store.queryMobileRollups(startSec, endSec, null);
             List<HostHourRollup> hostSeries = store.queryHostRollups(startSec, endSec);
 
@@ -1275,7 +1277,7 @@ public final class SubsystemHealthManager {
             return;
         }
         String laneUid = lane.getUniqueIdentifier();
-        String laneLabel = lane.getName() != null ? lane.getName() : laneUid;
+        String laneLabel = BuiltInRuleHelpers.safeLabel(lane.getName(), laneUid);
         String family = detectLaneEquipmentFamily(lane);
         String opView = extractOperationalView(lane);
         ensureLaneState(laneUid, laneLabel, family, "", opView);
@@ -1317,7 +1319,7 @@ public final class SubsystemHealthManager {
             return;
         }
         String devUid = mobile.getUniqueIdentifier();
-        String label = mobile.getName() != null ? mobile.getName() : devUid;
+        String label = BuiltInRuleHelpers.safeLabel(mobile.getName(), devUid);
         String model = detectMobileModel(mobile);
         for (Object memberObj : mobile.getMembers().values()) {
             if (memberObj instanceof AbstractSensorModule<?> sensor) {
@@ -2920,11 +2922,14 @@ public final class SubsystemHealthManager {
         LaneMonthSeasonalSummary latestSeasonal = !laneSeasonalList.isEmpty()
                 ? laneSeasonalList.get(laneSeasonalList.size() - 1) : null;
         LiveLaneRuntimeState st = laneStates.get(resolvedUid);
-        String laneLabel = !laneSeries.isEmpty() && laneSeries.get(laneSeries.size() - 1).laneLabel != null
-                ? laneSeries.get(laneSeries.size() - 1).laneLabel
-                : (latestSeasonal != null && latestSeasonal.laneLabel() != null && !latestSeasonal.laneLabel().isBlank()
-                ? latestSeasonal.laneLabel()
-                : (st != null ? st.laneLabel : resolvedUid));
+        String seriesLabel = BuiltInRuleHelpers.resolveLaneLabel(laneSeries, null);
+        String seasonalLabel = latestSeasonal != null ? latestSeasonal.laneLabel() : null;
+        String liveStateLabel = st != null ? st.laneLabel : null;
+        String laneLabel = !seriesLabel.isEmpty() && !BuiltInRuleHelpers.isUrnLabel(seriesLabel)
+                ? seriesLabel
+                : (seasonalLabel != null && !seasonalLabel.isBlank() && !BuiltInRuleHelpers.isUrnLabel(seasonalLabel)
+                ? seasonalLabel.trim()
+                : BuiltInRuleHelpers.safeLabel(liveStateLabel, resolvedUid));
         String family = !laneSeries.isEmpty() && laneSeries.get(laneSeries.size() - 1).equipmentFamily != null
                 ? laneSeries.get(laneSeries.size() - 1).equipmentFamily
                 : (latestSeasonal != null && latestSeasonal.equipmentFamily() != null && !latestSeasonal.equipmentFamily().isBlank()
@@ -3040,8 +3045,7 @@ public final class SubsystemHealthManager {
             return null;
         }
         List<MobileHourRollup> series = allMobile.getOrDefault(resolvedUid, List.of());
-        String label = !series.isEmpty() && series.get(series.size() - 1).label != null
-                ? series.get(series.size() - 1).label : resolvedUid;
+        String label = BuiltInRuleHelpers.resolveMobileLabel(series, resolvedUid);
         String model = !series.isEmpty() && series.get(series.size() - 1).deviceModel != null
                 ? series.get(series.size() - 1).deviceModel : "RS-350";
 
@@ -3663,12 +3667,12 @@ public final class SubsystemHealthManager {
         long startSec = endSec - (7L * 86_400L);
         for (Map.Entry<String, List<LaneHourRollup>> e : store.queryLaneRollups(startSec, endSec, null).entrySet()) {
             List<LaneHourRollup> list = e.getValue();
-            String label = (list != null && !list.isEmpty()) ? list.get(list.size() - 1).laneLabel : e.getKey();
+            String label = BuiltInRuleHelpers.resolveLaneLabel(list, e.getKey());
             dir.register(e.getKey(), label, AnnotationScopeType.LANE);
         }
         for (Map.Entry<String, List<MobileHourRollup>> e : store.queryMobileRollups(startSec, endSec, null).entrySet()) {
             List<MobileHourRollup> list = e.getValue();
-            String label = (list != null && !list.isEmpty()) ? list.get(list.size() - 1).label : e.getKey();
+            String label = BuiltInRuleHelpers.resolveMobileLabel(list, e.getKey());
             dir.register(e.getKey(), label, AnnotationScopeType.MOBILE);
         }
         // Canonical host and network targets.
@@ -3702,11 +3706,19 @@ public final class SubsystemHealthManager {
             if (!e.getValue().isEmpty() && e.getValue().get(0).laneLabel != null) {
                 laneIds.add(e.getValue().get(0).laneLabel);
             }
+            String resolvedLabel = BuiltInRuleHelpers.resolveLaneLabel(e.getValue(), e.getKey());
+            if (!resolvedLabel.isEmpty()) {
+                laneIds.add(resolvedLabel);
+            }
         }
         for (Map.Entry<String, List<MobileHourRollup>> e : mobiles.entrySet()) {
             laneIds.add(e.getKey());
             if (!e.getValue().isEmpty() && e.getValue().get(0).label != null) {
                 laneIds.add(e.getValue().get(0).label);
+            }
+            String resolvedLabel = BuiltInRuleHelpers.resolveMobileLabel(e.getValue(), e.getKey());
+            if (!resolvedLabel.isEmpty()) {
+                laneIds.add(resolvedLabel);
             }
         }
         Set<String> freeTexts = new LinkedHashSet<>();
@@ -3788,7 +3800,8 @@ public final class SubsystemHealthManager {
         for (Map.Entry<String, List<LaneHourRollup>> entry : allLanes.entrySet()) {
             if (allowedLanes.isEmpty()
                     || allowedLanes.contains(entry.getKey())
-                    || (!entry.getValue().isEmpty() && allowedLanes.contains(entry.getValue().get(0).laneLabel))) {
+                    || (!entry.getValue().isEmpty() && allowedLanes.contains(entry.getValue().get(0).laneLabel))
+                    || allowedLanes.contains(BuiltInRuleHelpers.resolveLaneLabel(entry.getValue(), entry.getKey()))) {
                 filteredLanes.put(entry.getKey(), entry.getValue());
             }
         }
@@ -3838,7 +3851,7 @@ public final class SubsystemHealthManager {
                 ActiveDiagnosticsExtensionState ext = this.activeExtensionState;
                 ZoneId seasonalZone = getSeasonalTimeZone();
                 return SubsystemHealthEvaluator.evaluate(
-                        store.queryLaneRollups(laneStartSec, endSec, null),
+                        enrichLaneLabelsFromLiveStates(store.queryLaneRollups(laneStartSec, endSec, null)),
                         store.queryMobileRollups(startSec, endSec, null),
                         store.queryHostRollups(startSec, endSec),
                         List.of(),
@@ -3890,6 +3903,43 @@ public final class SubsystemHealthManager {
         return m;
     }
 
+    private Map<String, List<LaneHourRollup>> enrichLaneLabelsFromLiveStates(Map<String, List<LaneHourRollup>> lanes) {
+        if (lanes == null || lanes.isEmpty() || laneStates.isEmpty()) {
+            return lanes;
+        }
+        Map<String, List<LaneHourRollup>> enriched = null;
+        for (Map.Entry<String, List<LaneHourRollup>> e : lanes.entrySet()) {
+            String uid = e.getKey();
+            List<LaneHourRollup> series = e.getValue();
+            LiveLaneRuntimeState st = laneStates.get(uid);
+            if (series == null || series.isEmpty() || st == null
+                    || st.laneLabel == null || st.laneLabel.isBlank()
+                    || BuiltInRuleHelpers.isUrnLabel(st.laneLabel)) {
+                continue;
+            }
+            boolean hasPersistedNonUrn = false;
+            for (int i = series.size() - 1; i >= 0; i--) {
+                LaneHourRollup r = series.get(i);
+                if (r != null && r.laneLabel != null && !r.laneLabel.isBlank()
+                        && !BuiltInRuleHelpers.isUrnLabel(r.laneLabel)) {
+                    hasPersistedNonUrn = true;
+                    break;
+                }
+            }
+            if (!hasPersistedNonUrn) {
+                if (enriched == null) {
+                    enriched = new LinkedHashMap<>(lanes);
+                }
+                List<LaneHourRollup> copy = new ArrayList<>(series);
+                LaneHourRollup latestCopy = SubsystemHealthStore.copyLaneRollup(copy.get(copy.size() - 1));
+                latestCopy.laneLabel = st.laneLabel.trim();
+                copy.set(copy.size() - 1, latestCopy);
+                enriched.put(uid, copy);
+            }
+        }
+        return enriched != null ? enriched : lanes;
+    }
+
     private LiveLaneRuntimeState ensureLaneState(
             String laneUid,
             String laneLabel,
@@ -3901,8 +3951,16 @@ public final class SubsystemHealthManager {
         return laneStates.compute(uid, (k, existing) -> {
             LiveLaneRuntimeState st = existing != null ? existing : new LiveLaneRuntimeState();
             st.laneUid = uid;
-            if (laneLabel != null && !laneLabel.isBlank()) st.laneLabel = laneLabel.trim();
-            else if (st.laneLabel == null) st.laneLabel = uid;
+            if (laneLabel != null && !laneLabel.isBlank()) {
+                String trimmed = laneLabel.trim();
+                if (!BuiltInRuleHelpers.isUrnLabel(trimmed)
+                        || st.laneLabel == null || st.laneLabel.isBlank()
+                        || BuiltInRuleHelpers.isUrnLabel(st.laneLabel)) {
+                    st.laneLabel = BuiltInRuleHelpers.safeLabel(trimmed, uid);
+                }
+            } else if (st.laneLabel == null || st.laneLabel.isBlank()) {
+                st.laneLabel = BuiltInRuleHelpers.safeLabel(null, uid);
+            }
             if (family != null && !family.isBlank()) st.equipmentFamily = family.trim();
             if (driverModel != null && !driverModel.isBlank()) st.driverModel = driverModel.trim();
             if (opView != null && !opView.isBlank()) st.operationalView = opView.trim();
@@ -3936,15 +3994,19 @@ public final class SubsystemHealthManager {
         String uid = deviceUid != null ? deviceUid.trim() : "unknown-mobile";
         long hourSec = SubsystemHealthModels.truncateToUtcHourSec(ts);
         return liveMobileHours.compute(uid, (k, existing) -> {
+            String cleanLabel = BuiltInRuleHelpers.safeLabel(label, uid);
             if (existing == null) {
-                return new LiveMobileHourAccumulator(hourSec, uid, label != null ? label : uid,
+                return new LiveMobileHourAccumulator(hourSec, uid, cleanLabel,
                         model != null ? model : "RS-350", firmware != null ? firmware : "unknown");
             }
             if (existing.bucketHourEpochSec != hourSec) {
                 synchronized (existing) {
                     store.upsertMobileRollup(existing.toRollup());
                 }
-                return new LiveMobileHourAccumulator(hourSec, uid, label != null ? label : existing.label,
+                String nextLabel = (label != null && !label.isBlank() && !BuiltInRuleHelpers.isUrnLabel(label))
+                        ? label.trim()
+                        : BuiltInRuleHelpers.safeLabel(existing.label, uid);
+                return new LiveMobileHourAccumulator(hourSec, uid, nextLabel,
                         model != null ? model : existing.deviceModel, firmware != null ? firmware : existing.firmwareVersion);
             }
             return existing;
@@ -3963,19 +4025,27 @@ public final class SubsystemHealthManager {
             return q;
         }
         for (Map.Entry<String, List<LaneHourRollup>> e : rollups.entrySet()) {
-            if (!e.getValue().isEmpty() && q.equalsIgnoreCase(e.getValue().get(0).laneLabel)) {
-                return e.getKey();
-            }
-        }
-        if (seasonalByLane != null) {
-            for (Map.Entry<String, List<LaneMonthSeasonalSummary>> e : seasonalByLane.entrySet()) {
-                if (!e.getValue().isEmpty() && q.equalsIgnoreCase(e.getValue().get(e.getValue().size() - 1).laneLabel())) {
+            if (!e.getValue().isEmpty()) {
+                if (q.equalsIgnoreCase(e.getValue().get(0).laneLabel)
+                        || q.equalsIgnoreCase(BuiltInRuleHelpers.resolveLaneLabel(e.getValue(), e.getKey()))) {
                     return e.getKey();
                 }
             }
         }
+        if (seasonalByLane != null) {
+            for (Map.Entry<String, List<LaneMonthSeasonalSummary>> e : seasonalByLane.entrySet()) {
+                if (!e.getValue().isEmpty()) {
+                    String sLabel = e.getValue().get(e.getValue().size() - 1).laneLabel();
+                    if (q.equalsIgnoreCase(sLabel)
+                            || q.equalsIgnoreCase(BuiltInRuleHelpers.safeLabel(sLabel, e.getKey()))) {
+                        return e.getKey();
+                    }
+                }
+            }
+        }
         for (LiveLaneRuntimeState st : laneStates.values()) {
-            if (q.equalsIgnoreCase(st.laneLabel)) {
+            if (q.equalsIgnoreCase(st.laneLabel)
+                    || q.equalsIgnoreCase(BuiltInRuleHelpers.safeLabel(st.laneLabel, st.laneUid))) {
                 return st.laneUid;
             }
         }
@@ -3989,8 +4059,11 @@ public final class SubsystemHealthManager {
             return q;
         }
         for (Map.Entry<String, List<MobileHourRollup>> e : rollups.entrySet()) {
-            if (!e.getValue().isEmpty() && q.equalsIgnoreCase(e.getValue().get(0).label)) {
-                return e.getKey();
+            if (!e.getValue().isEmpty()) {
+                if (q.equalsIgnoreCase(e.getValue().get(0).label)
+                        || q.equalsIgnoreCase(BuiltInRuleHelpers.resolveMobileLabel(e.getValue(), e.getKey()))) {
+                    return e.getKey();
+                }
             }
         }
         return null;

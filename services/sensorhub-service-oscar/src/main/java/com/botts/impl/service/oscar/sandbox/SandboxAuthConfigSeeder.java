@@ -13,9 +13,15 @@ import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * One-way read-only authentication configuration seeder for {@code oscar-sandbox}.
@@ -31,6 +37,14 @@ public final class SandboxAuthConfigSeeder {
     private static final String REALM_CLASS = "org.sensorhub.impl.security.BasicSecurityRealmConfig";
     private static final String SESSION_CLASS = "org.sensorhub.impl.security.session.BasicSessionConfig";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    public static final String ACADEMY_SYSTEM_USER_ID = "academy-system";
+    public static final String ACADEMY_USER_HEADER = "X-Oscar-Academy-User";
+    public static final String ACADEMY_GROUPS_HEADER = "X-Oscar-Academy-Groups";
+    public static final String ACADEMY_ADMIN_GROUP = "oscar-academy-admin";
+    public static final String ACADEMY_ROLE_MODE_ADMIN = "admin";
+    public static final String ACADEMY_ROLE_MODE_MIRROR_GROUPS = "mirror-groups";
+    public static final int MIN_SHARED_SECRET_LENGTH = 16;
 
     /**
      * Non-secret session and UI fields safe to mirror from production into the
@@ -188,6 +202,180 @@ public final class SandboxAuthConfigSeeder {
         return true;
     }
 
+    /**
+     * Configures a disposable OSCAR Academy session's {@code config.json} for verified
+     * proxy header SSO while avoiding local-account collision on {@code "admin"}.
+     *
+     * <p>This subcommand never weakens {@code OscarIdentityStore}'s local-account SSO
+     * collision protection; instead, it renames the disposable container's local
+     * bootstrap {@code "admin"} account to {@value #ACADEMY_SYSTEM_USER_ID}, injects the
+     * per-session ephemeral shared secret read from {@code secretFilePath}, configures
+     * {@code BasicSessionConfig} trusted tunnel SSO headers, and writes {@code config.json}
+     * atomically.</p>
+     */
+    public static void configureAcademySession(Path configJsonPath, Path secretFilePath) throws IOException {
+        configureAcademySession(configJsonPath, secretFilePath, ACADEMY_ROLE_MODE_ADMIN);
+    }
+
+    public static void configureAcademySession(
+            Path configJsonPath,
+            Path secretFilePath,
+            String rawRoleMode
+    ) throws IOException {
+        if (configJsonPath == null || !Files.isRegularFile(configJsonPath)) {
+            throw new IllegalArgumentException("Academy config.json file not found: " + configJsonPath);
+        }
+        String secret = readAndValidateAcademySecret(secretFilePath);
+        String roleMode = normalizeAcademyRoleMode(rawRoleMode);
+
+        JsonElement cfgEl = JsonParser.parseString(Files.readString(configJsonPath, StandardCharsets.UTF_8));
+        if (cfgEl == null || !cfgEl.isJsonArray()) {
+            throw new IllegalArgumentException("OSCAR config.json must be a JSON array: " + configJsonPath);
+        }
+        JsonArray modules = cfgEl.getAsJsonArray();
+        boolean foundSession = false;
+
+        for (JsonElement el : modules) {
+            if (!el.isJsonObject()) {
+                continue;
+            }
+            JsonObject mod = el.getAsJsonObject();
+            String cls = optString(mod, "objClass");
+            if (REALM_CLASS.equals(cls)) {
+                renameBootstrapAdminUser(mod);
+            } else if (SESSION_CLASS.equals(cls)) {
+                foundSession = true;
+                mod.addProperty("oidcEnabled", false);
+                mod.remove("oidcClientSecret");
+                mod.addProperty("trustedTunnelSsoEnabled", true);
+                mod.addProperty("trustedTunnelUserHeader", ACADEMY_USER_HEADER);
+                mod.addProperty("trustedTunnelGroupsHeader", ACADEMY_GROUPS_HEADER);
+                mod.addProperty("trustedTunnelSharedSecret", secret);
+                mod.addProperty("trustedTunnelAutoProvisionViewer", true);
+                if (ACADEMY_ROLE_MODE_ADMIN.equals(roleMode)) {
+                    mod.addProperty("oidcAdminGroup", ACADEMY_ADMIN_GROUP);
+                    mod.addProperty("oidcOperatorGroup", "");
+                    mod.addProperty("oidcDefaultRole", "admin");
+                } else {
+                    String currentAdminGroup = optString(mod, "oidcAdminGroup").trim();
+                    if (currentAdminGroup.isEmpty() || ACADEMY_ADMIN_GROUP.equals(currentAdminGroup)) {
+                        mod.addProperty("oidcAdminGroup", "oscar-admins");
+                    }
+                    if (optString(mod, "oidcOperatorGroup").isBlank()) {
+                        mod.addProperty("oidcOperatorGroup", "oscar-operators");
+                    }
+                    String currentDefaultRole = optString(mod, "oidcDefaultRole").trim();
+                    if (currentDefaultRole.isEmpty() || "admin".equalsIgnoreCase(currentDefaultRole)) {
+                        mod.addProperty("oidcDefaultRole", "viewer");
+                    }
+                }
+            }
+        }
+
+        if (!foundSession) {
+            throw new IllegalStateException("BasicSessionConfig module not found in " + configJsonPath);
+        }
+
+        writeAtomically(configJsonPath, GSON.toJson(modules));
+    }
+
+    private static String readAndValidateAcademySecret(Path secretFilePath) throws IOException {
+        if (secretFilePath == null || !Files.isRegularFile(secretFilePath)) {
+            throw new IllegalArgumentException("Academy shared secret file is missing: " + secretFilePath);
+        }
+        String raw = Files.readString(secretFilePath, StandardCharsets.UTF_8);
+        String secret = raw == null ? "" : raw.trim();
+        if (secret.length() < MIN_SHARED_SECRET_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Academy shared secret must be at least " + MIN_SHARED_SECRET_LENGTH + " characters");
+        }
+        for (int i = 0; i < secret.length(); i++) {
+            char ch = secret.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw new IllegalArgumentException("Academy shared secret must not contain control characters");
+            }
+        }
+        return secret;
+    }
+
+    private static String normalizeAcademyRoleMode(String rawRoleMode) {
+        if (rawRoleMode == null || rawRoleMode.isBlank()) {
+            return ACADEMY_ROLE_MODE_ADMIN;
+        }
+        String norm = rawRoleMode.trim().toLowerCase(Locale.ROOT);
+        if (ACADEMY_ROLE_MODE_ADMIN.equals(norm) || ACADEMY_ROLE_MODE_MIRROR_GROUPS.equals(norm)) {
+            return norm;
+        }
+        throw new IllegalArgumentException(
+                "Unsupported Academy role mode: '" + rawRoleMode
+                        + "' (expected '" + ACADEMY_ROLE_MODE_ADMIN + "' or '" + ACADEMY_ROLE_MODE_MIRROR_GROUPS + "')");
+    }
+
+    private static void renameBootstrapAdminUser(JsonObject realm) {
+        if (realm == null || !realm.has("users") || !realm.get("users").isJsonArray()) {
+            return;
+        }
+        JsonArray users = realm.getAsJsonArray("users");
+        boolean hasAcademySystem = false;
+        for (JsonElement el : users) {
+            if (el.isJsonObject() && ACADEMY_SYSTEM_USER_ID.equalsIgnoreCase(optString(el.getAsJsonObject(), "id").trim())) {
+                hasAcademySystem = true;
+                break;
+            }
+        }
+        List<Integer> duplicateAdminIndices = new ArrayList<>();
+        for (int i = 0; i < users.size(); i++) {
+            JsonElement el = users.get(i);
+            if (!el.isJsonObject()) {
+                continue;
+            }
+            JsonObject user = el.getAsJsonObject();
+            String id = optString(user, "id").trim();
+            if ("admin".equalsIgnoreCase(id)) {
+                if (hasAcademySystem) {
+                    duplicateAdminIndices.add(i);
+                } else {
+                    user.addProperty("id", ACADEMY_SYSTEM_USER_ID);
+                    hasAcademySystem = true;
+                }
+            }
+        }
+        for (int i = duplicateAdminIndices.size() - 1; i >= 0; i--) {
+            users.remove(duplicateAdminIndices.get(i).intValue());
+        }
+    }
+
+    private static void writeAtomically(Path target, String content) throws IOException {
+        Path normalized = target.toAbsolutePath().normalize();
+        Path parent = normalized.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path tmp = Files.createTempFile(parent, normalized.getFileName().toString() + ".", ".tmp");
+        boolean moved = false;
+        try {
+            try {
+                Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
+            } catch (UnsupportedOperationException | IOException ignored) {
+                // Non-POSIX filesystem
+            }
+            Files.writeString(tmp, content, StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, normalized, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(tmp, normalized, StandardCopyOption.REPLACE_EXISTING);
+            }
+            moved = true;
+        } finally {
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
     private static boolean containsUnconsumedBootstrapPlaceholder(JsonObject realm) {
         if (!realm.has("users") || !realm.get("users").isJsonArray()) {
             return true;
@@ -211,20 +399,33 @@ public final class SandboxAuthConfigSeeder {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 3) {
-            System.err.println("Usage: SandboxAuthConfigSeeder <extract|apply> <inputJson> <outputJson>");
-            System.exit(2);
+        if (args.length < 3 || args.length > 4) {
+            printUsageAndExit();
         }
         String mode = args[0];
-        Path in = Paths.get(args[1]);
-        Path out = Paths.get(args[2]);
         if ("extract".equalsIgnoreCase(mode)) {
-            extractFromProdConfig(in, out);
+            if (args.length != 3) {
+                printUsageAndExit();
+            }
+            extractFromProdConfig(Paths.get(args[1]), Paths.get(args[2]));
         } else if ("apply".equalsIgnoreCase(mode)) {
-            applyToSandboxConfig(in, out);
+            if (args.length != 3) {
+                printUsageAndExit();
+            }
+            applyToSandboxConfig(Paths.get(args[1]), Paths.get(args[2]));
+        } else if ("configure-academy".equalsIgnoreCase(mode)) {
+            String roleMode = args.length == 4 ? args[3] : ACADEMY_ROLE_MODE_ADMIN;
+            configureAcademySession(Paths.get(args[1]), Paths.get(args[2]), roleMode);
         } else {
             System.err.println("Unsupported mode: " + mode);
-            System.exit(2);
+            printUsageAndExit();
         }
+    }
+
+    private static void printUsageAndExit() {
+        System.err.println("Usage:");
+        System.err.println("  SandboxAuthConfigSeeder <extract|apply> <inputJson> <outputJson>");
+        System.err.println("  SandboxAuthConfigSeeder configure-academy <configJsonPath> <secretFilePath> [admin|mirror-groups]");
+        System.exit(2);
     }
 }

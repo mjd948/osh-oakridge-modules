@@ -13,6 +13,7 @@ El **Controlador de vídeo FFmpeg** se conecta a una transmisión de cámara IP 
 ## Conexión
 
 - **Cadena de conexión (`Connection String`)** / **Ruta de archivo (`File Path`)**: Defina la cadena de conexión para una cámara RTSP/HTTP en vivo o la ruta de archivo para vídeo grabado.
+- **URL de subflujo de bajo ancho de banda (opcional)** (`lowBitrateConnectionString`): Subflujo RTSP H.264 secundario opcional (normalmente `480×360` o `640×360`, `10–15 fps`, `300–450 kbps`, GOP cerrado de 1 segundo) usado bajo demanda para HLS con tasa de bits adaptable (ABR) (`master.m3u8` → `live.m3u8` + `low.m3u8`) en enlaces móviles o celulares débiles. No abre sockets inactivos, no realiza transcodificación por software en el servidor y vuelve automáticamente al flujo principal si no está disponible.
 - **Usar TCP (`Use TCP`)**: Actívelo para cámaras RTSP cuando la red requiera transporte TCP fiable.
 - **Ignorar marcas de tiempo de datos (`Ignore Data Timestamps`)**: Actívelo cuando el reloj interno de la cámara no sea fiable para que OSCAR asigne la hora del servidor.
 

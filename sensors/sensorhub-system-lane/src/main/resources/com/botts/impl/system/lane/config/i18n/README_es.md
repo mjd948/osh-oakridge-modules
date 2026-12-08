@@ -30,6 +30,7 @@ El **Sistema de sensores de carril** crea un contenedor principal para un monito
 - **Configuración inicial de cámaras**:
   - Añada hasta **4** cámaras **Sony**, **Axis** o **Custom** por carril.
   - Para cámaras **Axis**, seleccione el códec de transmisión (`H.264`). Para cámaras **Custom**, introduzca la ruta RTSP/HTTP posterior al host y puerto.
+  - **Ruta de subflujo de bajo ancho de banda (opcional)** (`lowBitrateStreamPath`): Introduzca una ruta RTSP relativa (por ejemplo, `/cam_01_low` o `/Streaming/Channels/102`), una URL `rtsp://` completa o la 7.ª columna CSV opcional `LowBitrateStreamPath0` / `SubstreamPath0`. Habilita HLS en directo adaptable para móvil y redes celulares (**Calidad del vídeo**: `Auto / Alta / Baja` en OSCAR Viewer) mediante el subflujo H.264 nativo de la cámara, sin sockets inactivos ni transcodificación por software en el servidor.
 - Haga clic en **Aplicar** y **Guardar** en la barra superior para crear e iniciar los módulos hijos.
 
 <details class="oscar-video-guide">

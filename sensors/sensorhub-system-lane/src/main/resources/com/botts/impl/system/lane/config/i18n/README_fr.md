@@ -30,6 +30,7 @@ Le **Système de capteurs de voie** crée un système parent regroupant un porti
 - **Configuration initiale des caméras** :
   - Ajoutez jusqu'à **4** caméras **Sony**, **Axis** ou **Custom** par voie.
   - Pour **Axis**, sélectionnez le codec de flux (`H.264`). Pour **Custom**, saisissez le chemin du flux après l'hôte et le port.
+  - **Chemin du sous-flux bas débit (optionnel)** (`lowBitrateStreamPath`) : Saisissez un chemin RTSP relatif (par exemple `/cam_01_low` ou `/Streaming/Channels/102`), une URL `rtsp://` complète ou la 7e colonne CSV optionnelle `LowBitrateStreamPath0` / `SubstreamPath0`. Active le HLS en direct adaptatif sur mobile/cellulaire (**Qualité vidéo** : `Auto / Élevée / Basse` dans le Viewer) via le sous-flux H.264 natif bas débit de la caméra, sans socket inactif ni transcodage logiciel côté serveur.
 - Cliquez sur **Appliquer** puis **Enregistrer** dans la barre d'outils supérieure pour générer et démarrer les modules enfants.
 
 <details class="oscar-video-guide">

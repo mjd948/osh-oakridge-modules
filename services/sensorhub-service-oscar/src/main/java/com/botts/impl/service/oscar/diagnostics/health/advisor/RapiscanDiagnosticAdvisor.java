@@ -109,17 +109,31 @@ public final class RapiscanDiagnosticAdvisor implements EquipmentDiagnosticAdvis
             }
             case DIAG_GAMMA_DRIFT -> {
                 boolean postTamper = ctx.flag("postTamper");
+                boolean longTermSlowRamp = ctx.flag("longTermSlowRamp");
+                double shiftPct = ctx.doubleMetric("shiftPct", 0.0);
+                boolean upwardSlowRamp = longTermSlowRamp && shiftPct > 0.0;
                 List<String> causes = new ArrayList<>();
                 if (postTamper) {
                     causes.add("Possible configuration change, calibration shift, or detector disturbance during recent cabinet access (tamper preceded shift)");
                 }
-                causes.add("Possible newly parked cargo, structural changes, or shielding near the portal pillars");
-                causes.add("Possible detector gain or high-voltage baseline drift");
+                if (!upwardSlowRamp) {
+                    causes.add("Possible newly parked cargo, structural changes, or shielding near the portal pillars");
+                }
+                causes.add(upwardSlowRamp
+                        ? "Possible gradual photomultiplier tube (PMT) gain, high-voltage supply, or discriminator baseline drift relative to peer portals"
+                        : "Possible detector gain or high-voltage baseline drift");
+                if (upwardSlowRamp) {
+                    causes.add("Possible long-term local environmental background change near this lane (for example, nearby material storage or structural removal relative to peers)");
+                }
                 List<String> checks = new ArrayList<>();
                 if (postTamper) {
                     checks.add("Confirm with site maintenance whether authorized servicing or calibration work occurred during the preceding cabinet tamper window.");
                 }
-                checks.add("Check around the portal pillars for newly parked cargo, trailers, structural barriers, or local background changes.");
+                if (upwardSlowRamp) {
+                    checks.add("Review the multi-month lane gamma trend against the site peer median and note any persistent nearby material storage or site layout changes.");
+                } else {
+                    checks.add("Check around the portal pillars for newly parked cargo, trailers, structural barriers, or local background changes.");
+                }
                 checks.add("Share the baseline trend with qualified maintenance or reachback personnel to verify detector calibration and stability before making internal adjustments.");
                 yield Optional.of(new AdvisorGuidance(
                         ADVISOR_ID,

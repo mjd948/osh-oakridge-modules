@@ -32,6 +32,7 @@ The **Lane Sensor System** creates a parent lane container for one Radiation Por
 - **Initial Camera Configuration**:
   - Add up to **4** **Sony**, **Axis**, or **Custom** cameras per lane.
   - For **Axis** cameras, select the stream codec (`H.264`). For **Custom** cameras, enter the RTSP/HTTP stream path after the host and port.
+  - **Low-Bandwidth Substream Path (Optional)** (`lowBitrateStreamPath`): Enter a relative RTSP path (for example, `/cam_01_low` or `/Streaming/Channels/102`), a full `rtsp://` URL, or optional 7th CSV column `LowBitrateStreamPath0` / `SubstreamPath0`. Enables adaptive mobile/cellular live HLS (**Video quality**: `Auto / High / Low` in the Viewer) using the camera's native low-bitrate H.264 substream with zero idle sockets and zero server-side software transcoding.
 - Click **Apply** and **Save** in the top toolbar so SensorHub creates and starts the child RPM, occupancy process, and camera modules.
 
 <details class="oscar-video-guide">

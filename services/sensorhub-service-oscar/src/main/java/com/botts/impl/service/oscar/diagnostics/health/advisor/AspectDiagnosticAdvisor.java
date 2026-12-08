@@ -115,7 +115,34 @@ public final class AspectDiagnosticAdvisor implements EquipmentDiagnosticAdvisor
                         List.of("SEASONAL-YOY-STABILITY", "DETECTOR-STABILITY", "QUALIFIED-TECH-REVIEW")
                 ));
             }
-            case DIAG_GAMMA_DIURNAL, DIAG_GAMMA_DRIFT, DIAG_GAMMA_ALIGNMENT, DIAG_GAMMA_HV_SHORT,
+            case DIAG_GAMMA_DRIFT -> {
+                boolean upwardSlowRamp = ctx.flag("longTermSlowRamp") && ctx.doubleMetric("shiftPct", 0.0) > 0.0;
+                yield Optional.of(new AdvisorGuidance(
+                        ADVISOR_ID,
+                        "Detector background drift may affect Yantar detection sensitivity and nuisance alarm volume; continue secondary inspection SOPs for active alarms or faults.",
+                        upwardSlowRamp
+                                ? List.of(
+                                        "Possible gradual BDS-G detector gain/efficiency aging, high-voltage supply drift, or control-panel discriminator parameter shift relative to peer portals",
+                                        "Possible long-term local environmental background elevation near this portal"
+                                )
+                                : List.of(
+                                        "Possible nearby external radiation source, cargo shielding change, or cabinet moisture/temperature effect",
+                                        "Possible detector gain/efficiency drift, protective grounding issue, or control-panel discriminator parameter shift"
+                                ),
+                        upwardSlowRamp
+                                ? List.of(
+                                        "Review the multi-month baseline trend against site peer portals and note any persistent nearby material storage or site layout changes.",
+                                        "Coordinate with qualified maintenance or reachback personnel before modifying control-panel settings or opening detector enclosures."
+                                )
+                                : List.of(
+                                        "First check for environmental or operational causes around the portal (adjacent X-ray/NII activity, newly parked cargo, extreme heat, or exterior moisture/seal damage).",
+                                        "Coordinate with qualified maintenance or reachback personnel before modifying control-panel settings or opening detector enclosures."
+                                ),
+                        "Qualified technicians can review PVC-01M parameters (including VAR/BCGR discriminators), BDS-G/BDN detector response and amplitude spectra, and protective grounding loop continuity, recording pre- and post-check snapshots.",
+                        List.of("DETECTOR-STABILITY", "EXTERNAL-ENV-CHECK", "QUALIFIED-TECH-REVIEW")
+                ));
+            }
+            case DIAG_GAMMA_DIURNAL, DIAG_GAMMA_ALIGNMENT, DIAG_GAMMA_HV_SHORT,
                  DIAG_GAMMA_HIGH_REPEAT, DIAG_NEUTRON_CORONA, DIAG_NEUTRON_DRIFT -> Optional.of(new AdvisorGuidance(
                     ADVISOR_ID,
                     "Detector background drift, elevated variance, or repeated faults may affect Yantar detection sensitivity and nuisance alarm volume; continue secondary inspection SOPs for active alarms or faults.",

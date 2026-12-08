@@ -23,6 +23,7 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Lan
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthSeasonalSummary;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.MobileHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.ServiceAnnotation;
+import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -1106,8 +1107,12 @@ public final class SubsystemHealthStore {
 
         LaneHourRollup out = copyLaneRollup(primary);
         if (isBlank(out.bucketHourUtc)) out.bucketHourUtc = secondary.bucketHourUtc;
-        if (isBlank(out.laneLabel) || out.laneLabel.equals(out.laneUid)) {
-            if (!isBlank(secondary.laneLabel)) out.laneLabel = secondary.laneLabel;
+        if (isBlank(out.laneLabel) || out.laneLabel.equals(out.laneUid) || BuiltInRuleHelpers.isUrnLabel(out.laneLabel)) {
+            if (!isBlank(secondary.laneLabel) && !BuiltInRuleHelpers.isUrnLabel(secondary.laneLabel)) {
+                out.laneLabel = secondary.laneLabel;
+            } else if (isBlank(out.laneLabel) && !isBlank(secondary.laneLabel)) {
+                out.laneLabel = secondary.laneLabel;
+            }
         }
         if (isBlank(out.equipmentFamily) || "GENERIC_RPM".equals(out.equipmentFamily)) {
             if (!isBlank(secondary.equipmentFamily)) out.equipmentFamily = secondary.equipmentFamily;
@@ -1232,8 +1237,12 @@ public final class SubsystemHealthStore {
 
         MobileHourRollup out = copyMobileRollup(primary);
         if (isBlank(out.bucketHourUtc)) out.bucketHourUtc = secondary.bucketHourUtc;
-        if (isBlank(out.label) || out.label.equals(out.deviceUid)) {
-            if (!isBlank(secondary.label)) out.label = secondary.label;
+        if (isBlank(out.label) || out.label.equals(out.deviceUid) || BuiltInRuleHelpers.isUrnLabel(out.label)) {
+            if (!isBlank(secondary.label) && !BuiltInRuleHelpers.isUrnLabel(secondary.label)) {
+                out.label = secondary.label;
+            } else if (isBlank(out.label) && !isBlank(secondary.label)) {
+                out.label = secondary.label;
+            }
         }
         if (isBlank(out.deviceModel)) out.deviceModel = secondary.deviceModel;
         if (isBlank(out.firmwareVersion) || "unknown".equalsIgnoreCase(out.firmwareVersion)) {
@@ -1288,7 +1297,7 @@ public final class SubsystemHealthStore {
         return score;
     }
 
-    private static LaneHourRollup copyLaneRollup(LaneHourRollup s) {
+    static LaneHourRollup copyLaneRollup(LaneHourRollup s) {
         LaneHourRollup c = new LaneHourRollup();
         c.bucketHourEpochSec = s.bucketHourEpochSec;
         c.bucketHourUtc = s.bucketHourUtc;

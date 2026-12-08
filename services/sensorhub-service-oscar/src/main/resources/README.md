@@ -2,17 +2,24 @@
 
 ## Administrator and operator manual
 
-The detailed OSCAR 4.2.0 manual (`OSCAR 4.2.0 (Ramen)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
+The detailed OSCAR 4.3.5 manual (`OSCAR 4.3.5 (Ramen)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
 
 - [English](com/botts/impl/service/oscar/i18n/README.md)
 - [Español](com/botts/impl/service/oscar/i18n/README_es.md)
 - [Français](com/botts/impl/service/oscar/i18n/README_fr.md)
 - [Ελληνικά](com/botts/impl/service/oscar/i18n/README_el.md)
+- [中文](com/botts/impl/service/oscar/i18n/README_zh.md)
+- [हिन्दी](com/botts/impl/service/oscar/i18n/README_hi.md)
+- [العربية](com/botts/impl/service/oscar/i18n/README_ar.md)
+- [বাংলা](com/botts/impl/service/oscar/i18n/README_bn.md)
+- [Português](com/botts/impl/service/oscar/i18n/README_pt.md)
+- [Русский](com/botts/impl/service/oscar/i18n/README_ru.md)
+- [اردو](com/botts/impl/service/oscar/i18n/README_ur.md)
 
-Keep those four files synchronized whenever configuration or operator workflows change. All 40 bundled offline `1080p` `30 fps` workflow video guides with native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
+Keep all eleven localized manuals synchronized whenever configuration or operator workflows change. All 40 bundled offline `1080p` `30 fps` workflow video guides with localized subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
 
 ## Purpose
-This module provides core OSCAR 4.2.0 (Ramen) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, and diagnostics services.
+This module provides core OSCAR 4.3.5 (Ramen) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, ephemeral Training Sandbox / Multi-Tenant OSCAR Academy support, and diagnostics services.
 
 ### Configuration/UI
 - Spreadsheet (CSV) for lanes config
@@ -29,7 +36,7 @@ This module provides core OSCAR 4.2.0 (Ramen) site configuration, multi-year rep
   - Bounded `O(1)` hourly rollup ring (`hotRingDays = 90`), evaluation/flush intervals, and cross-lane peer normalization (`peerNormalizationMinLanes = 4`)
   - Newest-first Parquet historical backfill (`backfillMaxMonths = 120`), disabled rule IDs (`disabledRuleIds`), and clamped per-rule parameter overrides (`ruleParameterOverridesJson`)
 
-OSCAR 4.2.0 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
+OSCAR 4.3.5 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
 legacy video playback for events without the retained-media representation. High-volume
 detector observations are owned by the tiered PostgreSQL/Parquet (`PARQUET_PRIMARY`) lifecycle,
 while the required direct daily-file journal publishes immutable legacy CSVs independently of
@@ -42,7 +49,7 @@ indexes under `videos/retained-media/v1` (processed-observation hour buckets rec
 behind the durable late-arrival cutoff, and a file-locked compact pressure-deletion index). Back up
 and restore the complete `videos/retained-media/v1` prefix together with the database as one unit
 so reconciliation never reconstructs intentionally deleted media; never run an older binary against
-a 4.2.0 storage prefix.
+a 4.3.5 storage prefix.
 
 ### Multi-Year Reporting, Predictive Subsystem Health, Analytics, Oversight & Zero-SSH Host Admin
 - **Streaming Reports (`CSV`, `JSON`, `XLSX`) & Bounded `PDF`:** All nine report types (`RDS_SITE`, `LANE`, `EVENT`, `ADJUDICATION`, `ADJUDICATION_DETAILS`, `VEHICLE_INCIDENT`, `SUBSYSTEM_HEALTH`, `OPERATOR_ASSESSMENT`, and `OPERATIONAL_ANALYTICS`) stream full matching rows across multi-year spans in `CSV`, `JSON`, and `Excel (.xlsx)` with zero truncation. `PDF` detail tables cap at `10,000` rows with a clear warning callout directing operators to `CSV`/`JSON`/`Excel` for the full set, and multi-year `EVENT` PDFs automatically roll up to monthly summaries.
@@ -54,6 +61,7 @@ a 4.2.0 storage prefix.
 - **Zero-SSH Detached Host-Admin Bridge (`HostAdminServlet`):** Mounts an Administrator-only, zero-`docker.sock` file-queue servlet at `/sensorhub/oscar/host-admin/*` (`GET /status`, `POST /action`, `GET /results/{requestId}`) bridging 19 allowlisted day-to-day host operations directly to the browser (UPS policy & dry-run, TLS Root CA download & SAN refresh, archive verify & Legal Retention Holds, host readiness, host health, redacted container logs, read-only Sensor-LAN discovery, Zero-Trust Hub enrollment, and CAS RPM Proxy management).
 - **Cargo NII (WCO UFF 2.0 & 3.0.0):** Disabled by default (`enabled = false`). When enabled in Runtime Extensions, background newest-first sharded indexing scans tens of thousands of `.uff` archives without blocking HTTP requests and surfaces an operator truncation banner whenever the configured file limit is reached.
 - **Native UPS Monitoring:** Reads host-published status snapshots over a read-only mount (`GET /sensorhub/oscar/diagnostics/ups-status`) to power `/health` telemetry, active power-loss alert banners, and redacted support-bundle diagnostics.
+- **Hands-On Training Sandbox Presence & Multi-Tenant OSCAR Academy:** Provides zero-SQL, zero-disk in-memory sandbox session presence (`POST /sensorhub/oscar/sandbox/presence` via `TrainingSandboxManager` / `TrainingSandboxServlet`, strictly gated on sandbox mode) plus `SandboxAuthConfigSeeder configure-academy` for isolated per-user ephemeral Academy containers without weakening `OscarIdentityStore` local-account SSO collision checks.
 
 ### Systems/DataStreams/ControlStreams
 - OSCAR client config (urn:ornl:oscar:client:config)

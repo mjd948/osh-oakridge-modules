@@ -190,4 +190,24 @@ public class AdjudicationControlAuditEventTest {
         assertEquals(Integer.valueOf(6), ev2.priorAdjudicationCode());
         assertEquals(4, ev2.adjudication().getAdjudicationCode());
     }
+
+    @Test
+    public void commandAckTimeoutIsExtendedForColdArchiveAdjudications() throws Exception {
+        assertEquals(25_000L, AdjudicationControl.ADJUDICATION_ACK_TIMEOUT_MS);
+
+        LaneSystem lane = new LaneSystem();
+        lane.setParentHub(hub);
+        AdjudicationControl control = new AdjudicationControl(lane);
+
+        assertEquals(25_000L, control.getCommandAckTimeoutMs());
+
+        // When built against osh-core #18+, verify interface virtual dispatch returns 25_000L.
+        try {
+            var method = org.sensorhub.api.command.IStreamingControlInterface.class
+                    .getMethod("getCommandAckTimeoutMs");
+            assertEquals(Long.valueOf(25_000L), method.invoke(control));
+        } catch (NoSuchMethodException ignoredOnOlderOshCorePin) {
+            // Older osh-core pin before PR #18 does not declare the default interface hook yet.
+        }
+    }
 }

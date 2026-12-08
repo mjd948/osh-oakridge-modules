@@ -274,6 +274,15 @@ public class TrainingSandboxIntegrationTest {
         assertEquals(3, header.specVersion());
         assertEquals("png", header.tileType());
 
+        // 2b. Sample Policy Pack JSON ships localized labels for all 11 OSCAR languages
+        SandboxSampleAssets.SamplePayload policyPayload = SandboxSampleAssets.buildSample(
+                SandboxSampleAssets.FILE_SAMPLE_POLICY, 10099, 8554);
+        assertNotNull(policyPayload);
+        String policyJson = new String(policyPayload.bytes(), StandardCharsets.UTF_8);
+        for (String lang : List.of("en", "es", "fr", "el", "zh", "hi", "ar", "bn", "pt", "ru", "ur")) {
+            assertTrue("Sample policy pack missing language " + lang, policyJson.contains("\"" + lang + "\":"));
+        }
+
         // 3. WCO UFF 3.0 full-truck archive parses via UffZipReader + WcoUffParser with X-ray + HEMD + Manifest + N42 + OCR + Annotation
         Path uffDir = SandboxSampleAssets.populateLocalUffSampleShare(tempRoot);
         Path exactUff = uffDir.resolve(SandboxSampleAssets.UFF_UUID_EXACT + ".uff");

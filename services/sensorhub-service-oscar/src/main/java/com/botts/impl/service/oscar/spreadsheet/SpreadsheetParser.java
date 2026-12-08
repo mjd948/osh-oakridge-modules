@@ -285,13 +285,17 @@ public class SpreadsheetParser {
         }
 
         int cameraColumnCount = values.length - mainHeaders.length;
+        boolean hasSubstreamColumn = values.length > mainHeaders.length + SchemaV1.CAMERA_HEADERS.length
+                && isSubstreamCameraHeader(values[mainHeaders.length + SchemaV1.CAMERA_HEADERS.length], 0);
+        int cameraGroupWidth = SchemaV1.CAMERA_HEADERS.length + (hasSubstreamColumn ? 1 : 0);
 
-        // Ensure extra headers in groups of 6
-        if (cameraColumnCount < SchemaV1.CAMERA_HEADERS.length
-                || cameraColumnCount % SchemaV1.CAMERA_HEADERS.length != 0) {
+        // Ensure extra headers in groups of 6 (or 7 when optional LowBitrateStreamPathX/SubstreamPathX is present)
+        if (cameraColumnCount < cameraGroupWidth
+                || cameraColumnCount % cameraGroupWidth != 0) {
             throw new IllegalArgumentException(
                     "Extra cameras must be configured as " +
-                            "[CameraTypeX, CameraHostX, CameraPathX, CodecX, UsernameX, PasswordX] " +
+                            "[CameraTypeX, CameraHostX, CameraPathX, CodecX, UsernameX, PasswordX" +
+                            (hasSubstreamColumn ? ", LowBitrateStreamPathX" : "") + "] " +
                             "with X sequential starting at 0"
             );
         }
@@ -306,20 +310,44 @@ public class SpreadsheetParser {
         }
 
         // Validate camera headers
-        int numCameraGroups = cameraColumnCount / SchemaV1.CAMERA_HEADERS.length;
+        int numCameraGroups = cameraColumnCount / cameraGroupWidth;
         for (int camIndex = 0; camIndex < numCameraGroups; camIndex++) {
+            int groupBase = mainHeaders.length + camIndex * cameraGroupWidth;
             for (int j = 0; j < SchemaV1.CAMERA_HEADERS.length; j++) {
                 String expected = SchemaV1.CAMERA_HEADERS[j].replace("0", String.valueOf(camIndex));
-                String actual = values[mainHeaders.length + camIndex * SchemaV1.CAMERA_HEADERS.length + j];
+                String actual = values[groupBase + j];
                 if (!Objects.equals(expected, actual)) {
                     throw new IllegalArgumentException(
                             "Expected camera header: " + expected + " Got: " + actual
                     );
                 }
             }
+            if (hasSubstreamColumn) {
+                String actual = values[groupBase + SchemaV1.CAMERA_HEADERS.length];
+                if (!isSubstreamCameraHeader(actual, camIndex)) {
+                    throw new IllegalArgumentException(
+                            "Expected camera header: " + SchemaV1.CAMERA_LOW_BITRATE_PATH + camIndex
+                                    + " Got: " + actual
+                    );
+                }
+            }
         }
 
         headers = values;
+    }
+
+    private static boolean isSubstreamCameraHeader(String header, int camIndex) {
+        if (header == null) {
+            return false;
+        }
+        String trimmed = header.trim();
+        if (trimmed.equalsIgnoreCase(SchemaV1.CAMERA_LOW_BITRATE_PATH + camIndex)
+                || trimmed.equalsIgnoreCase(SchemaV1.CAMERA_SUBSTREAM_PATH + camIndex)) {
+            return true;
+        }
+        return camIndex == 0
+                && (trimmed.equalsIgnoreCase(SchemaV1.CAMERA_LOW_BITRATE_PATH)
+                        || trimmed.equalsIgnoreCase(SchemaV1.CAMERA_SUBSTREAM_PATH));
     }
 
     public Map<String, String> toMap(String line) {
@@ -555,7 +583,27 @@ public class SpreadsheetParser {
         else
             throw new IllegalArgumentException("Must specify camera host address");
 
+        String lowBitratePath = findCameraSubstreamPath(row, camIndex);
+        if (lowBitratePath != null && !lowBitratePath.isBlank()) {
+            ffMpegConfig.lowBitrateStreamPath = lowBitratePath.trim();
+        }
+
         return ffMpegConfig;
+    }
+
+    private static String findCameraSubstreamPath(Map<String, String> row, int camIndex) {
+        if (row == null || row.isEmpty()) {
+            return null;
+        }
+        for (var entry : row.entrySet()) {
+            if (isSubstreamCameraHeader(entry.getKey(), camIndex)) {
+                String value = entry.getValue();
+                if (value != null && !value.isBlank()) {
+                    return value;
+                }
+            }
+        }
+        return null;
     }
 
 
@@ -567,12 +615,17 @@ public class SpreadsheetParser {
                 .max()
                 .orElse(0));
 
+        boolean includeSubstreamColumn = lanes.stream()
+                .filter(lane -> lane.laneOptionsConfig != null && lane.laneOptionsConfig.ffmpegConfig != null)
+                .flatMap(lane -> lane.laneOptionsConfig.ffmpegConfig.stream())
+                .anyMatch(cam -> cam != null && cam.lowBitrateStreamPath != null && !cam.lowBitrateStreamPath.isBlank());
+
         StringBuilder builder = new StringBuilder()
-                .append(String.join(DELIMITER, schema.getHeaders(maxCameras)))
+                .append(String.join(DELIMITER, schema.getHeaders(maxCameras, includeSubstreamColumn)))
                 .append("\n");
 
         lanes.forEach(lane -> {
-                builder.append(serializeLane(lane, maxCameras));
+                builder.append(serializeLane(lane, maxCameras, includeSubstreamColumn));
                 builder.append("\n");
         });
 
@@ -608,6 +661,10 @@ public class SpreadsheetParser {
     }
 
     public String serializeLane(LaneConfig lane, int maxCameras) {
+        return serializeLane(lane, maxCameras, false);
+    }
+
+    public String serializeLane(LaneConfig lane, int maxCameras, boolean includeSubstreamColumn) {
         List<String> r = new LinkedList<>();
         // Lane stuff
         addToRow(r, lane.name);
@@ -740,8 +797,11 @@ public class SpreadsheetParser {
                     addToRow(r, sony.username);
                     addToRow(r, sony.password);
                 }
+                if (includeSubstreamColumn) {
+                    addToRow(r, cam != null ? cam.lowBitrateStreamPath : null);
+                }
             } else {
-                addNullsToRow(r, SchemaV1.CAMERA_HEADERS.length);
+                addNullsToRow(r, SchemaV1.CAMERA_HEADERS.length + (includeSubstreamColumn ? 1 : 0));
             }
         }
 

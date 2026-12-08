@@ -18,6 +18,7 @@ package com.botts.impl.service.oscar.diagnostics.health;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.BackfillStatus;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthOperationalSummary;
+import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -320,7 +321,12 @@ public final class OperationalAnalyticsEngine {
                 this.laneUid = r.laneUid;
             }
             if (r.laneLabel != null && !r.laneLabel.isBlank()) {
-                this.laneLabel = r.laneLabel.trim();
+                String trimmed = r.laneLabel.trim();
+                if (!BuiltInRuleHelpers.isUrnLabel(trimmed)
+                        || this.laneLabel == null || this.laneLabel.isBlank()
+                        || BuiltInRuleHelpers.isUrnLabel(this.laneLabel)) {
+                    this.laneLabel = trimmed;
+                }
             }
             if (r.equipmentFamily != null && !r.equipmentFamily.isBlank()) {
                 this.equipmentFamily = r.equipmentFamily.trim();
@@ -376,7 +382,12 @@ public final class OperationalAnalyticsEngine {
                 this.laneUid = s.laneUid();
             }
             if (s.laneLabel() != null && !s.laneLabel().isBlank()) {
-                this.laneLabel = s.laneLabel().trim();
+                String trimmed = s.laneLabel().trim();
+                if (!BuiltInRuleHelpers.isUrnLabel(trimmed)
+                        || this.laneLabel == null || this.laneLabel.isBlank()
+                        || BuiltInRuleHelpers.isUrnLabel(this.laneLabel)) {
+                    this.laneLabel = trimmed;
+                }
             }
             if (s.equipmentFamily() != null && !s.equipmentFamily().isBlank()) {
                 this.equipmentFamily = s.equipmentFamily().trim();
@@ -741,11 +752,17 @@ public final class OperationalAnalyticsEngine {
                 boolean hasSpeedModeKph,
                 double rowSpeedModeKph
         ) {
-            if (rowLaneLabel != null && !rowLaneLabel.isBlank()
-                    && (!hasLabel || bucketHourEpochSec >= latestLabelEpochSec)) {
-                laneLabel = rowLaneLabel.trim();
-                latestLabelEpochSec = bucketHourEpochSec;
-                hasLabel = true;
+            if (rowLaneLabel != null && !rowLaneLabel.isBlank()) {
+                String trimmed = rowLaneLabel.trim();
+                boolean incomingNonUrn = !BuiltInRuleHelpers.isUrnLabel(trimmed);
+                boolean existingNonUrn = hasLabel && !BuiltInRuleHelpers.isUrnLabel(laneLabel);
+                if (!hasLabel
+                        || (incomingNonUrn && (!existingNonUrn || bucketHourEpochSec >= latestLabelEpochSec))
+                        || (!existingNonUrn && bucketHourEpochSec >= latestLabelEpochSec)) {
+                    laneLabel = trimmed;
+                    latestLabelEpochSec = bucketHourEpochSec;
+                    hasLabel = true;
+                }
             }
             if (rowEquipmentFamily != null && !rowEquipmentFamily.isBlank()
                     && (!hasFamily || bucketHourEpochSec >= latestFamilyEpochSec)) {
@@ -1070,7 +1087,7 @@ public final class OperationalAnalyticsEngine {
             if (list == null || list.isEmpty()) {
                 continue;
             }
-            String latestLabel = list.get(list.size() - 1).laneLabel;
+            String latestLabel = BuiltInRuleHelpers.resolveLaneLabel(list, laneUid);
             if (!matchesLaneFilter(laneFilter, laneUid, latestLabel)) {
                 continue;
             }
@@ -1175,7 +1192,7 @@ public final class OperationalAnalyticsEngine {
             if (la.observedHours <= 0L) {
                 continue;
             }
-            String label = (la.laneLabel != null && !la.laneLabel.isBlank()) ? la.laneLabel : uid;
+            String label = BuiltInRuleHelpers.safeLabel(la.laneLabel, uid);
             lanes.add(new LaneSlaRow(
                     uid,
                     label,
@@ -1287,6 +1304,10 @@ public final class OperationalAnalyticsEngine {
         if (laneUid != null && normalizedFilter.contains(laneUid.trim().toLowerCase(Locale.ROOT))) {
             return true;
         }
-        return laneLabel != null && normalizedFilter.contains(laneLabel.trim().toLowerCase(Locale.ROOT));
+        if (laneLabel != null && normalizedFilter.contains(laneLabel.trim().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        String resolved = BuiltInRuleHelpers.safeLabel(laneLabel, laneUid);
+        return !resolved.isEmpty() && normalizedFilter.contains(resolved.toLowerCase(Locale.ROOT));
     }
 }

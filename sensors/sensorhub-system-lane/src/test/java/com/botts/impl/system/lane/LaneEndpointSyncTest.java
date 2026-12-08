@@ -332,6 +332,77 @@ public class LaneEndpointSyncTest {
     }
 
     @Test
+    public void reconcilesLowBitrateSubstreamRelativePathFullUrlAndBlankClearing() {
+        LaneConfig lane = new LaneConfig();
+        lane.uniqueID = "lane-abr";
+        lane.name = "LaneABR";
+
+        // 1. Relative substream path resolved against camera host, port, and credentials
+        CustomCameraConfig cam = new CustomCameraConfig();
+        cam.remoteHost = "198.51.100.10:8554";
+        cam.username = "oper";
+        cam.password = "secret";
+        cam.streamPath = "/cam_01";
+        cam.lowBitrateStreamPath = "/cam_01_low";
+
+        var init = LaneEndpointSync.reconcileCamera(lane, 0, cam, null);
+        assertEquals(LaneEndpointSync.SyncAction.REGISTER_NEW_CHILD, init.action());
+        FFMPEGConfig child = init.childConfig();
+        assertEquals("rtsp://oper:secret@198.51.100.10:8554/cam_01", child.connection.connectionString);
+        assertEquals("rtsp://oper:secret@198.51.100.10:8554/cam_01_low", child.connection.lowBitrateConnectionString);
+
+        // Unchanged second pass is a clean NO_OP
+        var unchanged = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.NO_OP, unchanged.action());
+
+        // 2. Child edit on same authority syncs back to parent as a clean relative path
+        child.connection.lowBitrateConnectionString = "rtsp://oper:secret@198.51.100.10:8554/h264Preview_01_sub";
+        var childRelativeEdit = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childRelativeEdit.action());
+        assertEquals("/h264Preview_01_sub", childRelativeEdit.simpleConfig().lowBitrateStreamPath);
+        assertEquals(LaneEndpointSync.SyncAction.NO_OP,
+                LaneEndpointSync.reconcileCamera(lane, 0, childRelativeEdit.simpleConfig(), child).action());
+
+        // 3. Full external URL configured in parent propagates verbatim to child
+        cam.lowBitrateStreamPath = "rtsp://subuser:subpass@198.51.100.99:554/low_stream";
+        var parentFullUrlEdit = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, parentFullUrlEdit.action());
+        assertEquals("rtsp://subuser:subpass@198.51.100.99:554/low_stream",
+                child.connection.lowBitrateConnectionString);
+
+        // Child edit on a different host/credentials stays a full URL in parent
+        child.connection.lowBitrateConnectionString = "rtsp://alt:pass@198.51.100.88:554/low_alt";
+        var childFullUrlEdit = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childFullUrlEdit.action());
+        assertEquals("rtsp://alt:pass@198.51.100.88:554/low_alt",
+                childFullUrlEdit.simpleConfig().lowBitrateStreamPath);
+
+        // 4. Clearing lowBitrateStreamPath to blank clears child lowBitrateConnectionString to null
+        cam.lowBitrateStreamPath = "   ";
+        var parentClearEdit = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, parentClearEdit.action());
+        assertNull(child.connection.lowBitrateConnectionString);
+
+        // 5. Adding substream on child then clearing it on child syncs both ways
+        child.connection.lowBitrateConnectionString = "rtsp://oper:secret@198.51.100.10:8554/sub_live";
+        var childAdd = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childAdd.action());
+        assertEquals("/sub_live", cam.lowBitrateStreamPath);
+
+        child.connection.lowBitrateConnectionString = "";
+        var childClear = LaneEndpointSync.reconcileCamera(lane, 0, cam, child);
+        assertEquals(LaneEndpointSync.SyncAction.UPDATE_PARENT, childClear.action());
+        assertNull(cam.lowBitrateStreamPath);
+
+        // 6. Legacy single-stream camera without lowBitrateStreamPath leaves child substream null
+        CustomCameraConfig singleCam = new CustomCameraConfig();
+        singleCam.remoteHost = "198.51.100.12:8554";
+        singleCam.streamPath = "/cam_single";
+        var singleInit = LaneEndpointSync.reconcileCamera(lane, 1, singleCam, null);
+        assertNull(singleInit.childConfig().connection.lowBitrateConnectionString);
+    }
+
+    @Test
     public void phoneLaneHasNoEndpointAndSyncsOnlyItsPushSettings() {
         LaneConfig lane = new LaneConfig();
         lane.uniqueID = "mike-phone";

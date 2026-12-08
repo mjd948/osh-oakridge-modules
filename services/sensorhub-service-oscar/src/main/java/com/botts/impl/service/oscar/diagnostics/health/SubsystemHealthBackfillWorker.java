@@ -26,6 +26,7 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Mob
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Severity;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.TamperEvent;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthStore.PersistedBackfillState;
+import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.JsonElement;
@@ -2500,7 +2501,7 @@ public final class SubsystemHealthBackfillWorker {
             return laneStates.computeIfAbsent(sd.targetUid(), k -> {
                 LaneMonthState s = new LaneMonthState();
                 s.laneUid = sd.targetUid();
-                s.laneLabel = nonBlankOr(sd.targetLabel(), sd.targetUid());
+                s.laneLabel = BuiltInRuleHelpers.safeLabel(sd.targetLabel(), sd.targetUid());
                 s.equipmentFamily = nonBlankOr(sd.equipmentFamily(), "GENERIC_RPM");
                 s.driverModel = nonBlankOr(sd.driverModel(), "");
                 s.operationalView = nonBlankOr(sd.operationalView(), "");
@@ -2517,7 +2518,7 @@ public final class SubsystemHealthBackfillWorker {
         MobileHourBuilder getOrCreateMobileHour(StreamDescriptor sd, long hourSec) {
             return mobileHours.computeIfAbsent(sd.targetUid(), k -> new TreeMap<>())
                     .computeIfAbsent(hourSec, h -> new MobileHourBuilder(
-                            h, sd.targetUid(), nonBlankOr(sd.targetLabel(), sd.targetUid()),
+                            h, sd.targetUid(), BuiltInRuleHelpers.safeLabel(sd.targetLabel(), sd.targetUid()),
                             nonBlankOr(sd.driverModel(), "RS-350"),
                             nonBlankOr(sd.firmwareVersion(), "unknown"),
                             nonBlankOr(sd.equipmentFamily(), "MOBILE_SPECTROSCOPIC")));
@@ -3949,8 +3950,9 @@ public final class SubsystemHealthBackfillWorker {
                         }
 
                         LiveTargetMeta liveMeta = liveTargetsByUid.get(rootUid);
-                        String label = liveMeta != null ? liveMeta.label
-                                : nonBlankOr(rootName, rootUid);
+                        String label = liveMeta != null
+                                ? BuiltInRuleHelpers.safeLabel(liveMeta.label, rootUid)
+                                : BuiltInRuleHelpers.safeLabel(rootName, rootUid);
                         String family = liveMeta != null ? liveMeta.family
                                 : inferFamilyFromUids(normSysUid, rootUid, isMobile);
                         String driverModel = liveMeta != null ? liveMeta.driverModel

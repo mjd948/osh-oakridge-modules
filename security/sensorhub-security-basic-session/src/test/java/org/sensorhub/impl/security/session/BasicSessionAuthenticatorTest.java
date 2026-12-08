@@ -64,7 +64,7 @@ public class BasicSessionAuthenticatorTest
             resp.headers.get("Content-Security-Policy"));
 
         String html = resp.bodyUtf8();
-        assertTrue(html.contains("<html lang=\"en\">"));
+        assertTrue(html.contains("<html lang=\"en\" dir=\"ltr\">"));
         assertTrue(html.contains("<title>OSCAR sign in</title>"));
         assertTrue(html.contains("Sign in to continue.</p>"));
         assertTrue(html.contains("<label for=\"username\">Username</label>"));
@@ -102,7 +102,7 @@ public class BasicSessionAuthenticatorTest
         assertTrue(setCookie.contains("Secure"));
 
         String html = resp.bodyUtf8();
-        assertTrue(html.contains("<html lang=\"el\">"));
+        assertTrue(html.contains("<html lang=\"el\" dir=\"ltr\">"));
         assertTrue(html.contains("<title>Σύνδεση OSCAR</title>"));
         assertTrue(html.contains("Όνομα χρήστη"));
         assertTrue(html.contains("Κωδικός πρόσβασης"));
@@ -124,7 +124,7 @@ public class BasicSessionAuthenticatorTest
             new Cookie[] {new Cookie("osh-language", "es")},
             Map.of("Accept", "text/html", "Accept-Language", "en-US,en;q=0.9"));
         auth.validateRequest(esReq, esResp.proxy(), true);
-        assertTrue(esResp.bodyUtf8().contains("<html lang=\"es\">"));
+        assertTrue(esResp.bodyUtf8().contains("<html lang=\"es\" dir=\"ltr\">"));
         assertTrue(esResp.bodyUtf8().contains("<title>Iniciar sesión en OSCAR</title>"));
 
         ResponseCapture frResp = new ResponseCapture();
@@ -136,8 +136,91 @@ public class BasicSessionAuthenticatorTest
             Map.of("Accept", "text/html", "Accept-Language", "de-DE,fr-FR;q=0.9,en;q=0.8"));
         auth.validateRequest(frReq, frResp.proxy(), true);
         assertEquals(401, frResp.status);
-        assertTrue(frResp.bodyUtf8().contains("<html lang=\"fr\">"));
+        assertTrue(frResp.bodyUtf8().contains("<html lang=\"fr\" dir=\"ltr\">"));
         assertTrue(frResp.bodyUtf8().contains("Nom d’utilisateur ou mot de passe incorrect."));
+    }
+
+
+    @Test
+    public void supportsAllElevenLanguagesWithRtlDirectionForArabicAndUrdu() throws Exception
+    {
+        BasicSessionAuthenticator auth = createAuthenticator(null, new InMemoryUserRegistry());
+
+        Map<String, String> expectedTitles = Map.ofEntries(
+            Map.entry("en", "OSCAR sign in"),
+            Map.entry("es", "Iniciar sesión en OSCAR"),
+            Map.entry("fr", "Connexion OSCAR"),
+            Map.entry("el", "Σύνδεση OSCAR"),
+            Map.entry("zh", "登录 OSCAR"),
+            Map.entry("hi", "OSCAR साइन इन"),
+            Map.entry("ar", "تسجيل الدخول إلى OSCAR"),
+            Map.entry("bn", "OSCAR সাইন ইন"),
+            Map.entry("pt", "Entrar no OSCAR"),
+            Map.entry("ru", "Вход в OSCAR"),
+            Map.entry("ur", "OSCAR سائن ان"));
+
+        for (Map.Entry<String, String> entry : expectedTitles.entrySet()) {
+            String lang = entry.getKey();
+            String expectedDir = ("ar".equals(lang) || "ur".equals(lang)) ? "rtl" : "ltr";
+
+            ResponseCapture resp = new ResponseCapture();
+            HttpServletRequest req = createRequest(
+                "GET",
+                "/login",
+                Map.of("lang", lang, "continue", "/sensorhub/admin"),
+                null,
+                Map.of("Accept", "text/html"));
+            auth.validateRequest(req, resp.proxy(), true);
+
+            assertEquals("Expected 200 for lang=" + lang, 200, resp.status);
+            String setCookie = resp.setCookies.isEmpty() ? null : resp.setCookies.get(0);
+            assertNotNull("Expected osh-language cookie for lang=" + lang, setCookie);
+            assertTrue("Expected osh-language=" + lang + " cookie, got " + setCookie,
+                setCookie.startsWith("osh-language=" + lang + "; Path=/;"));
+
+            String html = resp.bodyUtf8();
+            assertTrue("Missing <html lang=\"" + lang + "\" dir=\"" + expectedDir + "\">",
+                html.contains("<html lang=\"" + lang + "\" dir=\"" + expectedDir + "\">"));
+            assertTrue("Missing localized title for lang=" + lang,
+                html.contains("<title>" + entry.getValue() + "</title>"));
+
+            // All 11 language links should be rendered in the selector
+            for (String targetLang : expectedTitles.keySet()) {
+                assertTrue("Missing nav link for " + targetLang + " on page lang=" + lang,
+                    html.contains("href=\"/login?lang=" + targetLang + "&amp;continue=%2Fsensorhub%2Fadmin\""));
+            }
+        }
+
+        // Verify regional Accept-Language tags normalize cleanly to all new languages
+        assertEquals("zh", BasicSessionAuthenticator.normalizeSupportedLanguage("zh-CN"));
+        assertEquals("zh", BasicSessionAuthenticator.normalizeSupportedLanguage("zh-Hans"));
+        assertEquals("hi", BasicSessionAuthenticator.normalizeSupportedLanguage("hi-IN"));
+        assertEquals("ar", BasicSessionAuthenticator.normalizeSupportedLanguage("ar-SA"));
+        assertEquals("bn", BasicSessionAuthenticator.normalizeSupportedLanguage("bn-BD"));
+        assertEquals("pt", BasicSessionAuthenticator.normalizeSupportedLanguage("pt-BR"));
+        assertEquals("ru", BasicSessionAuthenticator.normalizeSupportedLanguage("ru-RU"));
+        assertEquals("ur", BasicSessionAuthenticator.normalizeSupportedLanguage("ur-PK"));
+        assertTrue(BasicSessionAuthenticator.isRtlLanguage("ar"));
+        assertTrue(BasicSessionAuthenticator.isRtlLanguage("ur"));
+        assertFalse(BasicSessionAuthenticator.isRtlLanguage("en"));
+        assertFalse(BasicSessionAuthenticator.isRtlLanguage("zh"));
+
+        // Verify enrollment page emits dir="rtl" for Arabic and Urdu
+        ResponseCapture arEnroll = new ResponseCapture();
+        auth.validateRequest(createRequest(
+            "GET", "/login/enroll", Map.of("lang", "ar"), null,
+            Map.of("Accept", "text/html")), arEnroll.proxy(), true);
+        assertEquals(410, arEnroll.status);
+        assertTrue(arEnroll.bodyUtf8().contains("<html lang=\"ar\" dir=\"rtl\">"));
+        assertTrue(arEnroll.bodyUtf8().contains("تفعيل حساب OSCAR"));
+
+        ResponseCapture urEnroll = new ResponseCapture();
+        auth.validateRequest(createRequest(
+            "GET", "/login/enroll", Map.of("lang", "ur"), null,
+            Map.of("Accept", "text/html")), urEnroll.proxy(), true);
+        assertEquals(410, urEnroll.status);
+        assertTrue(urEnroll.bodyUtf8().contains("<html lang=\"ur\" dir=\"rtl\">"));
+        assertTrue(urEnroll.bodyUtf8().contains("اپنا OSCAR اکاؤنٹ فعال کریں"));
     }
 
 
