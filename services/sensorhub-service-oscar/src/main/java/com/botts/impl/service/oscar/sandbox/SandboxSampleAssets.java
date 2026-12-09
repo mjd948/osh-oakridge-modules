@@ -61,6 +61,7 @@ public final class SandboxSampleAssets {
     public static final String FILE_SAMPLE_UFF = "sample-cargo-uff3.uff";
     public static final String FILE_SAMPLE_PMTILES = "sample-regional-map.pmtiles";
     public static final String FILE_SAMPLE_POLICY = "sample-policy-pack.json";
+    public static final String FILE_SAMPLE_SOP = "sample-organization-sop.json";
 
     /** Primary Tier-3 High-Z Shielded Anomaly tractor-trailer UFF 3.0 package (matches SCFU8572724 / SWT03). */
     public static final String UFF_UUID_EXACT = "dfb985c4-eb26-41ab-938b-ad2a1f5966d4";
@@ -100,7 +101,11 @@ public final class SandboxSampleAssets {
                 Map.of(
                         "fileName", FILE_SAMPLE_POLICY,
                         "label", "Agency Disposition Policy Pack (.json)",
-                        "usedIn", "Track 3 — Runtime Extensions Policy Pack (/extensions)")
+                        "usedIn", "Track 3 — Runtime Extensions Policy Pack (/extensions)"),
+                Map.of(
+                        "fileName", FILE_SAMPLE_SOP,
+                        "label", "Organization SOP & Triage Playbook (.json)",
+                        "usedIn", "Track 3 — Runtime Extensions Organization SOP (/extensions)")
         );
     }
 
@@ -137,6 +142,10 @@ public final class SandboxSampleAssets {
                     FILE_SAMPLE_POLICY,
                     "application/json; charset=utf-8",
                     buildSamplePolicyPackJson().getBytes(StandardCharsets.UTF_8));
+            case FILE_SAMPLE_SOP -> new SamplePayload(
+                    FILE_SAMPLE_SOP,
+                    "application/json; charset=utf-8",
+                    buildSampleSopPackJson().getBytes(StandardCharsets.UTF_8));
             default -> null;
         };
     }
@@ -332,6 +341,195 @@ public final class SandboxSampleAssets {
                     "Attach secondary .n42 spectrum or link WCO UFF 16-bit X-ray radiograph before release.",
                     "Escalate any Neutron alarm immediately — never release Neutron triggers as NORM."
                   ]
+                }
+                """;
+    }
+
+    public static String buildSampleSopPackJson() {
+        return """
+                {
+                  "schema": "org.oscar.sop-pack",
+                  "version": 1,
+                  "schemaVersion": "1.0",
+                  "packId": "sandbox-port-authority-sop",
+                  "organizationName": "OSCAR Training Sandbox Port Authority (Sample SOP)",
+                  "siteName": "North & South Container Screening Gates (Non-Operational)",
+                  "effectiveDate": "2026-01-15",
+                  "revision": "2.1-sandbox",
+                  "summary": "Sample custom Port Authority Organization SOP demonstrating site-specific radio channels, secondary inspection bay handoffs, and disposition guidance for Academy practice.",
+                  "contactEscalation": {
+                    "shiftSupervisor": "Port Gatehouse Desk — Radio Channel 4 / Ext. 4100",
+                    "secondaryInspection": "Secondary Bay B — RSO On-Call Ext. 4155",
+                    "maintenance": "Portal Electronics & NMT Support — Ext. 4200",
+                    "reachback": "Regional Reachback Operations Center — Hotline Ext. 4999 (or Offline QR Transfer)"
+                  },
+                  "contacts": [
+                    {
+                      "role": "Port Shift Supervisor",
+                      "channel": "Radio Channel 4 / Desk Ext. 4100",
+                      "whenToContact": "Immediate notification on any Neutron/SNM alarm, High-Z X-ray anomaly, or cabinet tamper."
+                    },
+                    {
+                      "role": "Secondary Inspection Bay B (RSO)",
+                      "channel": "Secondary Bay Hotline Ext. 4155",
+                      "whenToContact": "Diverted vehicles requiring handheld RIID (.n42) identification or WCO UFF radiograph review."
+                    },
+                    {
+                      "role": "Site Maintenance / NMT Technician",
+                      "channel": "Maintenance Dispatch Ext. 4200",
+                      "whenToContact": "Detector Gamma/Neutron High-Low faults, offline cameras, or /health predictive diagnostics alerts."
+                    },
+                    {
+                      "role": "Regional Reachback Desk",
+                      "channel": "Hotline Ext. 4999 / Air-Gapped QR Transfer",
+                      "whenToContact": "Confirmed SNM (U-235, Pu-239), unmanifested industrial sources, or cross-gate multi-pass vehicles."
+                    }
+                  ],
+                  "scenarios": [
+                    {
+                      "id": "neutron-snm",
+                      "severity": "critical",
+                      "title": "Port Gate Neutron / Gamma+Neutron Escalation (SNM Protocol)",
+                      "summary": "Hold vehicle at primary gate barrier and dispatch Shift Supervisor and RSO immediately.",
+                      "trigger": "Any Neutron or Gamma & Neutron alarm on North Gate or South Gate.",
+                      "triggers": [
+                        "Dashboard priority row showing Neutron or Gamma & Neutron alarm",
+                        "Global red Active Alarm Banner"
+                      ],
+                      "steps": [
+                        "Keep gate barrier closed and alert Port Shift Supervisor on Radio Channel 4.",
+                        "Escort tractor-trailer to Secondary Bay B and summon RSO (Ext. 4155).",
+                        "Correlate ISO 6346 container ID (e.g., SCFU8572724) with WCO UFF X-ray radiograph for High-Z shielding.",
+                        "Attach secondary handheld .n42 spectrum and submit Code 1 or Code 2 with supervisor sign-off."
+                      ],
+                      "doNot": [
+                        "Do NOT clear or bulk-adjudicate a Neutron alarm at primary.",
+                        "Do NOT classify Neutron events as NORM (Code 4) or Medical (Code 3)."
+                      ],
+                      "recommendedCodes": [1, 2, 5, 7],
+                      "escalation": "Immediate mandatory escalation to Radio Channel 4, RSO Ext. 4155, and Reachback Ext. 4999."
+                    },
+                    {
+                      "id": "gamma-point-source",
+                      "severity": "high",
+                      "title": "Primary Gamma Point-Source Review & Bay B Diversion",
+                      "summary": "Review 5-frame camera evidence, gamma count shape, and OCR match before clearing or diverting.",
+                      "trigger": "Unadjudicated Gamma alarm row on Dashboard.",
+                      "triggers": [
+                        "Localized sharp gamma count spike on North or South Gate"
+                      ],
+                      "steps": [
+                        "Inspect all 5 retained camera frames and confirm container/plate OCR match.",
+                        "Check Multi-Pass Vehicle History and correlated Cargo X-Ray (WCO UFF) if present.",
+                        "Set Secondary Inspection = Requested and divert to Bay B unless verified innocent (Code 3, 4, or 5)."
+                      ],
+                      "doNot": [
+                        "Do NOT rely on Acknowledge alone to close an alarm.",
+                        "Do NOT clear unexplained point-source spikes as False Alarm without secondary verification."
+                      ],
+                      "recommendedCodes": [1, 2, 3, 4, 5, 6, 7],
+                      "escalation": "Divert to Secondary Bay B (Ext. 4155) whenever source identity is unconfirmed."
+                    },
+                    {
+                      "id": "norm-and-extended",
+                      "severity": "medium",
+                      "title": "Potash/Granite NORM (Code 4), Medical Patient (Code 3) & Extended Holds (Code 9998)",
+                      "summary": "Verify uniform bulk NORM flatbeds, passenger medical passes, and automated Code 9999/9998 audit rows.",
+                      "trigger": "Bulk NORM flatbed, passenger car medical gamma pass, or Code 9999/9998 audit entry.",
+                      "triggers": [
+                        "Uniform 4-panel K-40 / granite gamma rise",
+                        "Passenger sedan (e.g., MED42) gamma-only pass",
+                        "Code 9999 EML Non-Threat or Code 9998 Extended Occupancy row"
+                      ],
+                      "steps": [
+                        "Verify flatbed masonry/fertilizer load and shipping papers before recording Code 4 (NORM Found).",
+                        "Follow driver privacy protocol for passenger-car medical isotope passes before recording Code 3 (Medical Isotope Found).",
+                        "Confirm traffic cleared on Live Lane View after any Code 9998 Extended Occupancy."
+                      ],
+                      "doNot": [
+                        "Do NOT confuse Code 4 (unregulated natural NORM) with Code 5 (declared radioactive shipment).",
+                        "Do NOT ignore recurring Code 9998 holds on an empty lane."
+                      ],
+                      "recommendedCodes": [3, 4, 5, 9999, 9998],
+                      "escalation": "Escalate to Bay B if cargo manifest or count shape contradicts expected NORM or medical profile."
+                    },
+                    {
+                      "id": "detector-fault-offline",
+                      "severity": "high",
+                      "title": "Portal Fault (GH/GL/NH), Offline Lane, or Tamper (TT)",
+                      "summary": "Protect lane screening integrity when any detector enters fault, offline, or cabinet tamper state.",
+                      "trigger": "GH/GL/NH fault, Offline RPM/Camera, or Tamper: Active on /health.",
+                      "triggers": [
+                        "Fault - Gamma High/Low or Neutron High",
+                        "Tamper: Active (TT)"
+                      ],
+                      "steps": [
+                        "Verify impacted subsystem on Status of Health (/health) and reroute traffic to an operational lane.",
+                        "Physically inspect cabinet doors on Tamper (TT) with Shift Supervisor before clearing.",
+                        "Defer persistent hardware faults to Maintenance and export an NMT Handoff package (Ext. 4200)."
+                      ],
+                      "doNot": [
+                        "Do NOT clear Cabinet Tamper remotely without physical verification.",
+                        "Do NOT mark broken hardware Resolved before technician repair completes."
+                      ],
+                      "recommendedCodes": [9, 10],
+                      "escalation": "Dispatch Maintenance Ext. 4200; report unauthorized tamper immediately on Radio Channel 4."
+                    },
+                    {
+                      "id": "ups-power-loss",
+                      "severity": "critical",
+                      "title": "Gatehouse UPS Power Loss & Controlled Shutdown",
+                      "summary": "Submit active adjudications promptly and protect PostgreSQL/Parquet integrity during utility loss.",
+                      "trigger": "Global UPS Power-Loss Banner across OSCAR Viewer.",
+                      "triggers": [
+                        "UPS On Battery or Low Battery banner"
+                      ],
+                      "steps": [
+                        "Check battery runtime on /health?tab=infrastructure and submit open adjudications immediately.",
+                        "Alert Facilities and Shift Supervisor to start gatehouse backup generator.",
+                        "Allow OSCAR controlled shutdown daemon to run PostgreSQL CHECKPOINT cleanly."
+                      ],
+                      "doNot": [
+                        "Do NOT force-power-off the server during graceful UPS shutdown."
+                      ],
+                      "recommendedCodes": [1, 2, 11],
+                      "escalation": "Alert Facilities and Port Shift Supervisor (Radio Channel 4)."
+                    },
+                    {
+                      "id": "hub-network-offline",
+                      "severity": "medium",
+                      "title": "WAN / Federation Hub Outage & Offline Fail-Safe Screening",
+                      "summary": "Continue local screening using local credentials/Passkeys and QR Alarm Transfer when WAN is down.",
+                      "trigger": "Federation Hub unreachable or OIDC SSO offline.",
+                      "triggers": [
+                        "Remote Hub status offline or WAN outage"
+                      ],
+                      "steps": [
+                        "Keep screening traffic locally — all observations and adjudications remain stored on the site server.",
+                        "Use local OSCAR credentials or FIDO2 Passkey if central OIDC SSO is unreachable.",
+                        "Use Alarm Transfer (/alarm-transfer) QR codes or .oscar-alarm.json files to brief Reachback."
+                      ],
+                      "doNot": [
+                        "Do NOT pause screening while waiting for remote WAN recovery."
+                      ],
+                      "recommendedCodes": [1, 2, 11],
+                      "escalation": "Notify Site IT and Shift Supervisor on sustained WAN outage."
+                    }
+                  ],
+                  "dispositionGuidance": [
+                    {"code": 1, "group": "Real Alarm", "label": "Code 1: Contraband Found", "whenToUse": "Confirmed illicit or undeclared nuclear/radioactive material.", "example": "Unmanifested U-235 or concealed Cs-137 confirmed by RIID."},
+                    {"code": 2, "group": "Real Alarm", "label": "Code 2: Other (Real Alarm)", "whenToUse": "Confirmed real source or shielded/suspicious cargo escalated for security/RSO action.", "example": "Dense High-Z shielded cargo anomaly held in Bay B."},
+                    {"code": 3, "group": "Innocent Alarm", "label": "Code 3: Medical Isotope Found", "whenToUse": "Verified driver or passenger medical radiopharmaceutical.", "example": "Passenger car (MED42) driver after Tc-99m cardiac scan."},
+                    {"code": 4, "group": "Innocent Alarm", "label": "Code 4: NORM Found", "whenToUse": "Confirmed benign Naturally Occurring Radioactive Material in bulk cargo.", "example": "Flatbed carrying K-40 potash fertilizer or granite slabs."},
+                    {"code": 5, "group": "Innocent Alarm", "label": "Code 5: Declared Shipment of Radioactive Material", "whenToUse": "Licensed, manifested, placarded radioactive shipment with verified paperwork.", "example": "Authorized medical isotope courier with matching UN manifest."},
+                    {"code": 6, "group": "False Alarm", "label": "Code 6: Physical Inspection Negative", "whenToUse": "Thorough physical inspection confirmed zero source and zero undeclared shielding.", "example": "Inspected empty trailer with no source found."},
+                    {"code": 7, "group": "False Alarm", "label": "Code 7: RIID/ASP Indicates Background Only", "whenToUse": "Completed handheld RIID/ASP sweep measured ambient background only.", "example": "Radon rainout verified as background-only via RIID sweep."},
+                    {"code": 8, "group": "False Alarm", "label": "Code 8: Other (False Alarm)", "whenToUse": "Verified non-source false alarm outside Codes 6 and 7.", "example": "Cross-talk from medical vehicle in adjacent gate lane."},
+                    {"code": 9, "group": "Test/Maintenance", "label": "Code 9: Authorized Test, Maintenance, or Training Activity", "whenToUse": "Authorized check-source, calibration, or training pass.", "example": "Scheduled NMT check-source verification."},
+                    {"code": 10, "group": "Tamper/Fault", "label": "Code 10: Unauthorized Activity", "whenToUse": "Unauthorized cabinet opening or portal tampering.", "example": "Unscheduled enclosure tamper alert (TT)."},
+                    {"code": 11, "group": "Other", "label": "Code 11: Other", "whenToUse": "Exceptional or unresolved cases not covered by Codes 1-10 (include full ticket notes).", "example": "Drive-off escalated to port security with incident number."}
+                  ],
+                  "notes": "Sample Organization SOP Pack bundled with OSCAR Training Sandbox (Non-Operational)."
                 }
                 """;
     }

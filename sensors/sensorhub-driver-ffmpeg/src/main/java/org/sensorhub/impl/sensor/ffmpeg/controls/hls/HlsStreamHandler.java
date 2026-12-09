@@ -200,14 +200,21 @@ public class HlsStreamHandler extends DefaultObjectHandler {
         }
 
         String mimeType;
-        try {
-            mimeType = bucketStore.getObjectMimeType(bucketName, objectKey);
-        } catch (DataStoreException e) {
-            throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
-        }
+        if (manifestRequest) {
+            // RFC 8216 requires application/vnd.apple.mpegurl for all HLS playlists
+            // (master.m3u8, live.m3u8, low.m3u8), regardless of host OS MIME tables
+            // or underlying bucket-store fallback heuristics.
+            mimeType = HLS_PLAYLIST_MIME_TYPE;
+        } else {
+            try {
+                mimeType = bucketStore.getObjectMimeType(bucketName, objectKey);
+            } catch (DataStoreException e) {
+                throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
+            }
 
-        if (mimeType == null || mimeType.isBlank())
-            throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
+            if (mimeType == null || mimeType.isBlank())
+                throw ServiceErrors.internalError(IBucketStore.UNABLE_DETERMINE_MIME_TYPE + objectKey);
+        }
 
         try {
             // Both playlists (.m3u8) and transport segments (.ts) must bypass browser and proxy

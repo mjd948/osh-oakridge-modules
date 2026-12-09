@@ -60,6 +60,10 @@ public class HLSControl<FFmpegConfigType extends FFMPEGConfig> extends AbstractS
     private static final long SUBSTREAM_PLAYLIST_POLL_INTERVAL_MS = 50L;
     static final long DEFAULT_HIGH_BANDWIDTH_BPS = 2_500_000L;
     static final long DEFAULT_LOW_BANDWIDTH_BPS = 450_000L;
+    static final long HIGH_BANDWIDTH_FLOOR_720P_BPS = 1_200_000L;
+    static final long HIGH_BANDWIDTH_FLOOR_1080P_BPS = 2_000_000L;
+    static final long HIGH_BANDWIDTH_FLOOR_QHD_PLUS_BPS = 3_000_000L;
+    static final long MIN_HIGH_OVER_LOW_BANDWIDTH_GAP_BPS = 100_000L;
     private static final long MIN_SUBSTREAM_CONNECT_TIMEOUT_MS = 2_000L;
     private static final long MAX_SUBSTREAM_CONNECT_TIMEOUT_MS = 5_000L;
     private static final long SUBSTREAM_STOP_WAIT_MS = 5_000L;
@@ -325,6 +329,29 @@ public class HLSControl<FFmpegConfigType extends FFMPEGConfig> extends AbstractS
                 lowHeight);
     }
 
+    /**
+     * Returns a resolution-aware minimum {@code BANDWIDTH} floor (in bits/sec) for the High variant
+     * in {@code master.m3u8}. Slow-GOP high-resolution cameras can report an artificially low early
+     * bitrate sample before their first full GOP cycle completes; enforcing a pixel-area floor keeps
+     * HLS ABR clients from misestimating High-variant cost and prematurely switching down to Low.
+     */
+    static long highBandwidthFloorBps(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return 0L;
+        }
+        long pixels = (long) width * (long) height;
+        if (pixels >= 2560L * 1440L) {
+            return HIGH_BANDWIDTH_FLOOR_QHD_PLUS_BPS;
+        }
+        if (pixels >= 1920L * 1080L) {
+            return HIGH_BANDWIDTH_FLOOR_1080P_BPS;
+        }
+        if (pixels >= 1280L * 720L) {
+            return HIGH_BANDWIDTH_FLOOR_720P_BPS;
+        }
+        return 0L;
+    }
+
     static String formatMasterPlaylist(
             long highBitrateBps,
             int highWidth,
@@ -333,7 +360,14 @@ public class HLSControl<FFmpegConfigType extends FFMPEGConfig> extends AbstractS
             long lowBitrateBps,
             int lowWidth,
             int lowHeight) {
-        long highBw = highBitrateBps > 0 ? highBitrateBps : DEFAULT_HIGH_BANDWIDTH_BPS;
+        long lowBw = lowBitrateBps > 0 ? lowBitrateBps : DEFAULT_LOW_BANDWIDTH_BPS;
+        long baseHighBw = highBitrateBps > 0 ? highBitrateBps : DEFAULT_HIGH_BANDWIDTH_BPS;
+        long highBw = Math.max(baseHighBw, highBandwidthFloorBps(highWidth, highHeight));
+        if (includeLowVariant && highBw <= lowBw) {
+            highBw = lowBw <= Long.MAX_VALUE - MIN_HIGH_OVER_LOW_BANDWIDTH_GAP_BPS
+                    ? lowBw + MIN_HIGH_OVER_LOW_BANDWIDTH_GAP_BPS
+                    : Long.MAX_VALUE;
+        }
         StringBuilder playlist = new StringBuilder(256);
         playlist.append("#EXTM3U\n");
         playlist.append("#EXT-X-VERSION:6\n");
@@ -346,7 +380,6 @@ public class HLSControl<FFmpegConfigType extends FFMPEGConfig> extends AbstractS
         playlist.append(PRIMARY_PLAYLIST_NAME).append('\n');
 
         if (includeLowVariant) {
-            long lowBw = lowBitrateBps > 0 ? lowBitrateBps : DEFAULT_LOW_BANDWIDTH_BPS;
             playlist.append("#EXT-X-STREAM-INF:BANDWIDTH=").append(lowBw);
             if (lowWidth > 0 && lowHeight > 0) {
                 playlist.append(",RESOLUTION=").append(lowWidth).append('x').append(lowHeight);

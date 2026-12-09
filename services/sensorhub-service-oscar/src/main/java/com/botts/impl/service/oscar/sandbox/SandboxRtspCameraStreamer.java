@@ -50,53 +50,78 @@ import static org.bytedeco.ffmpeg.global.avutil.*;
 import static org.bytedeco.ffmpeg.global.swscale.*;
 
 /**
- * Generates deterministic CC0-1.0 synthetic 1280x720 H.264 tractor-trailer portal
- * transit MP4 clips in-process via JavaCPP JNI ({@code libopenh264} / {@code libavcodec},
- * zero external CLI {@code ffmpeg} or X11 shared libraries required) and streams them
- * into a loopback {@code mediamtx} RTSP server at
- * {@code rtsp://127.0.0.1:8554/tutorial-cam} and {@code /tutorial-cam-2}.
+ * Generates deterministic CC0-1.0 synthetic 1280x720 H.264 portal transit MP4 clips
+ * in-process via JavaCPP JNI ({@code libopenh264} / {@code libavcodec}, zero external CLI
+ * {@code ffmpeg} or X11 shared libraries required) and streams them into a loopback
+ * {@code mediamtx} RTSP server at {@code rtsp://127.0.0.1:8554/tutorial-cam} and
+ * {@code /tutorial-cam-2}.
  *
- * <p>Each lane pre-encodes an empty-lane idle loop ({@code 1.0 s}), a full-lane
- * tractor-trailer drive-through ({@code 5.0 s}, entering from off-screen right,
- * passing completely between the foreground/background RPM pillars, and exiting
- * off-screen left), and an extended-occupancy stall clip ({@code 12.0 s}). Occupancy
- * injections immediately trigger a synchronized full-lane truck transit while idle
- * live viewing plays periodic ambient drive-throughs.</p>
+ * <p>Each lane pre-encodes an empty-lane idle loop ({@code 1.0 s}) plus 3 visually distinct
+ * moving vehicle profiles synchronized with injected scenarios:</p>
+ * <ul>
+ *   <li>{@link VehicleProfile#CONTAINER_TRUCK}: 40-ft corrugated ISO shipping container
+ *       tractor-trailer ({@code SCFU8572724}/{@code SWT03} &amp; {@code RSTU2402941}/{@code M50M1})
+ *       with normal ({@code 5.0 s}) and extended-occupancy stall ({@code 12.0 s}) clips.</li>
+ *   <li>{@link VehicleProfile#BULK_CARGO_NORM}: tan/amber bulk cargo flatbed carrying stacked
+ *       palletized masonry/fertilizer blocks labeled {@code NORM K-40} ({@code 5.0 s}).</li>
+ *   <li>{@link VehicleProfile#PASSENGER_CAR}: compact blue/silver passenger sedan with license
+ *       plate {@code MED42} ({@code 4.0 s}) for clean passes and benign {@code Tc-99m} medical
+ *       isotope gamma passes.</li>
+ * </ul>
  *
  * <p>Active strictly when {@code OSCAR_SANDBOX_MODE=true}.</p>
  */
 public final class SandboxRtspCameraStreamer implements Closeable {
+
+    public enum VehicleProfile {
+        CONTAINER_TRUCK,
+        BULK_CARGO_NORM,
+        PASSENGER_CAR
+    }
 
     private static final String DEFAULT_MEDIAMTX_BIN = "/usr/local/bin/mediamtx";
     static final int WIDTH = 1280;
     static final int HEIGHT = 720;
     static final int FPS = 15;
     private static final int GOP_SIZE = 5; // 3 keyframes/sec => <=333ms FileControl lock-on
-    private static final int IDLE_FRAMES = 15;            // 1.0s @ 15 fps
-    private static final int TRANSIT_FRAMES = 75;         // 5.0s @ 15 fps full portal drive-through
+    private static final int IDLE_FRAMES = 15;             // 1.0s @ 15 fps
+    private static final int TRANSIT_FRAMES = 75;          // 5.0s @ 15 fps full portal drive-through
+    private static final int PASSENGER_TRANSIT_FRAMES = 60; // 4.0s @ 15 fps compact passenger sedan pass
     private static final int EXTENDED_TRANSIT_FRAMES = 180; // 12.0s @ 15 fps stall + exit
     private static final long AMBIENT_TRANSIT_INTERVAL_MS = 14_000L;
 
     private static final int MODE_NONE = 0;
     private static final int MODE_NORMAL_TRANSIT = 1;
     private static final int MODE_EXTENDED_TRANSIT = 2;
+    private static final int MODE_BULK_NORM_TRANSIT = 3;
+    private static final int MODE_PASSENGER_CAR_TRANSIT = 4;
 
     public static final Color LANE1_CONTAINER_COLOR = new Color(194, 72, 38); // Terracotta SCFU8572724
     public static final Color LANE1_CAB_COLOR = new Color(241, 245, 249);      // White cabover SWT03
     public static final Color LANE2_CONTAINER_COLOR = new Color(30, 84, 158);  // Maritime blue RSTU2402941
     public static final Color LANE2_CAB_COLOR = new Color(24, 42, 86);         // Navy tractor M50M1
+    public static final Color BULK_NORM_CAB_COLOR = new Color(180, 118, 36);   // Tan/amber bulk flatbed cab
+    public static final Color BULK_NORM_BLOCK_COLOR = new Color(214, 180, 124); // Palletized masonry/fertilizer
+    public static final Color PASSENGER_CAR_BODY_COLOR = new Color(45, 112, 184); // Metallic blue sedan
+    public static final Color PASSENGER_CAR_TRIM_COLOR = new Color(203, 213, 225); // Silver sedan roof/trim
+    public static final String NORM_CARGO_LABEL = "NORM K-40";
+    public static final String PASSENGER_CAR_PLATE = "MED42";
 
     private static final class LaneClipSet {
         final Path idleMp4;
         final Path transitMp4;
         final Path extendedMp4;
+        final Path bulkNormMp4;
+        final Path passengerCarMp4;
         final AtomicInteger pendingMode = new AtomicInteger(MODE_NORMAL_TRANSIT);
         final AtomicLong lastTransitCompletedMs = new AtomicLong(0L);
 
-        LaneClipSet(Path idleMp4, Path transitMp4, Path extendedMp4) {
+        LaneClipSet(Path idleMp4, Path transitMp4, Path extendedMp4, Path bulkNormMp4, Path passengerCarMp4) {
             this.idleMp4 = idleMp4;
             this.transitMp4 = transitMp4;
             this.extendedMp4 = extendedMp4;
+            this.bulkNormMp4 = bulkNormMp4;
+            this.passengerCarMp4 = passengerCarMp4;
         }
     }
 
@@ -157,16 +182,44 @@ public final class SandboxRtspCameraStreamer implements Closeable {
     }
 
     /**
-     * Immediately cues a full-lane tractor-trailer drive-through on the specified sandbox lane
-     * ({@code 1} or {@code 2}) so the RTSP camera feed and retained occupancy MP4 depict the truck
-     * entering the portal, traversing between the RPM pillars, and exiting the lane in sync with
-     * the radiation occupancy.
+     * Resolves which moving vehicle visual profile matches the requested sandbox scenario.
+     */
+    public static VehicleProfile resolveVehicleProfileForScenario(String rawScenario) {
+        if (rawScenario == null || rawScenario.isBlank()) {
+            return VehicleProfile.CONTAINER_TRUCK;
+        }
+        return switch (rawScenario.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "norm_eml", "norm_9999" -> VehicleProfile.BULK_CARGO_NORM;
+            case "clean_pass", "medical_alarm" -> VehicleProfile.PASSENGER_CAR;
+            default -> VehicleProfile.CONTAINER_TRUCK;
+        };
+    }
+
+    /**
+     * Immediately cues a full-lane container tractor-trailer drive-through on the specified
+     * sandbox lane ({@code 1} or {@code 2}).
      */
     public void triggerLaneTransit(int laneSlot, boolean extendedHold) {
+        triggerLaneTransit(laneSlot, VehicleProfile.CONTAINER_TRUCK, extendedHold);
+    }
+
+    /**
+     * Immediately cues a synchronized vehicle drive-through matching {@code profile} on the
+     * specified sandbox lane ({@code 1} or {@code 2}) so the RTSP camera feed and retained
+     * occupancy MP4 depict the exact vehicle class associated with the radiation scenario.
+     */
+    public void triggerLaneTransit(int laneSlot, VehicleProfile profile, boolean extendedHold) {
         LaneClipSet target = (laneSlot == 2) ? lane2Clips : lane1Clips;
-        if (target != null) {
-            target.pendingMode.set(extendedHold ? MODE_EXTENDED_TRANSIT : MODE_NORMAL_TRANSIT);
+        if (target == null) {
+            return;
         }
+        VehicleProfile effective = profile == null ? VehicleProfile.CONTAINER_TRUCK : profile;
+        int nextMode = switch (effective) {
+            case BULK_CARGO_NORM -> MODE_BULK_NORM_TRANSIT;
+            case PASSENGER_CAR -> MODE_PASSENGER_CAR_TRANSIT;
+            case CONTAINER_TRUCK -> extendedHold ? MODE_EXTENDED_TRANSIT : MODE_NORMAL_TRANSIT;
+        };
+        target.pendingMode.set(nextMode);
     }
 
     private LaneClipSet ensureLaneClipSet(
@@ -177,26 +230,51 @@ public final class SandboxRtspCameraStreamer implements Closeable {
             Color containerColor,
             Color cabColor
     ) throws IOException {
-        Path idleMp4 = workDir.resolve(prefix + "-idle-v2.mp4");
-        Path transitMp4 = workDir.resolve(prefix + "-transit-v2.mp4");
-        Path extendedMp4 = workDir.resolve(prefix + "-extended-v2.mp4");
+        Path idleMp4 = workDir.resolve(prefix + "-idle-v3.mp4");
+        Path transitMp4 = workDir.resolve(prefix + "-transit-container-v3.mp4");
+        Path extendedMp4 = workDir.resolve(prefix + "-extended-container-v3.mp4");
+        Path bulkNormMp4 = workDir.resolve(prefix + "-transit-bulk-norm-v3.mp4");
+        Path passengerCarMp4 = workDir.resolve(prefix + "-transit-passenger-car-v3.mp4");
 
         if (!Files.isRegularFile(idleMp4) || Files.size(idleMp4) < 1024L) {
             encodeClipMp4(idleMp4, IDLE_FRAMES, f -> renderPortalSceneFrame(
                     f, IDLE_FRAMES, containerId, licensePlate, gateLabel, containerColor, cabColor,
-                    MODE_NONE, false));
+                    VehicleProfile.CONTAINER_TRUCK, MODE_NONE, false));
         }
         if (!Files.isRegularFile(transitMp4) || Files.size(transitMp4) < 1024L) {
             encodeClipMp4(transitMp4, TRANSIT_FRAMES, f -> renderPortalSceneFrame(
                     f, TRANSIT_FRAMES, containerId, licensePlate, gateLabel, containerColor, cabColor,
-                    MODE_NORMAL_TRANSIT, false));
+                    VehicleProfile.CONTAINER_TRUCK, MODE_NORMAL_TRANSIT, false));
         }
         if (!Files.isRegularFile(extendedMp4) || Files.size(extendedMp4) < 1024L) {
             encodeClipMp4(extendedMp4, EXTENDED_TRANSIT_FRAMES, f -> renderPortalSceneFrame(
                     f, EXTENDED_TRANSIT_FRAMES, containerId, licensePlate, gateLabel, containerColor, cabColor,
-                    MODE_EXTENDED_TRANSIT, true));
+                    VehicleProfile.CONTAINER_TRUCK, MODE_EXTENDED_TRANSIT, true));
         }
-        return new LaneClipSet(idleMp4, transitMp4, extendedMp4);
+        if (!Files.isRegularFile(bulkNormMp4) || Files.size(bulkNormMp4) < 1024L) {
+            encodeClipMp4(bulkNormMp4, TRANSIT_FRAMES, f -> renderPortalSceneFrame(
+                    f, TRANSIT_FRAMES, NORM_CARGO_LABEL, licensePlate, gateLabel, BULK_NORM_BLOCK_COLOR, BULK_NORM_CAB_COLOR,
+                    VehicleProfile.BULK_CARGO_NORM, MODE_BULK_NORM_TRANSIT, false));
+        }
+        if (!Files.isRegularFile(passengerCarMp4) || Files.size(passengerCarMp4) < 1024L) {
+            encodeClipMp4(passengerCarMp4, PASSENGER_TRANSIT_FRAMES, f -> renderPortalSceneFrame(
+                    f, PASSENGER_TRANSIT_FRAMES, "", PASSENGER_CAR_PLATE, gateLabel, PASSENGER_CAR_BODY_COLOR, PASSENGER_CAR_TRIM_COLOR,
+                    VehicleProfile.PASSENGER_CAR, MODE_PASSENGER_CAR_TRANSIT, false));
+        }
+        return new LaneClipSet(idleMp4, transitMp4, extendedMp4, bulkNormMp4, passengerCarMp4);
+    }
+
+    Path getClipPath(int laneSlot, VehicleProfile profile, boolean extendedHold) {
+        LaneClipSet clips = (laneSlot == 2) ? lane2Clips : lane1Clips;
+        if (clips == null) {
+            return null;
+        }
+        VehicleProfile effective = profile == null ? VehicleProfile.CONTAINER_TRUCK : profile;
+        return switch (effective) {
+            case BULK_CARGO_NORM -> clips.bulkNormMp4;
+            case PASSENGER_CAR -> clips.passengerCarMp4;
+            case CONTAINER_TRUCK -> extendedHold ? clips.extendedMp4 : clips.transitMp4;
+        };
     }
 
     public boolean isRtspLive() {
@@ -244,12 +322,55 @@ public final class SandboxRtspCameraStreamer implements Closeable {
             String gateLabel,
             Color containerColor
     ) throws IOException {
-        Color cabColor = TrainingSandboxEnvironment.CONTAINER_2.equals(containerId)
-                ? LANE2_CAB_COLOR
-                : LANE1_CAB_COLOR;
-        encodeClipMp4(targetMp4, TRANSIT_FRAMES, f -> renderPortalSceneFrame(
-                f, TRANSIT_FRAMES, containerId, licensePlate, gateLabel, containerColor, cabColor,
-                MODE_NORMAL_TRANSIT, false));
+        encodeSyntheticVehicleMp4(
+                targetMp4,
+                VehicleProfile.CONTAINER_TRUCK,
+                containerId,
+                licensePlate,
+                gateLabel,
+                containerColor);
+    }
+
+    /**
+     * Encodes a synthetic portal drive-through MP4 for any of the 3 sandbox {@link VehicleProfile}
+     * classes at {@code 1280x720}, {@code 15 fps}, {@code GOP=5}.
+     */
+    static void encodeSyntheticVehicleMp4(
+            Path targetMp4,
+            VehicleProfile profile,
+            String containerId,
+            String licensePlate,
+            String gateLabel,
+            Color primaryColor
+    ) throws IOException {
+        VehicleProfile effective = profile == null ? VehicleProfile.CONTAINER_TRUCK : profile;
+        int totalFrames = (effective == VehicleProfile.PASSENGER_CAR) ? PASSENGER_TRANSIT_FRAMES : TRANSIT_FRAMES;
+        int mode = switch (effective) {
+            case BULK_CARGO_NORM -> MODE_BULK_NORM_TRANSIT;
+            case PASSENGER_CAR -> MODE_PASSENGER_CAR_TRANSIT;
+            case CONTAINER_TRUCK -> MODE_NORMAL_TRANSIT;
+        };
+        Color bodyColor = primaryColor != null ? primaryColor : switch (effective) {
+            case BULK_CARGO_NORM -> BULK_NORM_BLOCK_COLOR;
+            case PASSENGER_CAR -> PASSENGER_CAR_BODY_COLOR;
+            case CONTAINER_TRUCK -> LANE1_CONTAINER_COLOR;
+        };
+        Color cabOrTrimColor = switch (effective) {
+            case BULK_CARGO_NORM -> BULK_NORM_CAB_COLOR;
+            case PASSENGER_CAR -> PASSENGER_CAR_TRIM_COLOR;
+            case CONTAINER_TRUCK -> TrainingSandboxEnvironment.CONTAINER_2.equals(containerId)
+                    ? LANE2_CAB_COLOR
+                    : LANE1_CAB_COLOR;
+        };
+        String effectivePlate = (licensePlate != null && !licensePlate.isBlank())
+                ? licensePlate
+                : (effective == VehicleProfile.PASSENGER_CAR ? PASSENGER_CAR_PLATE : TrainingSandboxEnvironment.PLATE_1);
+        String effectiveCargoLabel = (containerId != null && !containerId.isBlank())
+                ? containerId
+                : (effective == VehicleProfile.BULK_CARGO_NORM ? NORM_CARGO_LABEL : TrainingSandboxEnvironment.CONTAINER_1);
+        encodeClipMp4(targetMp4, totalFrames, f -> renderPortalSceneFrame(
+                f, totalFrames, effectiveCargoLabel, effectivePlate, gateLabel, bodyColor, cabOrTrimColor,
+                effective, mode, false));
     }
 
     /**
@@ -469,25 +590,20 @@ public final class SandboxRtspCameraStreamer implements Closeable {
     }
 
     /**
-     * Computes horizontal tractor nose coordinate {@code cabNoseX} for a full-lane right-to-left
-     * drive-through:
-     * <ul>
-     *   <li>{@code cabNoseX = 1270}: empty lane, tractor bumper about to enter from right</li>
-     *   <li>{@code cabNoseX = 240}: 40-ft container centered dead-on between the RPM pillars</li>
-     *   <li>{@code cabNoseX = -940}: rear container doors &amp; trailer bumper fully exited off left</li>
-     * </ul>
+     * Computes horizontal vehicle nose coordinate {@code vehicleNoseX} for a full-lane right-to-left
+     * drive-through sized to {@code vehicleTotalLen}.
      */
-    private static int computeCabNoseX(int frame, int totalFrames, int mode) {
+    private static int computeVehicleNoseX(int frame, int totalFrames, int mode, int vehicleTotalLen) {
         if (mode == MODE_NONE) {
             return WIDTH + 400; // Off-screen: empty portal lane
         }
         final double startX = 1265.0;
-        final double endX = -935.0;
+        final double endX = -(vehicleTotalLen + 25.0);
         if (mode == MODE_EXTENDED_TRANSIT) {
             double u = frame / (double) Math.max(1, totalFrames - 1);
             // 0..0.18: drive into portal (1265 -> 255)
             // 0.18..0.80: slow creep/stall inside portal (255 -> 95)
-            // 0.80..1.00: accelerate out of portal (95 -> -935)
+            // 0.80..1.00: accelerate out of portal (95 -> endX)
             if (u <= 0.18) {
                 double t = u / 0.18;
                 return (int) Math.round(startX + (255.0 - startX) * t);
@@ -514,6 +630,29 @@ public final class SandboxRtspCameraStreamer implements Closeable {
             int mode,
             boolean hazardBlink
     ) {
+        VehicleProfile profile = switch (mode) {
+            case MODE_BULK_NORM_TRANSIT -> VehicleProfile.BULK_CARGO_NORM;
+            case MODE_PASSENGER_CAR_TRANSIT -> VehicleProfile.PASSENGER_CAR;
+            default -> VehicleProfile.CONTAINER_TRUCK;
+        };
+        return renderPortalSceneFrame(
+                frame, totalFrames, containerId, licensePlate, gateLabel,
+                containerColor, cabColor, profile, mode, hazardBlink);
+    }
+
+    static BufferedImage renderPortalSceneFrame(
+            int frame,
+            int totalFrames,
+            String containerId,
+            String licensePlate,
+            String gateLabel,
+            Color containerColor,
+            Color cabColor,
+            VehicleProfile profile,
+            int mode,
+            boolean hazardBlink
+    ) {
+        VehicleProfile effectiveProfile = profile == null ? VehicleProfile.CONTAINER_TRUCK : profile;
         BufferedImage img = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -555,39 +694,60 @@ public final class SandboxRtspCameraStreamer implements Closeable {
         }
 
         // 3. Far-side (background) Radiation Portal Monitor tower + yellow safety bollards
-        // Drawn BEFORE the truck so the tractor-trailer passes realistically IN FRONT of the far pillar!
-        boolean truckInsidePortal = false;
-        int cabNoseX = computeCabNoseX(frame, totalFrames, mode);
-        int truckTotalLen = 910; // 200px cab + 30px fifth-wheel gap + 680px 40-ft container
-        if (mode != MODE_NONE && cabNoseX < 1160 && (cabNoseX + truckTotalLen) > 120) {
-            truckInsidePortal = true;
+        // Drawn BEFORE the vehicle so the vehicle passes realistically IN FRONT of the far pillar!
+        int vehicleTotalLen = switch (effectiveProfile) {
+            case BULK_CARGO_NORM -> 860;
+            case PASSENGER_CAR -> 420;
+            case CONTAINER_TRUCK -> 910;
+        };
+        boolean vehicleInsidePortal = false;
+        int vehicleNoseX = computeVehicleNoseX(frame, totalFrames, mode, vehicleTotalLen);
+        if (mode != MODE_NONE && vehicleNoseX < 1160 && (vehicleNoseX + vehicleTotalLen) > 120) {
+            vehicleInsidePortal = true;
         }
-        drawRpmPillarAndBollards(g, 608, 82, 54, 266, truckInsidePortal, (frame % 6) < 3, false);
+        drawRpmPillarAndBollards(g, 608, 82, 54, 266, vehicleInsidePortal, (frame % 6) < 3, false);
 
-        // 4. Moving Articulated Tractor-Trailer Truck (drives completely through lane: right -> left)
-        if (mode != MODE_NONE && cabNoseX < WIDTH + 40 && (cabNoseX + truckTotalLen) > -40) {
-            drawMovingTractorTrailer(
-                    g,
-                    cabNoseX,
-                    frame,
-                    containerId,
-                    licensePlate,
-                    containerColor,
-                    cabColor,
-                    hazardBlink && ((frame / 4) % 2 == 0));
+        // 4. Moving Vehicle (drives completely through lane: right -> left)
+        if (mode != MODE_NONE && vehicleNoseX < WIDTH + 40 && (vehicleNoseX + vehicleTotalLen) > -40) {
+            switch (effectiveProfile) {
+                case BULK_CARGO_NORM -> drawMovingBulkCargoFlatbed(
+                        g,
+                        vehicleNoseX,
+                        frame,
+                        (containerId != null && !containerId.isBlank()) ? containerId : NORM_CARGO_LABEL,
+                        licensePlate,
+                        containerColor != null ? containerColor : BULK_NORM_BLOCK_COLOR,
+                        cabColor != null ? cabColor : BULK_NORM_CAB_COLOR);
+                case PASSENGER_CAR -> drawMovingPassengerSedan(
+                        g,
+                        vehicleNoseX,
+                        frame,
+                        (licensePlate != null && !licensePlate.isBlank()) ? licensePlate : PASSENGER_CAR_PLATE,
+                        containerColor != null ? containerColor : PASSENGER_CAR_BODY_COLOR,
+                        cabColor != null ? cabColor : PASSENGER_CAR_TRIM_COLOR);
+                case CONTAINER_TRUCK -> drawMovingTractorTrailer(
+                        g,
+                        vehicleNoseX,
+                        frame,
+                        containerId,
+                        licensePlate,
+                        containerColor,
+                        cabColor,
+                        hazardBlink && ((frame / 4) % 2 == 0));
+            }
         }
 
         // 5. Near-side (foreground) RPM pillars at entry (right) & exit (left) + yellow safety bollards
-        // Drawn AFTER the truck so the vehicle enters from behind the right pillar and exits behind the left pillar!
-        drawRpmPillarAndBollards(g, 34, 68, 62, 594, truckInsidePortal, (frame % 6) < 3, true);
-        drawRpmPillarAndBollards(g, WIDTH - 96, 68, 62, 594, truckInsidePortal, (frame % 6) < 3, true);
+        // Drawn AFTER the vehicle so the vehicle enters from behind the right pillar and exits behind the left pillar!
+        drawRpmPillarAndBollards(g, 34, 68, 62, 594, vehicleInsidePortal, (frame % 6) < 3, true);
+        drawRpmPillarAndBollards(g, WIDTH - 96, 68, 62, 594, vehicleInsidePortal, (frame % 6) < 3, true);
 
         // 6. Top gatehouse camera telemetry bar (clean, zero private IP / zero personal info)
         g.setColor(new Color(15, 23, 42, 220));
         g.fillRect(0, 0, WIDTH, 40);
         g.setColor(new Color(251, 191, 36));
         g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 17));
-        String stateTag = truckInsidePortal ? "OCCUPIED" : "READY";
+        String stateTag = vehicleInsidePortal ? "OCCUPIED" : "READY";
         g.drawString(
                 String.format("TRAINING SANDBOX CAMERA  |  %s  |  PORTAL: %s  |  CC0 SYNTHETIC FEED", gateLabel, stateTag),
                 20,
@@ -789,6 +949,275 @@ public final class SandboxRtspCameraStreamer implements Closeable {
         }
     }
 
+    /**
+     * Draws a visually distinct tan/amber bulk-cargo flatbed truck carrying stacked palletized
+     * masonry / potash fertilizer blocks labeled {@code NORM K-40}.
+     */
+    private static void drawMovingBulkCargoFlatbed(
+            Graphics2D g,
+            int noseX,
+            int frame,
+            String cargoLabel,
+            String licensePlate,
+            Color cargoColor,
+            Color cabColor
+    ) {
+        final int roadContactY = 590;
+        final int wheelRadius = 36;
+        final int wheelY = roadContactY - (wheelRadius * 2);
+        final int deckY = 478;
+        final int cabW = 182;
+        final int gapW = 22;
+        final int deckX = noseX + cabW + gapW;
+        final int deckW = 656;
+
+        // Ground shadow beneath flatbed truck
+        g.setColor(new Color(15, 23, 42, 95));
+        g.fillRoundRect(noseX + 8, roadContactY - 14, cabW + gapW + deckW - 14, 26, 18, 18);
+
+        // Open steel flatbed chassis deck + amber side reflectors + headboard headache rack
+        g.setColor(new Color(51, 65, 85));
+        g.fillRect(noseX + 16, deckY, cabW + gapW + deckW - 20, 32);
+        g.setColor(new Color(217, 119, 6));
+        for (int rx = deckX + 24; rx < deckX + deckW - 30; rx += 92) {
+            g.fillRect(rx, deckY + 10, 34, 8);
+        }
+        // Steel headache rack directly behind cab
+        g.setColor(new Color(71, 85, 105));
+        g.fillRect(deckX - 6, 258, 16, deckY - 258);
+        for (int hy = 278; hy < deckY; hy += 36) {
+            g.drawLine(deckX - 6, hy, deckX + 10, hy);
+        }
+
+        // Amber/tan day-cab tractor (distinct profile & color from white/navy container tractors)
+        Polygon cabPoly = new Polygon(
+                new int[]{
+                        noseX + 4,
+                        noseX + 18,
+                        noseX + 76,
+                        noseX + 108,
+                        noseX + cabW,
+                        noseX + cabW,
+                        noseX + 4
+                },
+                new int[]{
+                        deckY + 6,
+                        386,
+                        374,
+                        270,
+                        266,
+                        deckY + 6,
+                        deckY + 6
+                },
+                7);
+        g.setColor(cabColor);
+        g.fillPolygon(cabPoly);
+        g.setColor(new Color(120, 53, 15));
+        g.setStroke(new BasicStroke(2.5f));
+        g.drawPolygon(cabPoly);
+
+        // Cab stripe, windshield, side window & vertical chrome exhaust stack
+        g.setColor(new Color(254, 243, 199));
+        g.fillRect(noseX + 14, 404, cabW - 18, 14);
+        Polygon glass = new Polygon(
+                new int[]{noseX + 84, noseX + 112, noseX + 166, noseX + 166, noseX + 84},
+                new int[]{366, 286, 286, 366, 366},
+                5);
+        g.setColor(new Color(30, 41, 59));
+        g.fillPolygon(glass);
+        g.setColor(new Color(203, 213, 225));
+        g.fillRoundRect(noseX + cabW - 8, 212, 12, 164, 4, 4); // Exhaust stack
+
+        // Headlight & front bumper + license plate
+        g.setColor(new Color(148, 163, 184));
+        g.fillRoundRect(noseX - 4, deckY - 12, 34, 38, 6, 6);
+        g.setColor(new Color(254, 249, 195));
+        g.fillRoundRect(noseX + 2, deckY - 30, 20, 14, 4, 4);
+        drawLicensePlatePlacard(g, noseX + 34, deckY - 46, licensePlate);
+
+        // Three wooden pallets loaded with stacked tan/amber masonry & potash fertilizer blocks
+        Color palletWood = new Color(146, 98, 48);
+        Color blockLight = cargoColor;
+        Color blockMid = new Color(196, 154, 92);
+        Color blockDark = new Color(158, 118, 64);
+        Color strapAmber = new Color(245, 158, 11);
+
+        int[] palletOffsets = {24, 232, 440};
+        int palletW = 192;
+        int palletH = 22;
+        int stackH = 176;
+        int stackY = deckY - palletH - stackH;
+
+        for (int pIdx = 0; pIdx < palletOffsets.length; pIdx++) {
+            int px = deckX + palletOffsets[pIdx];
+            // Wooden pallet base with fork slots
+            g.setColor(palletWood);
+            g.fillRect(px, deckY - palletH, palletW, palletH);
+            g.setColor(new Color(69, 44, 20));
+            g.fillRect(px + 22, deckY - palletH + 6, 48, 10);
+            g.fillRect(px + 122, deckY - palletH + 6, 48, 10);
+
+            // Stacked rows of masonry/fertilizer blocks (4 rows x 4 columns)
+            int rows = 4;
+            int cols = 4;
+            int cellW = (palletW - 12) / cols;
+            int cellH = stackH / rows;
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int bx = px + 6 + c * cellW;
+                    int by = stackY + r * cellH;
+                    g.setColor(((r + c + pIdx) % 2 == 0) ? blockLight : blockMid);
+                    g.fillRoundRect(bx + 2, by + 2, cellW - 4, cellH - 4, 5, 5);
+                    g.setColor(blockDark);
+                    g.setStroke(new BasicStroke(1.5f));
+                    g.drawRoundRect(bx + 2, by + 2, cellW - 4, cellH - 4, 5, 5);
+                }
+            }
+
+            // Amber cargo tie-down straps anchoring pallet to flatbed deck
+            g.setColor(strapAmber);
+            g.fillRect(px + 34, stackY - 4, 8, stackH + palletH + 8);
+            g.fillRect(px + palletW - 42, stackY - 4, 8, stackH + palletH + 8);
+        }
+
+        // High-contrast bulk NORM cargo placard centered across the palletized load
+        int placardX = deckX + 168;
+        int placardY = stackY + 42;
+        int placardW = 326;
+        int placardH = 82;
+        g.setColor(new Color(254, 249, 195));
+        g.fillRoundRect(placardX, placardY, placardW, placardH, 8, 8);
+        g.setColor(new Color(180, 83, 9));
+        g.setStroke(new BasicStroke(3f));
+        g.drawRoundRect(placardX, placardY, placardW, placardH, 8, 8);
+        g.setColor(new Color(15, 23, 42));
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 44));
+        g.drawString(cargoLabel, placardX + 34, placardY + 56);
+
+        // Rear flatbed license plate
+        drawLicensePlatePlacard(g, deckX + 256, deckY + 2, licensePlate);
+
+        // 5 Rotating Wheel & Tire Assemblies
+        double wheelAngleRad = -(frame * 0.42);
+        int[] axleCentersX = {
+                noseX + 52,
+                noseX + 164,
+                noseX + 240,
+                deckX + deckW - 180,
+                deckX + deckW - 96
+        };
+        for (int cx : axleCentersX) {
+            drawRotatingWheel(g, cx, wheelY + wheelRadius, wheelRadius, wheelAngleRad);
+        }
+    }
+
+    /**
+     * Draws a compact blue/silver passenger sedan with license plate {@code MED42}
+     * (unmistakably shorter and lower than commercial trucks) for clean passes and
+     * benign {@code Tc-99m} medical-patient gamma passes.
+     */
+    private static void drawMovingPassengerSedan(
+            Graphics2D g,
+            int noseX,
+            int frame,
+            String licensePlate,
+            Color bodyColor,
+            Color trimColor
+    ) {
+        final int roadContactY = 590;
+        final int wheelRadius = 32;
+        final int wheelCenterY = roadContactY - wheelRadius;
+        final int carW = 420;
+        final int bodyBottomY = 556;
+        final int beltY = 446;
+        final int roofY = 368;
+
+        // Ground shadow beneath sedan
+        g.setColor(new Color(15, 23, 42, 95));
+        g.fillRoundRect(noseX + 10, roadContactY - 12, carW - 20, 22, 16, 16);
+
+        // Lower metallic-blue sedan silhouette (facing left, driving right -> left)
+        Polygon bodyPoly = new Polygon(
+                new int[]{
+                        noseX + 6,
+                        noseX + 22,
+                        noseX + 108,
+                        noseX + 162,
+                        noseX + 308,
+                        noseX + 358,
+                        noseX + carW - 8,
+                        noseX + carW,
+                        noseX + carW - 6,
+                        noseX + 6
+                },
+                new int[]{
+                        bodyBottomY - 12,
+                        468,
+                        beltY,
+                        roofY,
+                        roofY,
+                        beltY,
+                        458,
+                        bodyBottomY - 18,
+                        bodyBottomY,
+                        bodyBottomY
+                },
+                10);
+        g.setColor(bodyColor);
+        g.fillPolygon(bodyPoly);
+
+        // Silver upper roof & beltline accent trim for distinct blue/silver two-tone appearance
+        Polygon roofAccent = new Polygon(
+                new int[]{noseX + 114, noseX + 164, noseX + 306, noseX + 352, noseX + 340, noseX + 300, noseX + 170, noseX + 126},
+                new int[]{beltY + 2, roofY, roofY, beltY + 2, beltY + 2, roofY + 10, roofY + 10, beltY + 2},
+                8);
+        g.setColor(trimColor);
+        g.fillPolygon(roofAccent);
+        g.fillRect(noseX + 18, beltY + 46, carW - 36, 10);
+
+        g.setColor(new Color(30, 58, 138));
+        g.setStroke(new BasicStroke(2.5f));
+        g.drawPolygon(bodyPoly);
+
+        // Tinted front + rear cabin windows & B-pillar
+        Polygon frontWin = new Polygon(
+                new int[]{noseX + 128, noseX + 170, noseX + 234, noseX + 234},
+                new int[]{beltY - 2, roofY + 14, roofY + 14, beltY - 2},
+                4);
+        Polygon rearWin = new Polygon(
+                new int[]{noseX + 244, noseX + 244, noseX + 298, noseX + 336},
+                new int[]{beltY - 2, roofY + 14, roofY + 14, beltY - 2},
+                4);
+        g.setColor(new Color(30, 41, 59));
+        g.fillPolygon(frontWin);
+        g.fillPolygon(rearWin);
+        g.setColor(new Color(148, 163, 184, 120));
+        g.drawLine(noseX + 148, beltY - 8, noseX + 182, roofY + 20);
+
+        // Door seam, silver handles, side mirror, bright headlight & red taillight
+        g.setColor(new Color(30, 58, 138));
+        g.drawLine(noseX + 239, beltY, noseX + 239, bodyBottomY - 6);
+        g.setColor(trimColor);
+        g.fillRoundRect(noseX + 206, beltY + 22, 22, 6, 3, 3);
+        g.fillRoundRect(noseX + 296, beltY + 22, 22, 6, 3, 3);
+        g.setColor(bodyColor.darker());
+        g.fillRoundRect(noseX + 132, beltY - 10, 18, 12, 4, 4); // Side mirror
+
+        // Headlight (left nose) & taillight (right tail)
+        g.setColor(new Color(254, 249, 195));
+        g.fillRoundRect(noseX + 10, 474, 24, 16, 5, 5);
+        g.setColor(new Color(220, 38, 38));
+        g.fillRoundRect(noseX + carW - 26, 468, 20, 18, 4, 4);
+
+        // High-contrast license plate placard (MED42) cleanly visible on sedan body
+        drawLicensePlatePlacard(g, noseX + 146, beltY + 42, licensePlate);
+
+        // 2 Rotating Sedan Wheels with alloy rims
+        double wheelAngleRad = -(frame * 0.52);
+        drawRotatingWheel(g, noseX + 86, wheelCenterY, wheelRadius, wheelAngleRad);
+        drawRotatingWheel(g, noseX + carW - 92, wheelCenterY, wheelRadius, wheelAngleRad);
+    }
+
     private static void drawLicensePlatePlacard(Graphics2D g, int x, int y, String plateText) {
         int pw = 148;
         int ph = 44;
@@ -964,6 +1393,8 @@ public final class SandboxRtspCameraStreamer implements Closeable {
                 Path clipToPlay = switch (requested) {
                     case MODE_EXTENDED_TRANSIT -> clips.extendedMp4;
                     case MODE_NORMAL_TRANSIT -> clips.transitMp4;
+                    case MODE_BULK_NORM_TRANSIT -> clips.bulkNormMp4;
+                    case MODE_PASSENGER_CAR_TRANSIT -> clips.passengerCarMp4;
                     default -> clips.idleMp4;
                 };
                 boolean interruptibleIdle = (requested == MODE_NONE);

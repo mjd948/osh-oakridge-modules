@@ -419,6 +419,31 @@ public class FileSystemStoreTest extends AbstractBucketStoreTest {
         }
     }
 
+    @Test
+    public void testHlsPlaylistMimeTypesReturnRfc8216Mpegurl() throws Exception {
+        bucketStore.createBucket(TEST_BUCKET);
+        byte[] playlistBytes = "#EXTM3U\n#EXT-X-VERSION:6\n".getBytes(StandardCharsets.UTF_8);
+
+        for (String key : List.of(
+                "streams/cam-01/master.m3u8",
+                "streams/cam-01/live.m3u8",
+                "streams/cam-01/low.m3u8",
+                "streams/cam-01/LOW.M3U8")) {
+            bucketStore.putObject(TEST_BUCKET, key, new ByteArrayInputStream(playlistBytes), Collections.emptyMap());
+            assertEquals("Expected RFC 8216 MIME type for " + key,
+                    "application/vnd.apple.mpegurl",
+                    bucketStore.getObjectMimeType(TEST_BUCKET, key));
+        }
+
+        String createdKey = bucketStore.createObject(
+                TEST_BUCKET,
+                new ByteArrayInputStream(playlistBytes),
+                Map.of("Content-Type", "application/vnd.apple.mpegurl"));
+        assertTrue("Expected .m3u8 extension for application/vnd.apple.mpegurl, got " + createdKey,
+                createdKey.endsWith(".m3u8"));
+        assertEquals("application/vnd.apple.mpegurl", bucketStore.getObjectMimeType(TEST_BUCKET, createdKey));
+    }
+
     private String readObject(String key) throws Exception {
         try (InputStream in = bucketStore.getObject(TEST_BUCKET, key)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

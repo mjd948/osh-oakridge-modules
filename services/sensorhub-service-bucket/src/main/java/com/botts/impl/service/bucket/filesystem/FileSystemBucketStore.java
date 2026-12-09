@@ -36,6 +36,7 @@ public class FileSystemBucketStore implements IBucketStore {
             Map.entry("image/png", ".png"),
             Map.entry("image/gif", ".gif"),
             Map.entry("video/mp4", ".mp4"),
+            Map.entry("application/vnd.apple.mpegurl", ".m3u8"),
             Map.entry("application/pdf", ".pdf"),
             Map.entry("text/plain", ".txt"),
             Map.entry("text/csv", ".csv"),
@@ -482,6 +483,8 @@ public class FileSystemBucketStore implements IBucketStore {
             String lowerKey = key.toLowerCase(Locale.ROOT);
             if (lowerKey.endsWith(".xlsx"))
                 return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            if (lowerKey.endsWith(".m3u8"))
+                return "application/vnd.apple.mpegurl";
 
             String mimeType = Files.probeContentType(path);
             if (mimeType != null)

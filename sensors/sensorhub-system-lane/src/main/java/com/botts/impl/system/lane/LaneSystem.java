@@ -856,17 +856,32 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                     .withUniqueIDs(sysUID)
                     .includeMembers(true)
                     .build();
+            var dsFilter = new DataStreamFilter.Builder()
+                    .withSystems(sysFilter)
+                    .build();
 
-            // Delete old observations
-            obsDatabase.getObservationStore().removeEntries(new ObsFilter.Builder()
-                    .withDataStreams()
-                    .withSystems(sysFilter)
-                    .done()
-                    .build());
+            java.util.Set<org.sensorhub.api.common.BigId> dsIds;
+            try (var keys = obsDatabase.getDataStreamStore().selectKeys(dsFilter)) {
+                dsIds = keys
+                        .map(org.sensorhub.api.resource.ResourceKey::getInternalID)
+                        .collect(java.util.stream.Collectors.toSet());
+            }
+
+            // Delete old observations first (by explicit datastream IDs when resolved so no
+            // orphaned rows survive datastream removal and trigger null-schema reads)
+            if (!dsIds.isEmpty()) {
+                obsDatabase.getObservationStore().removeEntries(new ObsFilter.Builder()
+                        .withDataStreams(dsIds)
+                        .build());
+            } else {
+                obsDatabase.getObservationStore().removeEntries(new ObsFilter.Builder()
+                        .withDataStreams()
+                        .withSystems(sysFilter)
+                        .done()
+                        .build());
+            }
             // Delete old data streams
-            obsDatabase.getDataStreamStore().removeEntries(new DataStreamFilter.Builder()
-                    .withSystems(sysFilter)
-                    .build());
+            obsDatabase.getDataStreamStore().removeEntries(dsFilter);
 
             // Delete old systems
             obsDatabase.getSystemDescStore().removeEntries(sysFilter);

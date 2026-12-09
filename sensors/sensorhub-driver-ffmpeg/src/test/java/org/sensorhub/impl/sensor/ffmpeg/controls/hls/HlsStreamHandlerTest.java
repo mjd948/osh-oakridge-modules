@@ -530,6 +530,98 @@ public class HlsStreamHandlerTest {
         assertEquals("Must not wait again once substream is no longer pending", 1, awaitCalls.get());
     }
 
+    @Test
+    public void servesRfc8216MpegurlMimeTypeForAllHlsPlaylistsEvenWhenStoreReportsOctetStream() throws Exception {
+        TestStore store = new TestStore();
+        store.exists = true;
+        store.mimeType = "application/octet-stream";
+        TestBucketService service = service(store);
+        TestableHlsStreamHandler handler = new TestableHlsStreamHandler(service, "videos");
+        service.shutdown();
+
+        String masterKey = "streams/camera/master.m3u8";
+        handler.addControl(masterKey, null, now -> "#EXTM3U\n#EXT-X-VERSION:6\n");
+
+        // 1. Dynamic master.m3u8
+        java.util.Map<String, String> masterHeaders = new java.util.HashMap<>();
+        handler.doGet(context("videos", masterKey, headerCapturingResponse(masterHeaders)));
+        assertEquals(HlsStreamHandler.HLS_PLAYLIST_MIME_TYPE, masterHeaders.get("Content-Type"));
+        assertEquals("no-store", masterHeaders.get("Cache-Control"));
+
+        // 2. Disk-backed live.m3u8
+        java.util.Map<String, String> liveHeaders = new java.util.HashMap<>();
+        store.data = new CloseTrackingInputStream("#EXTM3U\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        handler.doGet(context("videos", "streams/camera/live.m3u8", headerCapturingResponse(liveHeaders)));
+        assertEquals("live.m3u8 must return RFC 8216 MIME type, never application/octet-stream",
+                HlsStreamHandler.HLS_PLAYLIST_MIME_TYPE, liveHeaders.get("Content-Type"));
+        assertEquals("no-store", liveHeaders.get("Cache-Control"));
+
+        // 3. Disk-backed low.m3u8
+        java.util.Map<String, String> lowHeaders = new java.util.HashMap<>();
+        store.data = new CloseTrackingInputStream("#EXTM3U\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        handler.doGet(context("videos", "streams/camera/low.m3u8", headerCapturingResponse(lowHeaders)));
+        assertEquals("low.m3u8 must return RFC 8216 MIME type, never application/octet-stream",
+                HlsStreamHandler.HLS_PLAYLIST_MIME_TYPE, lowHeaders.get("Content-Type"));
+        assertEquals("no-store", lowHeaders.get("Cache-Control"));
+
+        // 4. Static master.m3u8 fallback (not dynamically rendered)
+        java.util.Map<String, String> staticMasterHeaders = new java.util.HashMap<>();
+        store.data = new CloseTrackingInputStream("#EXTM3U\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        handler.doGet(context("videos", "streams/other/master.m3u8", headerCapturingResponse(staticMasterHeaders)));
+        assertEquals(HlsStreamHandler.HLS_PLAYLIST_MIME_TYPE, staticMasterHeaders.get("Content-Type"));
+        assertEquals("no-store", staticMasterHeaders.get("Cache-Control"));
+
+        // 5. Non-playlist .ts segment continues delegating MIME lookup to the bucket store
+        java.util.Map<String, String> segmentHeaders = new java.util.HashMap<>();
+        store.data = new CloseTrackingInputStream(new byte[]{0x47, 0x40, 0x00, 0x10});
+        handler.doGet(context("videos", "streams/camera/low0.ts", headerCapturingResponse(segmentHeaders)));
+        assertEquals("application/octet-stream", segmentHeaders.get("Content-Type"));
+        assertEquals("no-store", segmentHeaders.get("Cache-Control"));
+    }
+
+    @Test
+    public void servesRfc8216MpegurlMimeTypeThroughRealFileSystemBucketStore() throws Exception {
+        java.nio.file.Path tempRoot = java.nio.file.Files.createTempDirectory("hls-mime-test-");
+        try {
+            com.botts.impl.service.bucket.filesystem.FileSystemBucketStore fsStore =
+                    new com.botts.impl.service.bucket.filesystem.FileSystemBucketStore(tempRoot);
+            fsStore.createBucket("videos");
+            byte[] mediaPlaylist = "#EXTM3U\n#EXT-X-VERSION:6\n#EXTINF:4.0,\nseg0.ts\n"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            fsStore.putObject("videos", "streams/cam-5mp/live.m3u8",
+                    new ByteArrayInputStream(mediaPlaylist), Collections.emptyMap());
+            fsStore.putObject("videos", "streams/cam-5mp/low.m3u8",
+                    new ByteArrayInputStream(mediaPlaylist), Collections.emptyMap());
+
+            TestBucketService service = new TestBucketService(fsStore);
+            services.add(service);
+            TestableHlsStreamHandler handler = new TestableHlsStreamHandler(service, "videos");
+            service.shutdown();
+            handler.addControl("streams/cam-5mp/master.m3u8", null, now -> "#EXTM3U\n#EXT-X-VERSION:6\n");
+
+            for (String key : List.of(
+                    "streams/cam-5mp/master.m3u8",
+                    "streams/cam-5mp/live.m3u8",
+                    "streams/cam-5mp/low.m3u8")) {
+                java.util.Map<String, String> headers = new java.util.HashMap<>();
+                handler.doGet(context("videos", key, headerCapturingResponse(headers)));
+                assertEquals("Expected RFC 8216 Content-Type for " + key,
+                        HlsStreamHandler.HLS_PLAYLIST_MIME_TYPE, headers.get("Content-Type"));
+                assertEquals("no-store", headers.get("Cache-Control"));
+            }
+        } finally {
+            try (var walk = java.nio.file.Files.walk(tempRoot)) {
+                walk.sorted(java.util.Comparator.reverseOrder())
+                        .forEach(p -> {
+                            try {
+                                java.nio.file.Files.deleteIfExists(p);
+                            } catch (IOException ignored) {
+                            }
+                        });
+            }
+        }
+    }
+
     private TestBucketService service(TestStore store) {
         TestBucketService service = new TestBucketService(store.proxy());
         services.add(service);
@@ -748,6 +840,7 @@ public class HlsStreamHandlerTest {
     private static final class TestStore implements InvocationHandler {
         private volatile boolean exists;
         private volatile CloseTrackingInputStream data;
+        private volatile String mimeType = "application/vnd.apple.mpegurl";
 
         private IBucketStore proxy() {
             return (IBucketStore) Proxy.newProxyInstance(
@@ -763,7 +856,7 @@ public class HlsStreamHandlerTest {
                 case "getObjectSize":
                     return data != null ? (long) data.available() : 1L;
                 case "getObjectMimeType":
-                    return "application/vnd.apple.mpegurl";
+                    return mimeType;
                 case "getObject":
                     return data;
                 default:

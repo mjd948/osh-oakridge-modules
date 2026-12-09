@@ -14,18 +14,25 @@ import org.slf4j.Logger;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Authenticated HTTP servlet mounted at {@code /sensorhub/oscar/extensions/*}.
  *
  * <ul>
- *   <li>Read-only active basemap metadata ({@code GET /maps/active}) and PMTiles byte-range
- *       streaming ({@code GET|HEAD /maps/tiles/<file.pmtiles>}) are accessible to all
+ *   <li>Read-only active basemap metadata ({@code GET /maps/active}), PMTiles byte-range
+ *       streaming ({@code GET|HEAD /maps/tiles/<file.pmtiles>}), and Organization SOP
+ *       triage playbooks ({@code GET /sop}, {@code GET /sop/template}) are accessible to all
  *       authenticated OSCAR users ({@code admin}, {@code operator}, {@code viewer}).</li>
  *   <li>All status, template, export, upload, activation, and reset-to-default operations
  *       require an authenticated {@code admin} role plus same-origin / {@code X-Requested-With}
@@ -36,6 +43,11 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
 
     public static final String ENDPOINT_WILDCARD = "/oscar/extensions/*";
     public static final String PUBLIC_SERVLET_PREFIX = "/sensorhub/oscar/extensions";
+    private static final int MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+    private static final Pattern MULTIPART_BOUNDARY_PATTERN =
+            Pattern.compile("(?i)boundary=(?:\"([^\"]+)\"|([^;\\s]+))");
+    private static final Pattern CONTENT_DISPOSITION_FILENAME_PATTERN =
+            Pattern.compile("(?i)filename=\"([^\"]+)\"|filename=([^;\\s]+)");
     private static final Gson GSON = new GsonBuilder()
             .disableHtmlEscaping()
             .registerTypeAdapter(
@@ -155,6 +167,23 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
             return;
         }
 
+        // Authenticated viewer/operator/admin Organization SOP read & template endpoints
+        if ("/sop".equals(sub)) {
+            if (!requireAuthenticatedUser(req, resp)) {
+                return;
+            }
+            sendJson(resp, HttpServletResponse.SC_OK, manager.getActiveSopPack());
+            return;
+        }
+        if ("/sop/template".equals(sub)) {
+            if (!requireAuthenticatedUser(req, resp)) {
+                return;
+            }
+            sendDownload(resp, "application/json;charset=utf-8", "oscar-sop-pack-template.json",
+                    manager.buildSopPackTemplateJson().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
         // All remaining GET endpoints require Administrator role
         if (!requireAdminUser(req, resp)) {
             return;
@@ -195,6 +224,11 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
         if ("/templates/diagnostics-pack.json".equals(sub)) {
             sendDownload(resp, "application/json;charset=utf-8", "oscar-diagnostics-pack-template.json",
                     manager.buildDiagnosticsPackTemplateJson().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/templates/sop-pack.json".equals(sub)) {
+            sendDownload(resp, "application/json;charset=utf-8", "oscar-sop-pack-template.json",
+                    manager.buildSopPackTemplateJson().getBytes(StandardCharsets.UTF_8));
             return;
         }
 
@@ -346,6 +380,23 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported diagnostics action: " + action);
                     }
                 }
+                case "/sop", "/sop/upload" -> {
+                    UploadedSopPayload sopUpload = readSopUploadPayload(req);
+                    Map<String, Object> activeSop = manager.uploadSopPack(sopUpload.fileName(), sopUpload.bytes());
+                    sendJson(resp, HttpServletResponse.SC_OK, activeSop);
+                }
+                case "/sop/reset" -> {
+                    sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+                }
+                case "/sop/action" -> {
+                    JsonObject body = readJsonBody(req);
+                    String action = getString(body, "action");
+                    if ("reset".equals(action)) {
+                        sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+                    } else {
+                        sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported SOP action: " + action);
+                    }
+                }
                 case "/eml/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadEmlPlugin(fn, req.getInputStream());
@@ -438,11 +489,172 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
         } catch (IllegalArgumentException iae) {
             logger.warn("Invalid runtime extension request on {}: {}", sub, iae.getMessage());
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, iae.getMessage());
+        } catch (IllegalStateException ise) {
+            logger.warn("Runtime extension state rejected request on {}: {}", sub, ise.getMessage());
+            sendJsonError(resp, HttpServletResponse.SC_CONFLICT, ise.getMessage());
         } catch (Exception e) {
             logger.error("Runtime extension operation failed on {}: {}", sub, e.getMessage(), e);
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST,
                     e.getMessage() != null ? e.getMessage() : "Extension validation failed");
         }
+    }
+
+    @Override
+    protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String sub = normalizeSubpath(req);
+        if ("/sop".equals(sub)) {
+            if (!requireAdminUser(req, resp) || !requireCsrfHeader(req, resp)) {
+                return;
+            }
+            try {
+                sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+            } catch (SecurityException se) {
+                logger.warn("Security policy rejected SOP reset on DELETE /sop: {}", se.getMessage());
+                sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
+            } catch (IllegalStateException ise) {
+                logger.warn("SOP reset rejected on DELETE /sop: {}", ise.getMessage());
+                sendJsonError(resp, HttpServletResponse.SC_CONFLICT, ise.getMessage());
+            } catch (Exception e) {
+                logger.error("Failed resetting Organization SOP pack on DELETE /sop: {}", e.getMessage(), e);
+                sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                        e.getMessage() != null ? e.getMessage() : "Unable to reset Organization SOP pack");
+            }
+            return;
+        }
+        sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown runtime extensions DELETE endpoint: " + sub);
+    }
+
+    private record UploadedSopPayload(String fileName, byte[] bytes) {}
+
+    private static UploadedSopPayload readSopUploadPayload(HttpServletRequest req) throws IOException {
+        String contentType = req.getContentType();
+        if (contentType == null || contentType.isBlank()) {
+            contentType = req.getHeader("Content-Type");
+        }
+        String fallbackName = optionalFileName(req, "organization-sop.json");
+
+        if (contentType != null && contentType.toLowerCase(Locale.ROOT).contains("multipart/form-data")) {
+            Matcher bm = MULTIPART_BOUNDARY_PATTERN.matcher(contentType);
+            if (!bm.find()) {
+                throw new IllegalArgumentException("Missing multipart/form-data boundary parameter");
+            }
+            String boundary = bm.group(1) != null ? bm.group(1) : bm.group(2);
+            if (boundary == null || boundary.isBlank()) {
+                throw new IllegalArgumentException("Invalid empty multipart/form-data boundary");
+            }
+            byte[] rawBody = readBoundedBytes(req, SopPackManager.MAX_SOP_BYTES + MULTIPART_OVERHEAD_BYTES);
+            return extractMultipartSopFile(rawBody, boundary, fallbackName);
+        }
+
+        byte[] rawJson = readBoundedBytes(req, SopPackManager.MAX_SOP_BYTES);
+        return new UploadedSopPayload(fallbackName, rawJson);
+    }
+
+    private static UploadedSopPayload extractMultipartSopFile(
+            byte[] rawBody,
+            String boundary,
+            String fallbackName
+    ) {
+        String rawLatin1 = new String(rawBody, StandardCharsets.ISO_8859_1);
+        String delimiter = "--" + boundary;
+        int pos = rawLatin1.indexOf(delimiter);
+        if (pos < 0) {
+            throw new IllegalArgumentException("Malformed multipart/form-data payload (boundary not found)");
+        }
+
+        UploadedSopPayload fallbackJsonCandidate = null;
+        while (pos >= 0) {
+            int partStart = pos + delimiter.length();
+            if (partStart + 2 <= rawLatin1.length() && rawLatin1.startsWith("--", partStart)) {
+                break; // Closing boundary
+            }
+            if (rawLatin1.startsWith("\r\n", partStart)) {
+                partStart += 2;
+            } else if (partStart < rawLatin1.length() && rawLatin1.charAt(partStart) == '\n') {
+                partStart += 1;
+            }
+
+            int nextBoundary = rawLatin1.indexOf(delimiter, partStart);
+            if (nextBoundary < 0) {
+                break;
+            }
+            int partEnd = nextBoundary;
+            if (partEnd >= 2 && rawLatin1.charAt(partEnd - 2) == '\r' && rawLatin1.charAt(partEnd - 1) == '\n') {
+                partEnd -= 2;
+            } else if (partEnd >= 1 && rawLatin1.charAt(partEnd - 1) == '\n') {
+                partEnd -= 1;
+            }
+
+            int headerSplit = rawLatin1.indexOf("\r\n\r\n", partStart);
+            int headerSepLen = 4;
+            if (headerSplit < 0 || headerSplit >= partEnd) {
+                headerSplit = rawLatin1.indexOf("\n\n", partStart);
+                headerSepLen = 2;
+            }
+            if (headerSplit >= partStart && headerSplit + headerSepLen <= partEnd) {
+                String headersBlock = rawLatin1.substring(partStart, headerSplit);
+                int bodyStart = headerSplit + headerSepLen;
+                byte[] partBytes = Arrays.copyOfRange(rawBody, bodyStart, partEnd);
+
+                Matcher fnMatcher = CONTENT_DISPOSITION_FILENAME_PATTERN.matcher(headersBlock);
+                if (fnMatcher.find()) {
+                    String fn = fnMatcher.group(1) != null ? fnMatcher.group(1) : fnMatcher.group(2);
+                    String resolvedName = (fn != null && !fn.isBlank()) ? fn.trim() : fallbackName;
+                    return new UploadedSopPayload(resolvedName, partBytes);
+                }
+                if (fallbackJsonCandidate == null && partBytes.length > 0) {
+                    String trimmed = new String(partBytes, StandardCharsets.UTF_8).trim();
+                    if (trimmed.startsWith("{")) {
+                        fallbackJsonCandidate = new UploadedSopPayload(fallbackName, partBytes);
+                    }
+                }
+            }
+            pos = nextBoundary;
+        }
+
+        if (fallbackJsonCandidate != null) {
+            return fallbackJsonCandidate;
+        }
+        throw new IllegalArgumentException("Multipart SOP upload did not contain a JSON file part");
+    }
+
+    private static byte[] readBoundedBytes(HttpServletRequest req, int maxBytes) throws IOException {
+        long declaredLen = -1L;
+        try {
+            declaredLen = req.getContentLengthLong();
+        } catch (RuntimeException ignored) {
+            // Proxy stubs may leave getContentLengthLong unimplemented
+        }
+        if (declaredLen > maxBytes) {
+            throw new OscarServletSecurity.PayloadTooLargeException(maxBytes);
+        }
+        InputStream in = req.getInputStream();
+        if (in == null) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 8192));
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            total += n;
+            if (total > maxBytes) {
+                throw new OscarServletSecurity.PayloadTooLargeException(maxBytes);
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static String optionalFileName(HttpServletRequest req, String fallback) {
+        String fn = req.getParameter("filename");
+        if (fn == null || fn.isBlank()) {
+            fn = req.getParameter("fileName");
+        }
+        if (fn == null || fn.isBlank()) {
+            fn = req.getHeader("X-File-Name");
+        }
+        return (fn != null && !fn.isBlank()) ? fn.trim() : fallback;
     }
 
     private boolean requireAuthenticatedUser(HttpServletRequest req, HttpServletResponse resp) throws IOException {

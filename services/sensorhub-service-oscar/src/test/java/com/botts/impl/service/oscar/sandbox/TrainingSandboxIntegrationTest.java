@@ -9,6 +9,7 @@ import com.botts.impl.service.oscar.eml.EmlPluginHandler;
 import com.botts.impl.service.oscar.extensions.PmTilesHeader;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
 import com.botts.impl.service.oscar.spreadsheet.SpreadsheetParser;
+import com.botts.impl.service.oscar.update.SystemUpdateHostBridge;
 import com.botts.impl.service.oscar.uff.UffSeekableSource;
 import com.botts.impl.service.oscar.uff.UffZipReader;
 import com.botts.impl.service.oscar.uff.WcoUffModels;
@@ -81,8 +82,12 @@ public class TrainingSandboxIntegrationTest {
     @After
     public void cleanup() throws Exception {
         System.clearProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
+        System.clearProperty(TrainingSandboxEnvironment.PROP_ACADEMY_MODE);
+        System.clearProperty(TrainingSandboxEnvironment.PROP_ACADEMY_OWNER);
         System.clearProperty(TrainingSandboxManager.PROP_WORK_DIR);
         System.clearProperty(SandboxHostControlBridge.PROP_CONTROL_DIR);
+        System.clearProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION);
+        System.clearProperty("oscar.version");
         System.clearProperty("oscar.sandbox.rapiscanPort1");
         System.clearProperty("oscar.sandbox.rapiscanPort2");
         System.clearProperty("oscar.sandbox.webRelayPort1");
@@ -690,6 +695,320 @@ public class TrainingSandboxIntegrationTest {
             System.clearProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
             System.clearProperty(SandboxHostControlBridge.PROP_CONTROL_DIR);
         }
+    }
+
+    @Test
+    public void cameraStreamerRendersAndEncodesThreeVisuallyDistinctVehicleProfiles() throws Exception {
+        tempRoot = Files.createTempDirectory("oscar-sandbox-vehicles-test-");
+
+        // 1. Verify scenario-to-vehicle-profile synchronization
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("gamma_alarm"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("neutron_alarm"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("extended_9998"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("extended_occupancy"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario(null));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.BULK_CARGO_NORM,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("norm_9999"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.BULK_CARGO_NORM,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("norm_eml"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.PASSENGER_CAR,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("clean_pass"));
+        assertEquals(SandboxRtspCameraStreamer.VehicleProfile.PASSENGER_CAR,
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario("medical_alarm"));
+
+        // 2. Render mid-portal frames for all 3 profiles at 1280x720 and assert strong visual distinctness
+        java.awt.image.BufferedImage truckFrame = SandboxRtspCameraStreamer.renderPortalSceneFrame(
+                36, 75,
+                TrainingSandboxEnvironment.CONTAINER_1, TrainingSandboxEnvironment.PLATE_1,
+                "DEMOLANE01 · NORTH GATE",
+                SandboxRtspCameraStreamer.LANE1_CONTAINER_COLOR, SandboxRtspCameraStreamer.LANE1_CAB_COLOR,
+                SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK, 1, false);
+        java.awt.image.BufferedImage bulkFrame = SandboxRtspCameraStreamer.renderPortalSceneFrame(
+                36, 75,
+                SandboxRtspCameraStreamer.NORM_CARGO_LABEL, TrainingSandboxEnvironment.PLATE_1,
+                "DEMOLANE01 · NORTH GATE",
+                SandboxRtspCameraStreamer.BULK_NORM_BLOCK_COLOR, SandboxRtspCameraStreamer.BULK_NORM_CAB_COLOR,
+                SandboxRtspCameraStreamer.VehicleProfile.BULK_CARGO_NORM, 3, false);
+        java.awt.image.BufferedImage carFrame = SandboxRtspCameraStreamer.renderPortalSceneFrame(
+                30, 60,
+                "", SandboxRtspCameraStreamer.PASSENGER_CAR_PLATE,
+                "DEMOLANE01 · NORTH GATE",
+                SandboxRtspCameraStreamer.PASSENGER_CAR_BODY_COLOR, SandboxRtspCameraStreamer.PASSENGER_CAR_TRIM_COLOR,
+                SandboxRtspCameraStreamer.VehicleProfile.PASSENGER_CAR, 4, false);
+
+        assertEquals(SandboxRtspCameraStreamer.WIDTH, truckFrame.getWidth());
+        assertEquals(SandboxRtspCameraStreamer.HEIGHT, truckFrame.getHeight());
+        assertEquals(SandboxRtspCameraStreamer.WIDTH, bulkFrame.getWidth());
+        assertEquals(SandboxRtspCameraStreamer.HEIGHT, bulkFrame.getHeight());
+        assertEquals(SandboxRtspCameraStreamer.WIDTH, carFrame.getWidth());
+        assertEquals(SandboxRtspCameraStreamer.HEIGHT, carFrame.getHeight());
+
+        double diffTruckVsBulk = fractionDifferingPixels(truckFrame, bulkFrame);
+        double diffTruckVsCar = fractionDifferingPixels(truckFrame, carFrame);
+        double diffBulkVsCar = fractionDifferingPixels(bulkFrame, carFrame);
+        assertTrue("Expected CONTAINER_TRUCK and BULK_CARGO_NORM to differ visually (>=15%), got " + diffTruckVsBulk,
+                diffTruckVsBulk >= 0.15);
+        assertTrue("Expected CONTAINER_TRUCK and PASSENGER_CAR to differ visually (>=18%), got " + diffTruckVsCar,
+                diffTruckVsCar >= 0.18);
+        assertTrue("Expected BULK_CARGO_NORM and PASSENGER_CAR to differ visually (>=15%), got " + diffBulkVsCar,
+                diffBulkVsCar >= 0.15);
+
+        // 3. Encode MP4 clips for BULK_CARGO_NORM and PASSENGER_CAR via in-process JNI H.264 encoder
+        Path bulkMp4 = tempRoot.resolve("bulk-norm-test.mp4");
+        Path carMp4 = tempRoot.resolve("passenger-car-test.mp4");
+        SandboxRtspCameraStreamer.encodeSyntheticVehicleMp4(
+                bulkMp4, SandboxRtspCameraStreamer.VehicleProfile.BULK_CARGO_NORM,
+                SandboxRtspCameraStreamer.NORM_CARGO_LABEL, TrainingSandboxEnvironment.PLATE_1,
+                "DEMOLANE01 · NORTH GATE", SandboxRtspCameraStreamer.BULK_NORM_BLOCK_COLOR);
+        SandboxRtspCameraStreamer.encodeSyntheticVehicleMp4(
+                carMp4, SandboxRtspCameraStreamer.VehicleProfile.PASSENGER_CAR,
+                "", SandboxRtspCameraStreamer.PASSENGER_CAR_PLATE,
+                "DEMOLANE01 · NORTH GATE", SandboxRtspCameraStreamer.PASSENGER_CAR_BODY_COLOR);
+
+        assertTrue(Files.isRegularFile(bulkMp4) && Files.size(bulkMp4) > 20_000L);
+        assertTrue(Files.isRegularFile(carMp4) && Files.size(carMp4) > 16_000L);
+    }
+
+    @Test
+    public void medicalAlarmSopVerificationAndPdfDynamicVersionBackticksAndOwnerFallback() throws Exception {
+        tempRoot = Files.createTempDirectory("oscar-sandbox-v439-test-");
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        System.setProperty(TrainingSandboxManager.PROP_WORK_DIR, tempRoot.resolve("work").toString());
+        System.setProperty("oscar.sandbox.rapiscanPort1", "0");
+        System.setProperty("oscar.sandbox.rapiscanPort2", "0");
+        System.setProperty("oscar.sandbox.webRelayPort1", "0");
+        System.setProperty("oscar.sandbox.webRelayPort2", "0");
+        System.setProperty("oscar.sandbox.rs350Port", "0");
+        System.setProperty("oscar.sandbox.skipRtsp", "true");
+        System.setProperty("oscar.sandbox.skipAutoStage", "true");
+
+        ISensorHub hub = buildMockHub(Map.of(
+                "admin", List.of("admin"),
+                "operator1", List.of("operator")
+        ));
+        var logger = LoggerFactory.getLogger(TrainingSandboxIntegrationTest.class);
+        OSCARServiceConfig cfg = new OSCARServiceConfig();
+        cfg.nodeId = "sandbox-v439-node";
+        RuntimeExtensionsManager extMgr = new RuntimeExtensionsManager(
+                hub,
+                cfg,
+                new EmlPluginHandler(hub, logger, cfg, tempRoot.resolve("eml")),
+                logger,
+                tempRoot.resolve("ext"),
+                tempRoot.resolve("maps"),
+                () -> {});
+
+        try (TrainingSandboxManager manager = new TrainingSandboxManager(hub, null, extMgr, logger)) {
+            manager.start();
+            TrainingSandboxServlet servlet = new TrainingSandboxServlet(hub, manager, logger);
+
+            // 1. Sample SOP asset is listed, downloadable, and toggles verification.sopPackActive
+            assertTrue(SandboxSampleAssets.listAvailableSamples().stream()
+                    .anyMatch(s -> SandboxSampleAssets.FILE_SAMPLE_SOP.equals(s.get("fileName"))));
+            MockResp sopSampleResp = invoke(servlet, "GET", "/samples/" + SandboxSampleAssets.FILE_SAMPLE_SOP, "operator1", Map.of(), null);
+            assertEquals(200, sopSampleResp.status);
+
+            assertEquals(Boolean.FALSE, manager.buildVerificationSnapshot().get("sopPackActive"));
+            extMgr.uploadSopPack(SandboxSampleAssets.FILE_SAMPLE_SOP, sopSampleResp.body.toByteArray());
+            assertEquals(Boolean.TRUE, manager.buildVerificationSnapshot().get("sopPackActive"));
+            extMgr.resetSopPack();
+            assertEquals(Boolean.FALSE, manager.buildVerificationSnapshot().get("sopPackActive"));
+
+            // 2. medical_alarm scenario injects PASSENGER_CAR visual, emits GA+GX (no NA), and stays INVESTIGATE for Code 3
+            try (Socket client = new Socket("127.0.0.1", manager.getRapiscanPort1())) {
+                client.setSoTimeout(5_000);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+                for (int i = 0; i < 6; i++) {
+                    reader.readLine();
+                }
+
+                MockResp medResp = invoke(
+                        servlet, "POST", "/inject", "operator1",
+                        Map.of("X-Requested-With", "XMLHttpRequest"),
+                        "{\"scenario\":\"medical_alarm\",\"laneSlot\":1}".getBytes(StandardCharsets.UTF_8));
+                assertEquals(200, medResp.status);
+                JsonObject medJson = JsonParser.parseString(medResp.bodyString()).getAsJsonObject();
+                assertEquals("PASSENGER_CAR", medJson.get("vehicleProfile").getAsString());
+
+                List<String> lines = new ArrayList<>();
+                long deadline = System.currentTimeMillis() + 6_000L;
+                while (System.currentTimeMillis() < deadline) {
+                    String line = reader.readLine();
+                    if (line == null) {
+                        break;
+                    }
+                    lines.add(line);
+                    if (line.startsWith("GX,")) {
+                        break;
+                    }
+                }
+                assertTrue("Expected gamma alarm slices for medical_alarm", lines.stream().anyMatch(l -> l.startsWith("GA,")));
+                assertFalse("Expected zero neutron alarm slices for medical_alarm", lines.stream().anyMatch(l -> l.startsWith("NA,")));
+                assertTrue("Expected GX end marker for medical_alarm", lines.stream().anyMatch(l -> l.startsWith("GX,")));
+
+                SandboxEmlTrainingAlgorithm eml = new SandboxEmlTrainingAlgorithm();
+                EmlEvaluationResult eval = eml.evaluate(new EmlLaneParameters("DemoLane01", 1, true, 4.8, 5, 1), lines);
+                assertNotNull(eval);
+                assertFalse("medical_alarm must stay in operator queue (INVESTIGATE) for Code 3 practice",
+                        eval.isAutoReleaseNonThreat());
+            }
+
+            // 3. PDF completion record uses dynamic live OSCAR version (never hardcoded 4.0.0),
+            // strips raw Markdown backticks, and fills academyOwner / authenticated username when blank or default
+            System.clearProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION);
+            System.clearProperty("oscar.version");
+            String resolvedDefaultVersion = TrainingSandboxManager.resolveLiveOscarVersion();
+            assertNotNull(resolvedDefaultVersion);
+            assertFalse(resolvedDefaultVersion.isBlank());
+            assertNotEquals("4.0.0", resolvedDefaultVersion);
+            String envVer = System.getenv("OSCAR_VERSION");
+            if ((envVer == null || envVer.isBlank() || "local".equalsIgnoreCase(envVer.trim()))
+                    && !Files.isRegularFile(java.nio.file.Paths.get("/opt/oscar/changelog.md"))
+                    && !Files.isRegularFile(java.nio.file.Paths.get("changelog.md"))) {
+                assertEquals("4.3.9", resolvedDefaultVersion);
+            }
+
+            System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "v4.4.2");
+            System.setProperty(TrainingSandboxEnvironment.PROP_ACADEMY_MODE, "true");
+            System.setProperty(TrainingSandboxEnvironment.PROP_ACADEMY_OWNER, "academy.jane");
+            String backtickCertBody = """
+                    {
+                      "traineeName": "OSCAR Trainee",
+                      "completedLabs": [
+                        {"trackId": "operator", "labId": "`op-2`", "title": "Inject `norm_eml` & Verify `Code 9999` on `/event-log`", "status": "verified"}
+                      ]
+                    }
+                    """;
+            MockResp ownerCertResp = invoke(
+                    servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    backtickCertBody.getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, ownerCertResp.status);
+            try (PDDocument doc = Loader.loadPDF(ownerCertResp.body.toByteArray())) {
+                String text = new PDFTextStripper().getText(doc);
+                assertTrue("Expected dynamic version 4.4.2 in PDF header, got:\n" + text,
+                        text.contains("OSCAR 4.4.2 Hands-On Training Completion Record"));
+                assertFalse("Must never contain hardcoded 4.0.0 header",
+                        text.contains("OSCAR 4.0.0 Hands-On Training Completion Record"));
+                assertTrue("Expected Academy owner pre-filled on PDF", text.contains("academy.jane"));
+                assertTrue("Expected stripped lab title text", text.contains("Inject norm_eml"));
+                assertFalse("Expected zero raw Markdown backticks in PDF text", text.contains("`"));
+            }
+
+            // 4. Without Academy owner, blank traineeName falls back to authenticated user ("operator1")
+            System.clearProperty(TrainingSandboxEnvironment.PROP_ACADEMY_MODE);
+            System.clearProperty(TrainingSandboxEnvironment.PROP_ACADEMY_OWNER);
+            MockResp authFallbackCert = invoke(
+                    servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"traineeName\":\"\",\"completedLabs\":[]}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, authFallbackCert.status);
+            try (PDDocument doc = Loader.loadPDF(authFallbackCert.body.toByteArray())) {
+                String text = new PDFTextStripper().getText(doc);
+                assertTrue("Expected authenticated user fallback on PDF", text.contains("operator1"));
+            }
+
+            // 5. Filtered 22-lab completion list (e.g., op-5 Cargo UFF hidden by org trainingFlow) uses
+            //    exact visible lab count denominator ("20 / 22", never hardcoded "23") with zero backticks
+            StringBuilder filtered22 = new StringBuilder("{\"traineeName\":\"Port Trainee\",\"completedLabs\":[");
+            for (int i = 1; i <= 22; i++) {
+                if (i > 1) filtered22.append(',');
+                String status = (i <= 20) ? "verified" : "pending";
+                filtered22.append("{\"trackId\":\"operator\",\"labId\":\"lab-").append(i)
+                        .append("\",\"title\":\"Module `").append(i).append("` Verification\",\"status\":\"")
+                        .append(status).append("\"}");
+            }
+            filtered22.append("]}");
+            MockResp filteredCertResp = invoke(
+                    servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    filtered22.toString().getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, filteredCertResp.status);
+            try (PDDocument doc = Loader.loadPDF(filteredCertResp.body.toByteArray())) {
+                String text = new PDFTextStripper().getText(doc);
+                assertTrue("Expected visible denominator '20 / 22' in PDF, got:\n" + text,
+                        text.contains("20 / 22"));
+                assertFalse("PDF must never hardcode '/ 23' when 22 visible labs were submitted",
+                        text.contains("/ 23"));
+                assertFalse("Expected zero Markdown backticks in filtered 22-lab PDF", text.contains("`"));
+            }
+        }
+    }
+
+    @Test
+    public void rapiscanQuiesceAndResetSilentlyCancelsActiveOccupancyWithoutTrailingGx() throws Exception {
+        var logger = LoggerFactory.getLogger(TrainingSandboxIntegrationTest.class);
+        try (SandboxRapiscanLoopbackServer server = new SandboxRapiscanLoopbackServer(0, "lane1-quiesce", logger)) {
+            server.start();
+            try (Socket client = new Socket("127.0.0.1", server.getListeningPort())) {
+                client.setSoTimeout(700);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+                for (int i = 0; i < 6; i++) {
+                    reader.readLine();
+                }
+
+                // Start a long extended_occupancy (65s) and wait for the first GS slice
+                server.injectScenarioAsync("extended_9998");
+                boolean sawGs = false;
+                long waitGsDeadline = System.currentTimeMillis() + 3_000L;
+                while (System.currentTimeMillis() < waitGsDeadline) {
+                    String line = reader.readLine();
+                    if (line != null && line.startsWith("GS,")) {
+                        sawGs = true;
+                        break;
+                    }
+                }
+                assertTrue("Expected extended_9998 occupancy to start streaming GS slices", sawGs);
+
+                // Quiesce silently (as stageTrack does before removing lanes) — must abort without emitting GX
+                server.quiesceAndResetSilently();
+                assertFalse("Expected busyOccupancy cleared after quiesceAndResetSilently", server.isBusyOccupancy());
+                assertFalse("Expected fault/tamper cleared after quiesceAndResetSilently", server.hasActiveFaultOrTamper());
+
+                List<String> postQuiesceLines = new ArrayList<>();
+                long drainDeadline = System.currentTimeMillis() + 500L;
+                while (System.currentTimeMillis() < drainDeadline) {
+                    try {
+                        String line = reader.readLine();
+                        if (line == null) {
+                            break;
+                        }
+                        postQuiesceLines.add(line);
+                    } catch (java.net.SocketTimeoutException ignored) {
+                        break;
+                    }
+                }
+                assertFalse("quiesceAndResetSilently must NOT emit a trailing GX completion record during teardown: " + postQuiesceLines,
+                        postQuiesceLines.stream().anyMatch(l -> l.startsWith("GX,")));
+            }
+        }
+    }
+
+    private static double fractionDifferingPixels(java.awt.image.BufferedImage a, java.awt.image.BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        int step = 4;
+        long total = 0;
+        long diff = 0;
+        for (int y = 44; y < h; y += step) { // skip top telemetry bar
+            for (int x = 0; x < w; x += step) {
+                total++;
+                int rgbA = a.getRGB(x, y);
+                int rgbB = b.getRGB(x, y);
+                int dr = Math.abs(((rgbA >> 16) & 0xFF) - ((rgbB >> 16) & 0xFF));
+                int dg = Math.abs(((rgbA >> 8) & 0xFF) - ((rgbB >> 8) & 0xFF));
+                int db = Math.abs((rgbA & 0xFF) - (rgbB & 0xFF));
+                if (dr + dg + db > 24) {
+                    diff++;
+                }
+            }
+        }
+        return total == 0 ? 0.0 : (double) diff / (double) total;
     }
 
     private static String readSingleStxEtxFrame(InputStream in) throws IOException {

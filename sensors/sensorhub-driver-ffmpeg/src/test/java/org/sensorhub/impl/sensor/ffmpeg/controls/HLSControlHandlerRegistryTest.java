@@ -240,6 +240,101 @@ public class HLSControlHandlerRegistryTest {
     }
 
     @Test
+    public void appliesResolutionAwareBandwidthFloorAndKeepsHighStrictlyAboveLow() {
+        // 1. Pixel-area floor tiers
+        assertEquals(3_000_000L, HLSControl.highBandwidthFloorBps(3072, 1728));
+        assertEquals(3_000_000L, HLSControl.highBandwidthFloorBps(2560, 1440));
+        assertEquals(2_000_000L, HLSControl.highBandwidthFloorBps(1920, 1080));
+        assertEquals(1_200_000L, HLSControl.highBandwidthFloorBps(1280, 720));
+        assertEquals(0L, HLSControl.highBandwidthFloorBps(640, 480));
+        assertEquals(0L, HLSControl.highBandwidthFloorBps(0, 0));
+        assertEquals(0L, HLSControl.highBandwidthFloorBps(-1920, 1080));
+
+        // 2. Slow-GOP 5 MP (3072x1728) cold start reporting artificially low 650,736 bps -> floored to 3,000,000 bps
+        String fiveMpColdStart = HLSControl.formatMasterPlaylist(
+                650_736L, 3072, 1728,
+                true, 168_000L, 640, 352);
+        assertTrue(fiveMpColdStart.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=3072x1728,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(fiveMpColdStart.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=168000,RESOLUTION=640x352,NAME=\"Low\"\nlow.m3u8\n"));
+
+        // 5 MP with unknown bitrate (0) also gets 3,000,000 bps floor (above 2,500,000 default)
+        String fiveMpUnknownBitrate = HLSControl.renderMasterPlaylistState(
+                true, false, true,
+                0L, 3072, 1728, 0L, 640, 352);
+        assertNotNull(fiveMpUnknownBitrate);
+        assertTrue(fiveMpUnknownBitrate.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=3072x1728,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(fiveMpUnknownBitrate.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=450000,RESOLUTION=640x352,NAME=\"Low\"\nlow.m3u8\n"));
+
+        // 3. 1080p (1920x1080) and 720p (1280x720) with low early sample (650,000 bps) respect floors
+        String hd1080Cold = HLSControl.formatMasterPlaylist(
+                650_000L, 1920, 1080,
+                true, 320_000L, 640, 360);
+        assertTrue(hd1080Cold.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(hd1080Cold.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=320000,RESOLUTION=640x360,NAME=\"Low\"\nlow.m3u8\n"));
+
+        String hd720Cold = HLSControl.formatMasterPlaylist(
+                650_000L, 1280, 720,
+                true, 280_000L, 640, 360);
+        assertTrue(hd720Cold.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(hd720Cold.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=280000,RESOLUTION=640x360,NAME=\"Low\"\nlow.m3u8\n"));
+
+        // 4. Higher observed measured bitrates (e.g. 4,500,000 bps) pass through unchanged
+        String fiveMpMeasuredHigh = HLSControl.formatMasterPlaylist(
+                4_500_000L, 3072, 1728,
+                true, 350_000L, 640, 352);
+        assertTrue(fiveMpMeasuredHigh.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=3072x1728,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(fiveMpMeasuredHigh.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=350000,RESOLUTION=640x352,NAME=\"Low\"\nlow.m3u8\n"));
+
+        String hd1080MeasuredHigh = HLSControl.formatMasterPlaylist(
+                4_500_000L, 1920, 1080,
+                true, 350_000L, 640, 360);
+        assertTrue(hd1080MeasuredHigh.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,NAME=\"High\"\nlive.m3u8\n"));
+
+        // 5. Sub-720p (640x480) stays unaffected when High > Low or single-variant
+        String vgaDual = HLSControl.formatMasterPlaylist(
+                650_000L, 640, 480,
+                true, 300_000L, 320, 240);
+        assertTrue(vgaDual.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=650000,RESOLUTION=640x480,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(vgaDual.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x240,NAME=\"Low\"\nlow.m3u8\n"));
+
+        String vgaSingle = HLSControl.formatMasterPlaylist(
+                300_000L, 640, 480,
+                false, 0L, 0, 0);
+        assertTrue(vgaSingle.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x480,NAME=\"High\"\nlive.m3u8\n"));
+
+        // 6. Strict ABR ordering: High BANDWIDTH is always strictly greater than Low BANDWIDTH
+        String vgaBelowLow = HLSControl.formatMasterPlaylist(
+                350_000L, 640, 480,
+                true, 450_000L, 320, 240);
+        assertTrue(vgaBelowLow.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=550000,RESOLUTION=640x480,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(vgaBelowLow.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=450000,RESOLUTION=320x240,NAME=\"Low\"\nlow.m3u8\n"));
+
+        String hd720BelowBurstyLow = HLSControl.formatMasterPlaylist(
+                650_000L, 1280, 720,
+                true, 1_500_000L, 640, 360);
+        assertTrue(hd720BelowBurstyLow.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=1280x720,NAME=\"High\"\nlive.m3u8\n"));
+        assertTrue(hd720BelowBurstyLow.contains(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=640x360,NAME=\"Low\"\nlow.m3u8\n"));
+    }
+
+    @Test
     public void awaitSubstreamPlaylistReadyWaitsForSlowGopAndAbortsImmediatelyOnFailureOrInterrupt() throws Exception {
         assertEquals(6_500L, HLSControl.SUBSTREAM_PLAYLIST_WAIT_MS);
 

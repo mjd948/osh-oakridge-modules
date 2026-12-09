@@ -10,6 +10,7 @@ import com.botts.impl.service.oscar.OSCARServiceModule;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
 import com.botts.impl.service.oscar.reports.helpers.PdfDocumentBuilder;
 import com.botts.impl.service.oscar.reports.helpers.TableGenerator;
+import com.botts.impl.service.oscar.update.SystemUpdateHostBridge;
 import com.botts.impl.service.oscar.vehicle.VehicleIncidentAggregator;
 import com.botts.impl.system.lane.AdjudicationControl;
 import com.botts.impl.system.lane.LaneSystem;
@@ -46,9 +47,11 @@ import org.sensorhub.impl.utils.rad.model.OccupancyExtended;
 import org.slf4j.Logger;
 
 import java.awt.Color;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -73,6 +76,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -92,8 +96,11 @@ public final class TrainingSandboxManager implements Closeable {
     public static final String TRACK_ADMINISTRATOR = "administrator";
     public static final int MAX_PRESENCE_ENTRIES = 128;
     public static final int MAX_PRESENCE_PARTICIPANTS = 8;
+    static final String FALLBACK_OSCAR_VERSION = "4.3.9";
 
     private static final Pattern PRESENCE_TAB_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
+    private static final Pattern CHANGELOG_HEADING_PATTERN = Pattern.compile(
+            "^##\\s+([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\\b");
     private static final Map<String, Object> INACTIVE_SANDBOX_STATUS = Map.of("sandboxMode", Boolean.FALSE);
 
     public record CompletedLabRecord(String trackId, String labId, String labTitle, String status) {}
@@ -321,6 +328,7 @@ public final class TrainingSandboxManager implements Closeable {
         endpoints.put("containerId1", TrainingSandboxEnvironment.CONTAINER_1);
         endpoints.put("containerId2", TrainingSandboxEnvironment.CONTAINER_2);
         endpoints.put("plate1", TrainingSandboxEnvironment.PLATE_1);
+        endpoints.put("platePassenger", SandboxRtspCameraStreamer.PASSENGER_CAR_PLATE);
         endpoints.put("webRelayHost", "127.0.0.1");
         endpoints.put("webRelayPort1", getWebRelayPort1());
         endpoints.put("webRelayPort2", getWebRelayPort2());
@@ -574,14 +582,20 @@ public final class TrainingSandboxManager implements Closeable {
         boolean isFaultOnly = "fault_gamma_high".equals(normScenario)
                 || "fault_tamper".equals(normScenario)
                 || "clear_faults".equals(normScenario);
+        SandboxRtspCameraStreamer.VehicleProfile vehicleProfile =
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario(normScenario);
+        boolean extendedHold = "extended_occupancy".equals(normScenario) || "extended_9998".equals(normScenario);
         if (!isFaultOnly && cameraStreamer != null && !target.isBusyOccupancy()) {
-            cameraStreamer.triggerLaneTransit(slot, "extended_occupancy".equals(normScenario));
+            cameraStreamer.triggerLaneTransit(slot, vehicleProfile, extendedHold);
         }
         String message = target.injectScenarioAsync(scenario);
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("ok", true);
         res.put("scenario", scenario);
         res.put("laneSlot", slot);
+        if (!isFaultOnly) {
+            res.put("vehicleProfile", vehicleProfile.name());
+        }
         res.put("message", message);
         return res;
     }
@@ -655,11 +669,13 @@ public final class TrainingSandboxManager implements Closeable {
             activeTrack = track;
             stageStatusMessage = "Staging " + track + " environment...";
             try {
+                // Quiesce loopback Rapiscan servers silently BEFORE tearing down lanes so no
+                // trailing GX or delayed clear_faults TCP frames race with datastream deletion.
                 if (rapiscan1 != null) {
-                    rapiscan1.injectScenarioAsync("clear_faults");
+                    rapiscan1.quiesceAndResetSilently();
                 }
                 if (rapiscan2 != null) {
-                    rapiscan2.injectScenarioAsync("clear_faults");
+                    rapiscan2.quiesceAndResetSilently();
                 }
 
                 switch (track) {
@@ -757,13 +773,45 @@ public final class TrainingSandboxManager implements Closeable {
             return;
         }
         var reg = hub.getModuleRegistry();
-        Collection<LaneSystem> existing = new ArrayList<>(reg.getLoadedModules(LaneSystem.class));
-        for (LaneSystem lane : existing) {
+        Map<String, LaneSystem> byId = new LinkedHashMap<>();
+        Collection<LaneSystem> loadedLanes = reg.getLoadedModules(LaneSystem.class);
+        if (loadedLanes != null) {
+            for (LaneSystem lane : loadedLanes) {
+                if (lane != null && lane.getLocalID() != null) {
+                    byId.put(lane.getLocalID(), lane);
+                }
+            }
+        }
+        Collection<MobileDetectorSystem> loadedMobiles = reg.getLoadedModules(MobileDetectorSystem.class);
+        if (loadedMobiles != null) {
+            for (MobileDetectorSystem mobile : loadedMobiles) {
+                if (mobile != null && mobile.getLocalID() != null) {
+                    byId.putIfAbsent(mobile.getLocalID(), mobile);
+                }
+            }
+        }
+
+        // Phase 1: Stop every lane first so all TCP/RTSP/EventBus producers halt cleanly
+        // before any database observations or datastreams are removed.
+        for (Map.Entry<String, LaneSystem> entry : byId.entrySet()) {
+            LaneSystem lane = entry.getValue();
             try {
-                String id = lane.getLocalID();
-                reg.destroyModule(id);
+                if (lane.isStarted()) {
+                    reg.stopModule(entry.getKey());
+                    lane.waitForState(ModuleEvent.ModuleState.STOPPED, 5_000L);
+                }
             } catch (Exception e) {
-                log.debug("Failed removing sandbox lane {}: {}", lane.getName(), e.getMessage());
+                log.warn("Failed stopping sandbox lane {} before teardown: {}", lane.getName(), e.getMessage());
+            }
+        }
+
+        // Phase 2: Destroy each stopped lane cleanly.
+        for (Map.Entry<String, LaneSystem> entry : byId.entrySet()) {
+            LaneSystem lane = entry.getValue();
+            try {
+                reg.destroyModule(entry.getKey());
+            } catch (Exception e) {
+                log.warn("Failed removing sandbox lane {}: {}", lane.getName(), e.getMessage());
             }
         }
     }
@@ -870,8 +918,8 @@ public final class TrainingSandboxManager implements Closeable {
 
             int secondBase = countTotalOccupancies();
             if (cameraStreamer != null) {
-                cameraStreamer.triggerLaneTransit(1, false);
-                cameraStreamer.triggerLaneTransit(2, false);
+                cameraStreamer.triggerLaneTransit(1, SandboxRtspCameraStreamer.VehicleProfile.BULK_CARGO_NORM, false);
+                cameraStreamer.triggerLaneTransit(2, SandboxRtspCameraStreamer.VehicleProfile.CONTAINER_TRUCK, false);
             }
             rapiscan1.injectScenarioAsync("norm_eml");
             if (rapiscan2 != null) {
@@ -1254,6 +1302,7 @@ public final class TrainingSandboxManager implements Closeable {
 
         boolean offlineMapActive = false;
         boolean policyPackActive = false;
+        boolean sopPackActive = false;
         boolean uffEnabled = false;
         int uffIndexedCount = 0;
         if (extensionsManager != null) {
@@ -1265,6 +1314,10 @@ public final class TrainingSandboxManager implements Closeable {
             try {
                 Map<String, Object> polInfo = extensionsManager.getPolicyPackManager().getStatus(List.of());
                 policyPackActive = Boolean.TRUE.equals(polInfo.get("customActive"));
+            } catch (Exception ignored) {
+            }
+            try {
+                sopPackActive = extensionsManager.getSopPackManager().isCustomActive();
             } catch (Exception ignored) {
             }
             try {
@@ -1300,6 +1353,7 @@ public final class TrainingSandboxManager implements Closeable {
         v.put("generatedReportCount", generatedReports);
         v.put("offlineMapActive", offlineMapActive);
         v.put("policyPackActive", policyPackActive);
+        v.put("sopPackActive", sopPackActive);
         v.put("cargoUffEnabled", uffEnabled);
         v.put("cargoUffIndexedCount", uffIndexedCount);
         v.put("webRelayConfiguredCount", webRelayConfigured);
@@ -1319,10 +1373,28 @@ public final class TrainingSandboxManager implements Closeable {
             String traineeName,
             List<CompletedLabRecord> completedLabs
     ) throws IOException {
-        String safeTrainee = (traineeName == null || traineeName.isBlank())
-                ? "OSCAR Trainee"
-                : traineeName.trim();
-        List<CompletedLabRecord> rows = completedLabs == null ? List.of() : completedLabs;
+        return renderCompletionCertificatePdf(traineeName, null, completedLabs);
+    }
+
+    /**
+     * Generates a crisp 1-page vector PDF Training Completion Checklist with live OSCAR
+     * version resolution, Academy owner / authenticated-user trainee name fallback, and
+     * clean Markdown backtick stripping on all lab titles.
+     */
+    public byte[] renderCompletionCertificatePdf(
+            String traineeName,
+            String authenticatedUser,
+            List<CompletedLabRecord> completedLabs
+    ) throws IOException {
+        String safeTrainee = resolveTraineeName(traineeName, authenticatedUser).replace("`", "").trim();
+        if (safeTrainee.isEmpty()) {
+            safeTrainee = "OSCAR Trainee";
+        }
+        String liveVersion = resolveLiveOscarVersion();
+        String recordTitle = "OSCAR " + liveVersion + " Hands-On Training Completion Record";
+        List<CompletedLabRecord> rows = completedLabs == null
+                ? List.of()
+                : completedLabs.stream().filter(Objects::nonNull).toList();
         String nodeId = (oscarModule != null && oscarModule.getConfiguration() != null
                 && oscarModule.getConfiguration().nodeId != null)
                 ? oscarModule.getConfiguration().nodeId
@@ -1330,13 +1402,13 @@ public final class TrainingSandboxManager implements Closeable {
 
         ByteArrayOutputStream out = new ByteArrayOutputStream(32_768);
         try (PdfDocumentBuilder pdf = new PdfDocumentBuilder(
-                "OSCAR Hands-On Training Completion Record",
+                recordTitle,
                 nodeId,
                 PdfDocumentBuilder.Orientation.PORTRAIT)) {
 
             Instant now = Instant.now();
             pdf.drawReportBanner(new PdfDocumentBuilder.HeaderMetadata(
-                    "OSCAR 4.0.0 Hands-On Training Completion Record",
+                    recordTitle,
                     nodeId,
                     "Trainee: " + safeTrainee,
                     TrainingSandboxEnvironment.WATERMARK_TEXT + "  |  Zero Production Database / Parquet Impact",
@@ -1346,13 +1418,14 @@ public final class TrainingSandboxManager implements Closeable {
 
             Map<String, Object> snap = buildVerificationSnapshot();
             long verifiedLabs = rows.stream()
-                    .filter(r -> r != null && "verified".equalsIgnoreCase(r.status()))
+                    .filter(r -> "verified".equalsIgnoreCase(r.status()))
                     .count();
+            int visibleLabCount = Math.max(rows.size(), 1);
 
             pdf.drawKpiCards(List.of(
                     new PdfDocumentBuilder.KpiCard(
                             "Verified Labs",
-                            verifiedLabs + " / " + Math.max(rows.size(), 1),
+                            verifiedLabs + " / " + visibleLabCount,
                             "Hands-On Academy Modules",
                             PdfDocumentBuilder.ACCENT_GREEN),
                     new PdfDocumentBuilder.KpiCard(
@@ -1387,14 +1460,13 @@ public final class TrainingSandboxManager implements Closeable {
                         "COMPLETED"));
             } else {
                 for (CompletedLabRecord r : rows) {
-                    if (r == null) {
-                        continue;
-                    }
                     tableRows.add(List.of(
-                            r.trackId() != null ? r.trackId() : "-",
-                            r.labId() != null ? r.labId() : "-",
-                            r.labTitle() != null ? r.labTitle() : "-",
-                            r.status() != null ? r.status().toUpperCase(Locale.ROOT) : "COMPLETED"));
+                            sanitizePdfLabText(r.trackId()),
+                            sanitizePdfLabText(r.labId()),
+                            sanitizePdfLabText(r.labTitle()),
+                            r.status() != null && !r.status().isBlank()
+                                    ? sanitizePdfLabText(r.status()).toUpperCase(Locale.ROOT)
+                                    : "COMPLETED"));
                 }
             }
 
@@ -1412,6 +1484,101 @@ public final class TrainingSandboxManager implements Closeable {
             pdf.finishAndSave(out);
         }
         return out.toByteArray();
+    }
+
+    /**
+     * Resolves the live OSCAR version for Training Completion Record PDF headers from
+     * system properties, {@code OSCAR_VERSION}, changelog headings, or package metadata,
+     * falling back to {@value #FALLBACK_OSCAR_VERSION} only when unset.
+     */
+    static String resolveLiveOscarVersion() {
+        String propCurrent = cleanVersionCandidate(System.getProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION));
+        if (propCurrent != null) {
+            return propCurrent;
+        }
+        String propVer = cleanVersionCandidate(System.getProperty("oscar.version"));
+        if (propVer != null) {
+            return propVer;
+        }
+        String envVer = cleanVersionCandidate(System.getenv("OSCAR_VERSION"));
+        if (envVer != null) {
+            return envVer;
+        }
+        for (String candidate : new String[]{"/opt/oscar/changelog.md", "changelog.md"}) {
+            Path p = Paths.get(candidate);
+            if (Files.isRegularFile(p)) {
+                try (BufferedReader br = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        Matcher m = CHANGELOG_HEADING_PATTERN.matcher(line.trim());
+                        if (m.find()) {
+                            String found = cleanVersionCandidate(m.group(1));
+                            if (found != null) {
+                                return found;
+                            }
+                        }
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        Package pkg = TrainingSandboxManager.class.getPackage();
+        if (pkg != null) {
+            String implVer = cleanVersionCandidate(pkg.getImplementationVersion());
+            if (implVer != null) {
+                return implVer;
+            }
+        }
+        return FALLBACK_OSCAR_VERSION;
+    }
+
+    private static String cleanVersionCandidate(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > 1
+                && (trimmed.charAt(0) == 'v' || trimmed.charAt(0) == 'V')
+                && Character.isDigit(trimmed.charAt(1))) {
+            trimmed = trimmed.substring(1);
+        }
+        if (trimmed.isEmpty() || "local".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    static String resolveTraineeName(String requestedTraineeName, String authenticatedUser) {
+        String trimmed = requestedTraineeName == null ? "" : requestedTraineeName.trim();
+        if (!trimmed.isEmpty() && !"OSCAR Trainee".equalsIgnoreCase(trimmed)) {
+            return trimmed;
+        }
+        String academyOwner = TrainingSandboxEnvironment.getAcademyOwner();
+        if (academyOwner != null && !academyOwner.isBlank()) {
+            return academyOwner.trim();
+        }
+        String ownerProp = System.getProperty(TrainingSandboxEnvironment.PROP_ACADEMY_OWNER);
+        if (ownerProp != null && !ownerProp.isBlank()) {
+            String clean = ownerProp.trim();
+            return clean.length() > 128 ? clean.substring(0, 128) : clean;
+        }
+        String ownerEnv = System.getenv(TrainingSandboxEnvironment.ENV_ACADEMY_OWNER);
+        if (ownerEnv != null && !ownerEnv.isBlank()) {
+            String clean = ownerEnv.trim();
+            return clean.length() > 128 ? clean.substring(0, 128) : clean;
+        }
+        if (authenticatedUser != null && !authenticatedUser.isBlank()) {
+            return authenticatedUser.trim();
+        }
+        return "OSCAR Trainee";
+    }
+
+    static String sanitizePdfLabText(String raw) {
+        if (raw == null) {
+            return "-";
+        }
+        String cleaned = raw.replace("`", "").replaceAll("\\s{2,}", " ").trim();
+        return cleaned.isEmpty() ? "-" : cleaned;
     }
 
     private static long extractBridgeExpiresEpochSeconds(JsonObject bridgeStatus) {

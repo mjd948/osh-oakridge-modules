@@ -21,9 +21,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Pure-Java wire-compatible Rapiscan ASCII TCP loopback micro-emulator bound strictly
@@ -39,10 +41,13 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
     public static final Set<String> SUPPORTED_SCENARIOS = Set.of(
             "clean_pass",
             "gamma_alarm",
+            "medical_alarm",
             "neutron_alarm",
             "gamma_neutron_alarm",
             "norm_eml",
+            "norm_9999",
             "extended_occupancy",
+            "extended_9998",
             "fault_gamma_high",
             "fault_tamper",
             "clear_faults"
@@ -55,6 +60,7 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
     private final AtomicInteger occupancySeq = new AtomicInteger(100);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean busyOccupancy = new AtomicBoolean(false);
+    private final AtomicReference<ScheduledFuture<?>> pendingClearConfirm = new AtomicReference<>();
     private volatile boolean cancelOccupancyRequested = false;
     private volatile String activeFaultCode = null; // "GH" or null
     private volatile boolean tamperActive = false;
@@ -150,6 +156,26 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
         return activeFaultCode != null || tamperActive;
     }
 
+    /**
+     * Silently cancels any active fault/tamper state, pending delayed clear confirmations,
+     * and in-flight occupancy pass without broadcasting trailing TCP frames while sandbox
+     * lanes and their datastreams are being torn down during a track switch.
+     */
+    void quiesceAndResetSilently() {
+        this.activeFaultCode = null;
+        this.tamperActive = false;
+        this.cancelOccupancyRequested = true;
+        ScheduledFuture<?> pending = pendingClearConfirm.getAndSet(null);
+        if (pending != null) {
+            pending.cancel(false);
+        }
+        long deadline = System.currentTimeMillis() + 1_200L;
+        while (busyOccupancy.get() && System.currentTimeMillis() < deadline) {
+            sleepQuietly(25L);
+        }
+        this.cancelOccupancyRequested = false;
+    }
+
     private void acceptLoop() {
         while (running.get()) {
             ServerSocket ss = this.serverSocket;
@@ -203,7 +229,7 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
     }
 
     public String injectScenarioAsync(String rawScenario) {
-        String scenario = rawScenario == null ? "" : rawScenario.trim().toLowerCase(Locale.ROOT);
+        String scenario = normalizeScenarioName(rawScenario);
         if (!SUPPORTED_SCENARIOS.contains(scenario)) {
             throw new IllegalArgumentException("Unsupported sandbox scenario: " + rawScenario);
         }
@@ -230,13 +256,17 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                 broadcast("NB,1,0,1,0");
                 ScheduledExecutorService sched = this.tickScheduler;
                 if (sched != null && running.get()) {
-                    sched.schedule(() -> {
-                        if (running.get() && activeFaultCode == null && !tamperActive && !busyOccupancy.get()) {
-                            broadcast("TC");
-                            broadcast("GB,186,190,188,186");
-                            broadcast("NB,1,0,1,0");
-                        }
-                    }, 350L, TimeUnit.MILLISECONDS);
+                    ScheduledFuture<?> prev = pendingClearConfirm.getAndSet(
+                            sched.schedule(() -> {
+                                if (running.get() && activeFaultCode == null && !tamperActive && !busyOccupancy.get()) {
+                                    broadcast("TC");
+                                    broadcast("GB,186,190,188,186");
+                                    broadcast("NB,1,0,1,0");
+                                }
+                            }, 350L, TimeUnit.MILLISECONDS));
+                    if (prev != null) {
+                        prev.cancel(false);
+                    }
                 }
                 return "Cleared faults and tamper state on " + label;
             }
@@ -258,6 +288,18 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
         }
     }
 
+    static String normalizeScenarioName(String rawScenario) {
+        if (rawScenario == null) {
+            return "";
+        }
+        String norm = rawScenario.trim().toLowerCase(Locale.ROOT);
+        return switch (norm) {
+            case "norm_9999" -> "norm_eml";
+            case "extended_9998" -> "extended_occupancy";
+            default -> norm;
+        };
+    }
+
     private void runOccupancyScenario(String scenario, int occNum) {
         try {
             // Ensure fresh background baseline right before entry (~250ms lead-in so RTSP transit aligns at frame 0)
@@ -268,14 +310,41 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
             switch (scenario) {
                 case "clean_pass" -> {
                     broadcast("SP,0.45,11.2,18.0");
-                    for (int i = 0; i < 21 && running.get() && !cancelOccupancyRequested; i++) {
+                    for (int i = 0; i < 18 && running.get() && !cancelOccupancyRequested; i++) {
                         broadcast("GS,37,38,38,37");
                         if (i % 5 == 0) {
                             broadcast("NS,0,1,0,0");
                         }
                         sleepQuietly(195L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
+                }
+                case "medical_alarm" -> {
+                    // Benign Tc-99m medical patient gamma pass in a compact passenger sedan (~3.9s)
+                    // Asymmetric cabin-height gamma spike (zero neutrons) -> stays in operator queue for Code 3 practice
+                    broadcast("SP,0.38,13.5,21.7");
+                    for (int i = 0; i < 4 && running.get() && !cancelOccupancyRequested; i++) {
+                        broadcast("GS,37,38,37,38");
+                        sleepQuietly(190L);
+                    }
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("NS,0,1,0,0");
+                    }
+                    for (int i = 0; i < 8 && running.get() && !cancelOccupancyRequested; i++) {
+                        int driverSide = (i >= 2 && i <= 5) ? 335 : 210;
+                        int passengerSide = (i >= 2 && i <= 5) ? 148 : 96;
+                        broadcast("GA," + driverSide + "," + passengerSide + ",44,41");
+                        sleepQuietly(190L);
+                    }
+                    for (int i = 0; i < 6 && running.get() && !cancelOccupancyRequested; i++) {
+                        broadcast("GS,38,37,38,37");
+                        sleepQuietly(190L);
+                    }
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
                 case "gamma_alarm" -> {
                     // Localized high-intensity point-source spike on detector 1 -> active Gamma Alarm (~4.1s full truck pass)
@@ -284,7 +353,9 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         broadcast("GS,38,39,37,38");
                         sleepQuietly(195L);
                     }
-                    broadcast("NS,1,0,0,1");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("NS,1,0,0,1");
+                    }
                     for (int i = 0; i < 11 && running.get() && !cancelOccupancyRequested; i++) {
                         int peak = (i >= 3 && i <= 7) ? 640 : 280;
                         broadcast("GA," + peak + ",46,43,41");
@@ -294,7 +365,9 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         broadcast("GS,39,38,37,38");
                         sleepQuietly(195L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
                 case "neutron_alarm" -> {
                     broadcast("SP,0.58,7.6,12.2");
@@ -311,7 +384,9 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         broadcast("GS,38,39,38,37");
                         sleepQuietly(195L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
                 case "gamma_neutron_alarm" -> {
                     broadcast("SP,0.61,6.9,11.1");
@@ -330,7 +405,9 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         broadcast("GS,39,38,38,37");
                         sleepQuietly(195L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
                 case "norm_eml" -> {
                     // Spatially uniform 4-panel distributed cargo elevation (e.g. K-40 / granite) -> Code 9999
@@ -339,12 +416,16 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         broadcast("GS,39,40,39,38");
                         sleepQuietly(195L);
                     }
-                    broadcast("NS,0,1,0,0");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("NS,0,1,0,0");
+                    }
                     for (int i = 0; i < 16 && running.get() && !cancelOccupancyRequested; i++) {
                         broadcast("GA,128,132,130,126");
                         sleepQuietly(195L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
                 case "extended_occupancy" -> {
                     // Holds lane occupied beyond sandbox extended-occupancy threshold (default 8s in sandbox)
@@ -363,7 +444,9 @@ public final class SandboxRapiscanLoopbackServer implements Closeable {
                         }
                         sleepQuietly(200L);
                     }
-                    broadcast("GX," + occNum + ",1000");
+                    if (running.get() && !cancelOccupancyRequested) {
+                        broadcast("GX," + occNum + ",1000");
+                    }
                 }
             }
         } catch (Exception e) {

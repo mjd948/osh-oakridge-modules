@@ -192,9 +192,14 @@ public final class TrainingSandboxServlet extends HttpServlet {
                             ? body.get("traineeName").getAsString()
                             : "";
                     List<TrainingSandboxManager.CompletedLabRecord> records = new ArrayList<>();
+                    JsonArray labsArr = null;
                     if (body.has("completedLabs") && body.get("completedLabs").isJsonArray()) {
-                        JsonArray arr = body.getAsJsonArray("completedLabs");
-                        for (JsonElement el : arr) {
+                        labsArr = body.getAsJsonArray("completedLabs");
+                    } else if (body.has("labs") && body.get("labs").isJsonArray()) {
+                        labsArr = body.getAsJsonArray("labs");
+                    }
+                    if (labsArr != null) {
+                        for (JsonElement el : labsArr) {
                             if (el != null && el.isJsonObject()) {
                                 JsonObject o = el.getAsJsonObject();
                                 records.add(new TrainingSandboxManager.CompletedLabRecord(
@@ -205,7 +210,8 @@ public final class TrainingSandboxServlet extends HttpServlet {
                             }
                         }
                     }
-                    byte[] pdfBytes = manager.renderCompletionCertificatePdf(traineeName, records);
+                    String authenticatedUser = OscarServletSecurity.resolveUsername(req);
+                    byte[] pdfBytes = manager.renderCompletionCertificatePdf(traineeName, authenticatedUser, records);
                     resp.setStatus(HttpServletResponse.SC_OK);
                     resp.setContentType("application/pdf");
                     resp.setContentLength(pdfBytes.length);

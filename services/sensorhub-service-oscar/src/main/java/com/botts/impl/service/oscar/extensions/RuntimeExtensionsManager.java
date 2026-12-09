@@ -54,6 +54,7 @@ import java.util.zip.ZipOutputStream;
  *   <li>EML Primary-Scan Alarm Assessment Plugins ({@code eml-plugin/})</li>
  *   <li>Cargo Non-Intrusive Inspection WCO UFF Shares ({@code extensions/uff/})</li>
  *   <li>Predictive Maintenance Assessment Rules &amp; Advisors ({@code extensions/diagnostics/})</li>
+ *   <li>Organization SOP &amp; Triage Playbooks ({@code extensions/sop/})</li>
  * </ul>
  */
 public final class RuntimeExtensionsManager {
@@ -77,6 +78,7 @@ public final class RuntimeExtensionsManager {
     private final PolicyPackManager policyPackManager;
     private final CargoUffManager cargoUffManager;
     private final DiagnosticsExtensionManager diagnosticsExtensionManager;
+    private final SopPackManager sopPackManager;
 
     public RuntimeExtensionsManager(
             ISensorHub hub,
@@ -173,6 +175,10 @@ public final class RuntimeExtensionsManager {
                 this.extensionsRoot.resolve("diagnostics"),
                 logger
         );
+        this.sopPackManager = new SopPackManager(
+                this.extensionsRoot.resolve("sop"),
+                logger
+        );
     }
 
     private static Path resolveDefaultExtensionsRoot() {
@@ -205,6 +211,10 @@ public final class RuntimeExtensionsManager {
 
     public DiagnosticsExtensionManager getDiagnosticsExtensionManager() {
         return diagnosticsExtensionManager;
+    }
+
+    public SopPackManager getSopPackManager() {
+        return sopPackManager;
     }
 
     /**
@@ -252,6 +262,7 @@ public final class RuntimeExtensionsManager {
         policyPackManager.restoreActiveOnStartup();
         cargoUffManager.restoreOnStartup();
         diagnosticsExtensionManager.restoreActiveOnStartup();
+        sopPackManager.restoreActiveOnStartup();
     }
 
     private void restoreOcrOnStartup() {
@@ -312,6 +323,7 @@ public final class RuntimeExtensionsManager {
         root.put("eml", emlStatusToMap(emlSt));
         root.put("uff", cargoUffManager.getAdminStatus());
         root.put("diagnostics", diagnosticsExtensionManager.getStatus());
+        root.put("sop", sopPackManager.getSummaryJson());
         return root;
     }
 
@@ -556,6 +568,47 @@ public final class RuntimeExtensionsManager {
 
     public String exportCurrentDiagnosticsPackJson() {
         return diagnosticsExtensionManager.exportActivePackJson();
+    }
+
+    // --- Organization SOP / Triage Playbook Upload, Template & Reset ---
+
+    public Map<String, Object> getActiveSopPack() {
+        return attachSiteFeatures(sopPackManager.getActiveSop());
+    }
+
+    public Map<String, Object> uploadSopPack(String rawName, byte[] bytes) throws IOException {
+        return attachSiteFeatures(sopPackManager.uploadSop(rawName, bytes));
+    }
+
+    public Map<String, Object> resetSopPack() throws IOException {
+        return attachSiteFeatures(sopPackManager.resetToDefault());
+    }
+
+    public String buildSopPackTemplateJson() {
+        return sopPackManager.getTemplateJson();
+    }
+
+    /**
+     * Returns safe, read-only server feature flags visible to all authenticated OSCAR roles
+     * without leaking SMB share URLs, filesystem paths, usernames, or credentials.
+     */
+    public Map<String, Object> getSafeSiteFeatures() {
+        boolean cargoUffEnabled = false;
+        if (cargoUffManager != null) {
+            try {
+                cargoUffEnabled = Boolean.TRUE.equals(cargoUffManager.getPublicActiveInfo().get("enabled"));
+            } catch (Exception ignored) {
+            }
+        }
+        Map<String, Object> features = new LinkedHashMap<>();
+        features.put("cargoUffEnabled", cargoUffEnabled);
+        return features;
+    }
+
+    private Map<String, Object> attachSiteFeatures(Map<String, Object> activeSop) {
+        Map<String, Object> enriched = new LinkedHashMap<>(activeSop);
+        enriched.put("siteFeatures", getSafeSiteFeatures());
+        return enriched;
     }
 
     // --- EML Upload & Unload ---
