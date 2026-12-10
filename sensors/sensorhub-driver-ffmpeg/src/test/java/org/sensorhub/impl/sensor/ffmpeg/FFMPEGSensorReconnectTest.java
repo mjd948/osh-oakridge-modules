@@ -255,6 +255,122 @@ public class FFMPEGSensorReconnectTest {
         assertConnectionStatus(false);
     }
 
+    @Test
+    public void reconnectUsesBoundedExponentialBackoffUpToCap() {
+        sensor.getConfiguration().connectionConfig.reconnectPeriod = 2_000;
+        sensor.getConfiguration().connectionConfig.reconnectAttempts = -1;
+        sensor.maxReconnectBackoffMs = 60_000L;
+        long[] clockNanos = {0L};
+        sensor.nanoClock = () -> clockNanos[0];
+
+        assertEquals(2_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 0, 60_000L));
+        assertEquals(4_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 1, 60_000L));
+        assertEquals(8_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 2, 60_000L));
+        assertEquals(16_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 3, 60_000L));
+        assertEquals(32_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 4, 60_000L));
+        assertEquals(60_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 5, 60_000L));
+        assertEquals(60_000L, FFMPEGSensor.computeBoundedBackoffDelayMs(2_000L, 30, 60_000L));
+
+        sensor.enableReconnect();
+        sensor.failOpen = true;
+        sensor.attemptStreamReconnect();
+        assertEquals(2_000L, sensor.getLastScheduledReconnectDelayMs());
+        assertEquals(1, sensor.getReconnectBackoffStep());
+    }
+
+    @Test
+    public void flappingCameraPreservesBackoffUntilStableConnectionWindowElapses() throws Exception {
+        initializeWithUnavailableSource();
+        sensor.getConfiguration().connectionConfig.reconnectPeriod = 20;
+        sensor.getConfiguration().connectionConfig.reconnectAttempts = -1;
+        sensor.maxReconnectBackoffMs = 160L;
+        sensor.stableConnectionResetMs = 30_000L;
+        long[] clockNanos = {1_000_000_000L};
+        sensor.nanoClock = () -> clockNanos[0];
+
+        // Connect cleanly at t = 1s
+        sensor.failOpen = false;
+        sensor.doStart();
+        assertConnectionStatus(true);
+
+        // Flap #1 after 5s (< 30s stability window): backoff = 20ms (step 0 -> 1)
+        clockNanos[0] += java.util.concurrent.TimeUnit.SECONDS.toNanos(5L);
+        sensor.scheduleReconnect(new Exception("flap-1"));
+        assertEquals(20L, sensor.getLastScheduledReconnectDelayMs());
+        assertEquals(1, sensor.getReconnectBackoffStep());
+        waitUntilConnected();
+
+        // Flap #2 after 5s (< 30s stability window): backoff MUST double to 40ms (step 1 -> 2)
+        clockNanos[0] += java.util.concurrent.TimeUnit.SECONDS.toNanos(5L);
+        sensor.scheduleReconnect(new Exception("flap-2"));
+        assertEquals(40L, sensor.getLastScheduledReconnectDelayMs());
+        assertEquals(2, sensor.getReconnectBackoffStep());
+        waitUntilConnected();
+
+        // Flap #3 after 5s (< 30s stability window): backoff MUST double to 80ms (step 2 -> 3)
+        clockNanos[0] += java.util.concurrent.TimeUnit.SECONDS.toNanos(5L);
+        sensor.scheduleReconnect(new Exception("flap-3"));
+        assertEquals(80L, sensor.getLastScheduledReconnectDelayMs());
+        assertEquals(3, sensor.getReconnectBackoffStep());
+        waitUntilConnected();
+
+        // Stay connected for 35s (>= 30s stability window), then disconnect: backoff MUST reset to 20ms!
+        clockNanos[0] += java.util.concurrent.TimeUnit.SECONDS.toNanos(35L);
+        sensor.scheduleReconnect(new Exception("post-stable-drop"));
+        assertEquals(20L, sensor.getLastScheduledReconnectDelayMs());
+        assertEquals(1, sensor.getReconnectBackoffStep());
+    }
+
+    private void waitUntilConnected() throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            DataBlock latest = sensor.getOutputs().get(CONNECTION_STATUS_OUTPUT).getLatestRecord();
+            if (latest != null && latest.getBooleanValue(1) && !sensor.isReconnectPending()) {
+                return;
+            }
+            Thread.sleep(10L);
+        }
+        assertConnectionStatus(true);
+        assertFalse("Reconnect task should have completed", sensor.isReconnectPending());
+    }
+
+    @Test
+    public void repeatedReconnectNoticesAreRateLimitedAndReportSuppressedCount() throws Exception {
+        initializeWithUnavailableSource();
+        sensor.getConfiguration().connectionConfig.reconnectPeriod = 15;
+        sensor.getConfiguration().connectionConfig.reconnectAttempts = -1;
+        sensor.maxReconnectBackoffMs = 30L;
+        sensor.reconnectLogMinIntervalMs = 60_000L;
+        long[] clockNanos = {0L};
+        sensor.nanoClock = () -> clockNanos[0];
+
+        sensor.failOpen = true;
+        sensor.doStart();
+
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline && sensor.getReconnectAttemptCount() < 6) {
+            Thread.sleep(10L);
+        }
+
+        assertTrue("Expected at least 6 reconnect attempts", sensor.getReconnectAttemptCount() >= 6);
+        assertEquals("Only the initial burst of 3 notices should be emitted within the rate-limit window",
+                FFMPEGSensor.RECONNECT_LOG_BURST_LIMIT, sensor.getEmittedReconnectNoticeCount());
+        assertTrue("Subsequent reconnect notices must be suppressed",
+                sensor.getSuppressedReconnectNoticeCount() >= 3);
+
+        // Advance synthetic clock beyond reconnectLogMinIntervalMs and observe next notice emitted
+        clockNanos[0] += java.util.concurrent.TimeUnit.SECONDS.toNanos(61L);
+        int attemptsBefore = sensor.getReconnectAttemptCount();
+        long noticeDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < noticeDeadline && sensor.getReconnectAttemptCount() == attemptsBefore) {
+            Thread.sleep(10L);
+        }
+        assertEquals("Notice should resume once rate-limit interval elapses",
+                FFMPEGSensor.RECONNECT_LOG_BURST_LIMIT + 1, sensor.getEmittedReconnectNoticeCount());
+        assertEquals("Suppressed notice counter should reset after summary emission",
+                0, sensor.getSuppressedReconnectNoticeCount());
+    }
+
     private void initializeWithUnavailableSource() throws SensorHubException {
         sensor.failOpen = true;
         sensor.doInit();

@@ -164,21 +164,21 @@ public class RetainedMediaBackendTest {
         MediaSetStore.Identity other = new MediaSetStore.Identity("other", "lane", "camera");
 
         IOException crossSet = assertThrows(IOException.class, () -> store.publishManifest(expected,
-                dummyManifest(expected, other, "clips/camera/source.mp4")));
+                dummyManifest(store, expected, other, "clips/camera/source.mp4")));
         assertTrue(crossSet.getMessage().contains("retained-media set path"));
 
         IOException internalSource = assertThrows(IOException.class,
-                () -> store.publishManifest(expected, dummyManifest(expected, expected,
+                () -> store.publishManifest(expected, dummyManifest(store, expected, expected,
                         store.frameKey(expected, 1))));
         assertTrue(internalSource.getMessage().contains("not a published video"));
 
         IOException traversalSource = assertThrows(IOException.class,
-                () -> store.publishManifest(expected, dummyManifest(expected, expected,
+                () -> store.publishManifest(expected, dummyManifest(store, expected, expected,
                         "clips/camera/../../outside.mp4")));
         assertTrue(traversalSource.getMessage().contains("not confined"));
 
         IOException oversizedSource = assertThrows(IOException.class,
-                () -> store.publishManifest(expected, dummyManifest(expected, expected,
+                () -> store.publishManifest(expected, dummyManifest(store, expected, expected,
                         "x".repeat(4_097))));
         assertTrue(oversizedSource.getMessage().contains("safety limit"));
     }
@@ -1322,7 +1322,8 @@ public class RetainedMediaBackendTest {
         return Path.of(resource.toURI());
     }
 
-    private static MediaManifest dummyManifest(MediaSetStore.Identity identity,
+    private static MediaManifest dummyManifest(MediaSetStore store,
+                                                MediaSetStore.Identity identity,
                                                 MediaSetStore.Identity assetIdentity,
                                                 String sourceKey) {
         String digest = "0".repeat(64);
@@ -1330,10 +1331,7 @@ public class RetainedMediaBackendTest {
         for (MediaManifest.FramePosition position : MediaManifest.FramePosition.values()) {
             int index = position.ordinal() + 1;
             assets.add(new MediaManifest.Asset(position,
-                    "retained-media/v1/events/" + MediaSetStore.encode(assetIdentity.eventId())
-                            + "/lanes/" + MediaSetStore.encode(assetIdentity.laneUid())
-                            + "/cameras/" + MediaSetStore.encode(assetIdentity.cameraUid())
-                            + String.format("/frame-%02d.jpg", index),
+                    store.frameKey(assetIdentity, index),
                     "image/jpeg", digest, 1, 1, 1, position.ordinal(),
                     position.ordinal(), position.ordinal(), MediaManifest.AssetState.PUBLISHED));
         }

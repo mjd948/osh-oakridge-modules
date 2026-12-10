@@ -16,12 +16,16 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -46,6 +50,10 @@ import java.util.zip.ZipFile;
 public final class SystemUpdateHostBridge {
 
     public static final String PROP_CONTROL_DIR = "oscar.update.controlDir";
+    public static final String ENV_CONTROL_DIR = "OSCAR_UPDATE_CONTROL_DIR";
+    public static final String DEFAULT_IPC_ROOT = "/run/oscar-host-ipc";
+    public static final String IPC_CONTROL_SUBDIR = "update-control";
+    public static final String DEFAULT_CONTROL_DIR = "/var/lib/oscar/.moduledata/update-control";
     public static final String PROP_CURRENT_VERSION = "oscar.update.currentVersion";
     public static final long MAX_UPLOAD_BYTES = 2_147_483_648L; // 2 GiB
     public static final double MIN_FREE_DISK_GIB = 4.0;
@@ -73,11 +81,56 @@ public final class SystemUpdateHostBridge {
     }
 
     private static Path resolveDefaultControlDir() {
-        String override = System.getProperty(PROP_CONTROL_DIR);
-        if (override != null && !override.isBlank()) {
-            return Paths.get(override.trim());
+        return resolveControlDir(
+                System.getProperty(PROP_CONTROL_DIR),
+                System.getenv(ENV_CONTROL_DIR),
+                Paths.get(DEFAULT_IPC_ROOT),
+                Paths.get(DEFAULT_CONTROL_DIR));
+    }
+
+    public static Path resolveControlDir(
+            String propOverride,
+            String envOverride,
+            Path ipcRoot,
+            Path legacyFallback) {
+        if (propOverride != null && !propOverride.isBlank()) {
+            return Paths.get(propOverride.trim());
         }
-        return Paths.get("/var/lib/oscar/.moduledata/update-control");
+        if (envOverride != null && !envOverride.isBlank()) {
+            return Paths.get(envOverride.trim());
+        }
+        if (ipcRoot != null) {
+            Path ipcCandidate = ipcRoot.resolve(IPC_CONTROL_SUBDIR);
+            if (Files.isDirectory(ipcRoot, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcRoot)
+                    && Files.isDirectory(ipcCandidate, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcCandidate)) {
+                return ipcCandidate;
+            }
+        }
+        return legacyFallback;
+    }
+
+    private static void writeUtf8Atomically(Path target, String content, String tempSuffix) throws IOException {
+        Path parent = target.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp." + tempSuffix);
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        try {
+            try (FileChannel channel = FileChannel.open(
+                    tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                ByteBuffer buf = ByteBuffer.wrap(bytes);
+                while (buf.hasRemaining()) {
+                    channel.write(buf);
+                }
+                channel.force(true);
+            }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     public Path getControlDir() {
@@ -156,10 +209,8 @@ public final class SystemUpdateHostBridge {
         payload.put("channel", trimmed);
         payload.put("updatedAt", Instant.now().toString());
         payload.put("updatedBy", (username == null || username.isBlank()) ? "admin" : username);
-        Path tmp = controlDir.resolve("channel.json.tmp." + UUID.randomUUID());
         Path target = controlDir.resolve("channel.json");
-        Files.writeString(tmp, GSON.toJson(payload) + "\n", StandardCharsets.UTF_8);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        writeUtf8Atomically(target, GSON.toJson(payload) + "\n", UUID.randomUUID().toString());
         return trimmed;
     }
 
@@ -559,10 +610,8 @@ public final class SystemUpdateHostBridge {
     private JsonObject writeRequestAndAwaitPickup(Map<String, Object> req, String requestId, String targetVersion)
             throws IOException {
         Files.createDirectories(controlDir);
-        Path tmp = controlDir.resolve("request.json.tmp." + requestId);
         Path target = controlDir.resolve("request.json");
-        Files.writeString(tmp, GSON.toJson(req), StandardCharsets.UTF_8);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        writeUtf8Atomically(target, GSON.toJson(req), requestId);
 
         long deadline = System.currentTimeMillis() + 1_600L;
         while (System.currentTimeMillis() < deadline) {

@@ -123,10 +123,18 @@ public final class DailyFileBackupConfirmationCli {
                         if (!snapshotInventory.equals(liveInventory))
                             throw new IOException("Live sealed-segment inventory differs from "
                                     + "verified snapshot for " + laneId + " day " + day);
+                        Path shardedDir = DailyFileJournalStore.shardedPublicationDirectory(
+                                snapshotPublications, day);
+                        Path shardedCsv = shardedDir.resolve(csvName);
+                        Path shardedManifest = shardedDir.resolve(manifestName);
                         Path csv = requireRegularFile(snapshotPublications,
-                                snapshotPublications.resolve(csvName), "snapshot daily CSV");
+                                Files.exists(shardedCsv, LinkOption.NOFOLLOW_LINKS)
+                                        ? shardedCsv : snapshotPublications.resolve(csvName),
+                                "snapshot daily CSV");
                         Path manifest = requireRegularFile(snapshotPublications,
-                                snapshotPublications.resolve(manifestName), "snapshot daily manifest");
+                                Files.exists(shardedManifest, LinkOption.NOFOLLOW_LINKS)
+                                        ? shardedManifest : snapshotPublications.resolve(manifestName),
+                                "snapshot daily manifest");
                         String checksum = DailyFileJournalStore.sha256(csv);
                         validatePublicationJson(ledgerJson, readObject(manifest), laneId, day,
                                 window, csvName, manifestName, checksum, Files.size(csv));

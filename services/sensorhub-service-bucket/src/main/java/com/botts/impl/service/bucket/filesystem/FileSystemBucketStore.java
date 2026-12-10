@@ -8,18 +8,25 @@ import org.sensorhub.api.datastore.DataStoreException;
 import java.io.*;
 import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Clock;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
@@ -27,9 +34,40 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class FileSystemBucketStore implements IBucketStore {
+
+    /**
+     * High-cardinality operational buckets whose flat root keys are automatically organized
+     * into {@code YYYY/MM/} monthly subdirectories on write while remaining transparently
+     * readable via bidirectional dual-read ({@code YYYY/MM/<name>} and legacy flat {@code <name>})
+     * for zero-downtime upgrades ({@code ORNL/oscar#255}).
+     */
+    public static final Set<String> DATE_SHARDED_BUCKETS = Set.of("dailyfiles", "adjudication", "reports");
+
+    /**
+     * Maximum object count returned by legacy unpaginated {@link #listObjects(String)} /
+     * {@link #listObjects(String, String)} calls so callers can never trigger an unbounded
+     * full-bucket heap materialization.
+     */
+    public static final int MAX_UNBOUNDED_LIST_LIMIT = 10_000;
+
+    /**
+     * Hard traversal cap for {@link #getNumObjects(String)} so 10-year buckets cannot stall
+     * callers on unbounded recursive directory crawls.
+     */
+    public static final long MAX_OBJECT_COUNT_SCAN = 100_000L;
+
+    private static final Pattern YEAR_MONTH_PREFIX_PATTERN =
+            Pattern.compile("^\\d{4}/(0[1-9]|1[0-2])/.+$");
+    private static final Pattern EMBEDDED_ISO_DATE_PATTERN =
+            Pattern.compile("(?:^|[^0-9])(\\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])(?:$|[^0-9])");
+    private static final Pattern YEAR_DIR_PATTERN = Pattern.compile("^\\d{4}$");
+    private static final Pattern MONTH_DIR_PATTERN = Pattern.compile("^(0[1-9]|1[0-2])$");
 
     private static final Map<String, String> MIME_EXTENSION_MAP = Map.ofEntries(
             Map.entry("image/jpeg", ".jpg"),
@@ -55,22 +93,78 @@ public class FileSystemBucketStore implements IBucketStore {
     );
     private final Path rootDirectory;
     private final long maxFileSizeBytes;
+    private final Clock clock;
     private final Set<Path> durableDirectoryEntries = ConcurrentHashMap.newKeySet();
 
     public FileSystemBucketStore(Path rootDirectory) throws IOException {
-        this(rootDirectory, UploadPolicy.DEFAULT_MAX_FILE_SIZE_MB);
+        this(rootDirectory, UploadPolicy.DEFAULT_MAX_FILE_SIZE_MB, Clock.systemUTC());
     }
 
     public FileSystemBucketStore(Path rootDirectory, long maxFileSizeMb) throws IOException {
+        this(rootDirectory, maxFileSizeMb, Clock.systemUTC());
+    }
+
+    public FileSystemBucketStore(Path rootDirectory, long maxFileSizeMb, Clock clock) throws IOException {
         this.rootDirectory = Objects.requireNonNull(rootDirectory, "rootDirectory")
                 .toAbsolutePath().normalize();
         this.maxFileSizeBytes = UploadPolicy.maxFileSizeBytes(maxFileSizeMb);
+        this.clock = clock != null ? clock : Clock.systemUTC();
         if (!Files.exists(this.rootDirectory)) {
             createDirectories(this.rootDirectory);
         }
         setDirectoryPermissions(this.rootDirectory);
         forceDirectoryEntry(this.rootDirectory);
         durableDirectoryEntries.add(this.rootDirectory);
+    }
+
+    public static boolean isDateShardedBucket(String bucketName) {
+        return bucketName != null && DATE_SHARDED_BUCKETS.contains(bucketName.toLowerCase(Locale.ROOT));
+    }
+
+    static boolean isAutoShardableFlatKey(String normalizedKey) {
+        return normalizedKey != null
+                && !normalizedKey.isBlank()
+                && !normalizedKey.startsWith(".")
+                && normalizedKey.indexOf('/') < 0
+                && normalizedKey.indexOf('\\') < 0;
+    }
+
+    static String stripYearMonthPrefixOrNull(String normalizedKey) {
+        if (normalizedKey == null || !YEAR_MONTH_PREFIX_PATTERN.matcher(normalizedKey).matches()) {
+            return null;
+        }
+        String rest = normalizedKey.substring(8);
+        return (!rest.isEmpty() && rest.indexOf('/') < 0) ? rest : null;
+    }
+
+    static String extractEmbeddedYearMonth(String key) {
+        if (key == null || key.isEmpty()) {
+            return null;
+        }
+        Matcher matcher = EMBEDDED_ISO_DATE_PATTERN.matcher(key);
+        String matched = null;
+        while (matcher.find()) {
+            matched = matcher.group(1) + "/" + matcher.group(2);
+        }
+        return matched;
+    }
+
+    private String currentYearMonthPrefix() {
+        YearMonth ym = YearMonth.now(clock);
+        return String.format(Locale.ROOT, "%04d/%02d", ym.getYear(), ym.getMonthValue());
+    }
+
+    String resolveShardedWriteKey(String bucketName, String key) {
+        if (key == null) {
+            return null;
+        }
+        String normalized = key.replace('\\', '/');
+        if (!isDateShardedBucket(bucketName) || !isAutoShardableFlatKey(normalized)) {
+            return normalized;
+        }
+        String embedded = extractEmbeddedYearMonth(normalized);
+        String ymPrefix = embedded != null ? embedded : currentYearMonthPrefix();
+        return ymPrefix + "/" + normalized;
     }
 
     private Path getBucketPath(String bucketName) {
@@ -239,26 +333,155 @@ public class FileSystemBucketStore implements IBucketStore {
         try {
             UploadPolicy.validateObjectKey(key);
             Path realBucketPath = requireConfinedBucketDirectory(bucketName);
-            Path resolved = realBucketPath.resolve(key.replace('\\', '/')).normalize();
-            if (!resolved.startsWith(realBucketPath))
-                throw new DataStoreException("Object key must stay within the bucket");
-
-            Path parent = resolved.getParent();
-            if (parent != null) {
-                Path current = realBucketPath;
-                Path relativeParent = realBucketPath.relativize(parent);
-                for (Path segment : relativeParent) {
-                    current = current.resolve(segment);
-                    if (Files.isSymbolicLink(current))
-                        throw new DataStoreException("Object path contains a symbolic link");
-                }
-            }
-            if (Files.isSymbolicLink(resolved))
-                throw new DataStoreException("Object path is a symbolic link");
-            return resolved;
+            return resolveObjectPathInBucket(realBucketPath, key);
         } catch (IOException | IllegalArgumentException e) {
             throw new DataStoreException("Invalid object key: " + key, e);
         }
+    }
+
+    private static Path resolveObjectPathInBucket(Path realBucketPath, String key) throws DataStoreException {
+        Path resolved = realBucketPath.resolve(key.replace('\\', '/')).normalize();
+        if (!resolved.startsWith(realBucketPath))
+            throw new DataStoreException("Object key must stay within the bucket");
+
+        Path parent = resolved.getParent();
+        if (parent != null) {
+            Path current = realBucketPath;
+            Path relativeParent = realBucketPath.relativize(parent);
+            for (Path segment : relativeParent) {
+                current = current.resolve(segment);
+                if (Files.isSymbolicLink(current))
+                    throw new DataStoreException("Object path contains a symbolic link");
+            }
+        }
+        if (Files.isSymbolicLink(resolved))
+            throw new DataStoreException("Object path is a symbolic link");
+        return resolved;
+    }
+
+    private static boolean isRegularNonSymlinkFile(Path path) {
+        return path != null
+                && !Files.isSymbolicLink(path)
+                && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * Resolves an existing regular non-symlink object inside {@code bucketName}, applying
+     * bidirectional {@code YYYY/MM/} dual-read fallback for {@link #DATE_SHARDED_BUCKETS}
+     * without crawling flat directories.
+     *
+     * @return the confined {@link Path} if the object exists, or {@code null} if not found.
+     */
+    private Path resolveExistingObjectPath(String bucketName, String key) throws DataStoreException {
+        if (isPartialObjectKey(key)) {
+            return null;
+        }
+        try {
+            UploadPolicy.validateObjectKey(key);
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+            String normalized = key.replace('\\', '/');
+
+            Path exact = resolveObjectPathInBucket(realBucketPath, normalized);
+            if (isRegularNonSymlinkFile(exact)) {
+                return exact;
+            }
+            if (!isDateShardedBucket(bucketName)) {
+                return null;
+            }
+
+            // Direction 1: caller asked for YYYY/MM/<flat> -> fall back to legacy flat <flat>
+            String legacyFlat = stripYearMonthPrefixOrNull(normalized);
+            if (legacyFlat != null) {
+                Path legacyPath = resolveObjectPathInBucket(realBucketPath, legacyFlat);
+                return isRegularNonSymlinkFile(legacyPath) ? legacyPath : null;
+            }
+
+            // Direction 2: caller asked for flat <name> -> probe YYYY/MM/<name>
+            if (!isAutoShardableFlatKey(normalized)) {
+                return null;
+            }
+
+            String embeddedYm = extractEmbeddedYearMonth(normalized);
+            if (embeddedYm != null) {
+                Path candidate = resolveObjectPathInBucket(realBucketPath, embeddedYm + "/" + normalized);
+                if (isRegularNonSymlinkFile(candidate)) {
+                    return candidate;
+                }
+            }
+
+            String currentYm = currentYearMonthPrefix();
+            if (!currentYm.equals(embeddedYm)) {
+                Path candidate = resolveObjectPathInBucket(realBucketPath, currentYm + "/" + normalized);
+                if (isRegularNonSymlinkFile(candidate)) {
+                    return candidate;
+                }
+            }
+
+            return probeDateShardedDirectoriesForFlatKey(realBucketPath, normalized, embeddedYm, currentYm);
+        } catch (IOException | IllegalArgumentException e) {
+            throw new DataStoreException("Invalid object key: " + key, e);
+        }
+    }
+
+    private static Path probeDateShardedDirectoriesForFlatKey(
+            Path realBucketPath,
+            String flatKey,
+            String alreadyCheckedYm1,
+            String alreadyCheckedYm2) throws IOException {
+        List<String> years = new ArrayList<>();
+        try (DirectoryStream<Path> yearStream = Files.newDirectoryStream(realBucketPath)) {
+            for (Path entry : yearStream) {
+                String name = entry.getFileName().toString();
+                if (YEAR_DIR_PATTERN.matcher(name).matches()
+                        && !Files.isSymbolicLink(entry)
+                        && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    years.add(name);
+                }
+            }
+        } catch (NoSuchFileException ignored) {
+            return null;
+        }
+        years.sort(Comparator.reverseOrder());
+
+        for (String year : years) {
+            Path yearDir = realBucketPath.resolve(year);
+            if (Files.isSymbolicLink(yearDir) || !Files.isDirectory(yearDir, LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            List<String> months = new ArrayList<>();
+            try (DirectoryStream<Path> monthStream = Files.newDirectoryStream(yearDir)) {
+                for (Path entry : monthStream) {
+                    String name = entry.getFileName().toString();
+                    if (MONTH_DIR_PATTERN.matcher(name).matches()
+                            && !Files.isSymbolicLink(entry)
+                            && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        months.add(name);
+                    }
+                }
+            } catch (NoSuchFileException ignored) {
+                continue;
+            }
+            months.sort(Comparator.reverseOrder());
+
+            for (String month : months) {
+                String ym = year + "/" + month;
+                if (ym.equals(alreadyCheckedYm1) || ym.equals(alreadyCheckedYm2)) {
+                    continue;
+                }
+                Path monthDir = yearDir.resolve(month);
+                if (Files.isSymbolicLink(monthDir) || !Files.isDirectory(monthDir, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                Path candidate = monthDir.resolve(flatKey).normalize();
+                if (!candidate.startsWith(realBucketPath)) {
+                    continue;
+                }
+                if (isRegularNonSymlinkFile(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
     }
 
     @Override
@@ -292,11 +515,24 @@ public class FileSystemBucketStore implements IBucketStore {
         try {
             Path path = getBucketPath(bucketName);
             if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                requireConfinedBucketDirectory(bucketName);
-                try (Stream<Path> paths = Files.walk(path)) {
-                    for (Path candidate : paths.sorted((left, right) -> right.compareTo(left)).toList())
-                        Files.delete(candidate);
-                }
+                Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+                Files.walkFileTree(realBucketPath, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE,
+                        new SimpleFileVisitor<>() {
+                            @Override
+                            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                                Files.deleteIfExists(file);
+                                return FileVisitResult.CONTINUE;
+                            }
+
+                            @Override
+                            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                                if (exc != null) {
+                                    throw exc;
+                                }
+                                Files.deleteIfExists(dir);
+                                return FileVisitResult.CONTINUE;
+                            }
+                        });
             }
         } catch (IOException | IllegalArgumentException e) {
             throw new DataStoreException(FAILED_DELETE_BUCKET + bucketName, e);
@@ -331,8 +567,7 @@ public class FileSystemBucketStore implements IBucketStore {
         if (isPartialObjectKey(objectName))
             return false;
         try {
-            Path path = resolveObjectPath(bucketName, objectName);
-            return Files.exists(path) && path.toFile().isFile() && !Files.isSymbolicLink(path);
+            return resolveExistingObjectPath(bucketName, objectName) != null;
         } catch (DataStoreException e) {
             return false;
         }
@@ -342,9 +577,23 @@ public class FileSystemBucketStore implements IBucketStore {
     public boolean objectExists(String relativePath) {
         if (isPartialObjectKey(relativePath))
             return false;
+        if (relativePath == null || relativePath.isBlank())
+            return false;
+        String normalized = relativePath.replace('\\', '/');
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        int slashIdx = normalized.indexOf('/');
+        if (slashIdx > 0 && slashIdx < normalized.length() - 1) {
+            String bucketName = normalized.substring(0, slashIdx);
+            String objectKey = normalized.substring(slashIdx + 1);
+            if (objectExists(bucketName, objectKey)) {
+                return true;
+            }
+        }
         try {
             Path path = resolveStoreRelativePath(relativePath);
-            return Files.exists(path) && path.toRealPath().startsWith(rootDirectory.toRealPath());
+            return isRegularNonSymlinkFile(path) && path.toRealPath().startsWith(rootDirectory.toRealPath());
         } catch (IOException | IllegalArgumentException e) {
             return false;
         }
@@ -361,12 +610,19 @@ public class FileSystemBucketStore implements IBucketStore {
         String uuid = UUID.randomUUID().toString();
 
         var contentType = metadata != null ? metadata.get("Content-Type") : null;
-        if (contentType != null)
-            uuid += MIME_EXTENSION_MAP.get(contentType);
+        if (contentType != null) {
+            String ext = MIME_EXTENSION_MAP.get(contentType);
+            if (ext != null)
+                uuid += ext;
+        }
 
-        putObject(bucketName, uuid, data, metadata);
+        String effectiveKey = isDateShardedBucket(bucketName)
+                ? currentYearMonthPrefix() + "/" + uuid
+                : uuid;
 
-        return uuid;
+        putObject(bucketName, effectiveKey, data, metadata);
+
+        return effectiveKey;
     }
 
     @Override
@@ -375,16 +631,24 @@ public class FileSystemBucketStore implements IBucketStore {
         try {
             UploadPolicy.validateUpload(key, metadata);
             Path path = getBucketPath(bucketName);
-            if (!Files.exists(path))
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
                 throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
-            Path bucketPath = path.toRealPath();
-            resolved = resolveObjectPath(bucketName, key);
-            // Create parent directories if they don't exist (for nested keys like "subdir/file.txt")
+            Path bucketPath = requireConfinedBucketDirectory(bucketName);
+            String normalizedKey = key.replace('\\', '/');
+            String effectiveKey = resolveShardedWriteKey(bucketName, normalizedKey);
+            resolved = resolveObjectPathInBucket(bucketPath, effectiveKey);
+            // Create parent directories if they don't exist (for nested keys like "subdir/file.txt" or "YYYY/MM/file.csv")
             Path parent = resolved.getParent();
             if (parent != null)
                 createObjectParentDirectories(bucketPath, parent);
             Files.copy(new LimitedInputStream(data), resolved, StandardCopyOption.REPLACE_EXISTING);
             setFilePermissions(resolved);
+            if (!effectiveKey.equals(normalizedKey)) {
+                Path legacyFlat = resolveObjectPathInBucket(bucketPath, normalizedKey);
+                if (isRegularNonSymlinkFile(legacyFlat)) {
+                    Files.deleteIfExists(legacyFlat);
+                }
+            }
         } catch (IOException e) {
             if (resolved != null) {
                 try {
@@ -398,20 +662,29 @@ public class FileSystemBucketStore implements IBucketStore {
     @Override
     public OutputStream putObject(String bucketName, String key, Map<String, String> metadata) throws DataStoreException {
         Path path = getBucketPath(bucketName);
-        if (!Files.exists(path))
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
             throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
         try {
             UploadPolicy.validateUpload(key, metadata);
-            Path bucketPath = path.toRealPath();
-            var filePath = resolveObjectPath(bucketName, key);
+            Path bucketPath = requireConfinedBucketDirectory(bucketName);
+            String normalizedKey = key.replace('\\', '/');
+            String effectiveKey = resolveShardedWriteKey(bucketName, normalizedKey);
+            var filePath = resolveObjectPathInBucket(bucketPath, effectiveKey);
             createObjectParentDirectories(bucketPath, filePath.getParent());
+            Path staleLegacyFlat = null;
+            if (!effectiveKey.equals(normalizedKey)) {
+                Path candidateLegacy = resolveObjectPathInBucket(bucketPath, normalizedKey);
+                if (isRegularNonSymlinkFile(candidateLegacy)) {
+                    staleLegacyFlat = candidateLegacy;
+                }
+            }
             // Files.newOutputStream atomically creates a missing object and truncates an existing
             // one. Avoid a check-then-create sequence here because concurrent writers could both
             // observe a missing object and one would fail with FileAlreadyExistsException.
             var outputStream = Files.newOutputStream(filePath);
             try {
                 setFilePermissions(filePath);
-                return new LimitedOutputStream(outputStream, filePath);
+                return new LimitedOutputStream(outputStream, filePath, 0, true, staleLegacyFlat);
             } catch (IOException e) {
                 outputStream.close();
                 throw e;
@@ -424,13 +697,22 @@ public class FileSystemBucketStore implements IBucketStore {
     @Override
     public OutputStream appendObject(String bucketName, String key, Map<String, String> metadata) throws DataStoreException {
         Path path = getBucketPath(bucketName);
-        if (!Files.exists(path))
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
             throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
         try {
             UploadPolicy.validateUpload(key, metadata);
-            Path bucketPath = path.toRealPath();
-            var filePath = resolveObjectPath(bucketName, key);
-            if (!Files.exists(filePath)) {
+            Path bucketPath = requireConfinedBucketDirectory(bucketName);
+            String normalizedKey = key.replace('\\', '/');
+            Path exactPath = resolveObjectPathInBucket(bucketPath, normalizedKey);
+            Path filePath;
+            if (isRegularNonSymlinkFile(exactPath)) {
+                // Keep appending in-place to an existing legacy flat file so an active day is never split.
+                filePath = exactPath;
+            } else {
+                String effectiveKey = resolveShardedWriteKey(bucketName, normalizedKey);
+                filePath = resolveObjectPathInBucket(bucketPath, effectiveKey);
+            }
+            if (!Files.exists(filePath, LinkOption.NOFOLLOW_LINKS)) {
                 createObjectParentDirectories(bucketPath, filePath.getParent());
                 Files.createFile(filePath);
             }
@@ -439,7 +721,7 @@ public class FileSystemBucketStore implements IBucketStore {
             // Never delete on overflow: an appended object (e.g. a daily log) may hold data from earlier writers
             return new LimitedOutputStream(
                     Files.newOutputStream(filePath, StandardOpenOption.CREATE, StandardOpenOption.APPEND),
-                    filePath, existingBytes, false);
+                    filePath, existingBytes, false, null);
         } catch (IOException e) {
             throw new DataStoreException(FAILED_PUT_OBJECT + bucketName, e);
         }
@@ -450,8 +732,8 @@ public class FileSystemBucketStore implements IBucketStore {
         if (isPartialObjectKey(key))
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName);
         try {
-            Path file = resolveObjectPath(bucketName, key);
-            if (!Files.exists(file))
+            Path file = resolveExistingObjectPath(bucketName, key);
+            if (file == null)
                 throw new DataStoreException(OBJECT_NOT_FOUND + bucketName, new IllegalArgumentException());
             return Files.newInputStream(file);
         } catch (IOException e) {
@@ -463,8 +745,8 @@ public class FileSystemBucketStore implements IBucketStore {
     public long getObjectSize(String bucketName, String key) throws DataStoreException {
         if (isPartialObjectKey(key))
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName);
-        Path file = resolveObjectPath(bucketName, key);
-        if (!Files.exists(file))
+        Path file = resolveExistingObjectPath(bucketName, key);
+        if (file == null)
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName, new IllegalArgumentException());
         if (!file.toFile().isFile())
             throw new DataStoreException("Object is not readable");
@@ -475,8 +757,8 @@ public class FileSystemBucketStore implements IBucketStore {
     public String getObjectMimeType(String bucketName, String key) throws DataStoreException {
         if (isPartialObjectKey(key))
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName);
-        Path path = resolveObjectPath(bucketName, key);
-        if (!Files.exists(path))
+        Path path = resolveExistingObjectPath(bucketName, key);
+        if (path == null)
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName, new IllegalArgumentException());
 
         try {
@@ -506,8 +788,14 @@ public class FileSystemBucketStore implements IBucketStore {
     @Override
     public void deleteObject(String bucketName, String key) throws DataStoreException {
         try {
-            Path file = resolveObjectPath(bucketName, key);
-            Files.deleteIfExists(file);
+            Path exact = resolveObjectPath(bucketName, key);
+            boolean deletedExact = Files.deleteIfExists(exact);
+            if (isDateShardedBucket(bucketName)) {
+                Path fallback = resolveExistingObjectPath(bucketName, key);
+                if (fallback != null && (!deletedExact || !fallback.equals(exact))) {
+                    Files.deleteIfExists(fallback);
+                }
+            }
         } catch (IOException e) {
             throw new DataStoreException(FAILED_DELETE_OBJECT + bucketName, e);
         }
@@ -515,53 +803,12 @@ public class FileSystemBucketStore implements IBucketStore {
 
     @Override
     public List<String> listObjects(String bucketName) throws DataStoreException {
-        try {
-            Path path = getBucketPath(bucketName);
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
-                throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
-            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
-            try (Stream<Path> stream = Files.walk(realBucketPath)) {
-                return stream.filter(candidate -> !Files.isSymbolicLink(candidate))
-                        .filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS))
-                        .map(p -> realBucketPath.relativize(p).toString().replace('\\', '/'))
-                        .filter(key -> !isPartialObjectKey(key))
-                        .toList();
-            }
-        } catch (IOException e) {
-            throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
-        }
+        return listObjectsPage(bucketName, "", "", "", MAX_UNBOUNDED_LIST_LIMIT).keys();
     }
 
     @Override
     public List<String> listObjects(String bucketName, String keyPrefix) throws DataStoreException {
-        try {
-            Path bucketPath = getBucketPath(bucketName);
-            if (!Files.exists(bucketPath))
-                throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
-
-            String normalizedPrefix = keyPrefix == null ? "" : keyPrefix.replace('\\', '/');
-            while (normalizedPrefix.endsWith("/"))
-                normalizedPrefix = normalizedPrefix.substring(0, normalizedPrefix.length() - 1);
-            if (normalizedPrefix.isEmpty())
-                return listObjects(bucketName);
-
-            Path prefixPath = resolveObjectPath(bucketName, normalizedPrefix);
-            if (!Files.exists(prefixPath))
-                return List.of();
-            if (!Files.isDirectory(prefixPath) || Files.isSymbolicLink(prefixPath))
-                return objectExists(bucketName, normalizedPrefix) ? List.of(normalizedPrefix) : List.of();
-
-            Path realBucketPath = bucketPath.toRealPath();
-            try (Stream<Path> stream = Files.walk(prefixPath)) {
-                return stream.filter(Files::isRegularFile)
-                        .filter(candidate -> !Files.isSymbolicLink(candidate))
-                        .map(candidate -> realBucketPath.relativize(candidate).toString().replace('\\', '/'))
-                        .filter(key -> !isPartialObjectKey(key))
-                        .toList();
-            }
-        } catch (IOException e) {
-            throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
-        }
+        return listObjects(bucketName, keyPrefix, "", MAX_UNBOUNDED_LIST_LIMIT);
     }
 
     @Override
@@ -571,37 +818,37 @@ public class FileSystemBucketStore implements IBucketStore {
             throw new IllegalArgumentException("Object listing limit must be positive");
         try {
             Path bucketPath = getBucketPath(bucketName);
-            if (!Files.exists(bucketPath))
+            if (!Files.exists(bucketPath, LinkOption.NOFOLLOW_LINKS))
                 throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
 
             String normalizedPrefix = keyPrefix == null ? "" : keyPrefix.replace('\\', '/');
             while (normalizedPrefix.endsWith("/"))
                 normalizedPrefix = normalizedPrefix.substring(0, normalizedPrefix.length() - 1);
             String normalizedSuffix = keySuffix == null ? "" : keySuffix.replace('\\', '/');
-            Path prefixPath = normalizedPrefix.isEmpty()
-                    ? bucketPath.toRealPath() : resolveObjectPath(bucketName, normalizedPrefix);
-            if (!Files.exists(prefixPath))
+            if (normalizedPrefix.isEmpty()) {
+                return listObjectsPage(bucketName, "", normalizedSuffix, "", limit).keys();
+            }
+
+            Path prefixPath = resolveObjectPathInBucket(realBucketPath, normalizedPrefix);
+            if (!Files.exists(prefixPath, LinkOption.NOFOLLOW_LINKS)) {
+                Path dualReadFile = resolveExistingObjectPath(bucketName, normalizedPrefix);
+                if (dualReadFile != null && normalizedPrefix.endsWith(normalizedSuffix)) {
+                    return List.of(realBucketPath.relativize(dualReadFile).toString().replace('\\', '/'));
+                }
                 return List.of();
-            Path realBucketPath = bucketPath.toRealPath();
-            if (!Files.isDirectory(prefixPath) || Files.isSymbolicLink(prefixPath)) {
+            }
+            if (Files.isSymbolicLink(prefixPath)) {
+                return List.of();
+            }
+            if (!Files.isDirectory(prefixPath, LinkOption.NOFOLLOW_LINKS)) {
                 if (!objectExists(bucketName, normalizedPrefix)
                         || !normalizedPrefix.endsWith(normalizedSuffix))
                     return List.of();
                 return List.of(normalizedPrefix);
             }
 
-            // Filtering precedes limit, and the stream short-circuits Files.walk traversal as soon
-            // as enough matching objects are found. No whole-prefix list is materialized.
-            try (Stream<Path> stream = Files.walk(prefixPath)) {
-                return stream.filter(candidate -> !Files.isSymbolicLink(candidate))
-                        .filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS))
-                        .map(candidate -> realBucketPath.relativize(candidate).toString())
-                        .map(key -> key.replace('\\', '/'))
-                        .filter(key -> !isPartialObjectKey(key))
-                        .filter(key -> key.endsWith(normalizedSuffix))
-                        .limit(limit)
-                        .toList();
-            }
+            return listObjectsPage(bucketName, normalizedPrefix + "/", normalizedSuffix, "", limit).keys();
         } catch (IOException e) {
             throw new DataStoreException(FAILED_LIST_OBJECTS + bucketName, e);
         }
@@ -884,15 +1131,42 @@ public class FileSystemBucketStore implements IBucketStore {
 
     @Override
     public long getNumObjects(String bucketName) {
-        Path path = getBucketPath(bucketName);
-        if (!Files.exists(path))
-            return -1;
-        try (Stream<Path> stream = Files.walk(path)) {
-            return stream.filter(Files::isRegularFile)
-                    .map(candidate -> path.relativize(candidate).toString())
-                    .filter(key -> !isPartialObjectKey(key))
-                    .count();
-        } catch (IOException e) {
+        try {
+            Path path = getBucketPath(bucketName);
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
+                return -1;
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+            AtomicLong count = new AtomicLong();
+            Files.walkFileTree(realBucketPath, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE,
+                    new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                            if (attrs.isSymbolicLink()) {
+                                return FileVisitResult.SKIP_SUBTREE;
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                            if (!attrs.isSymbolicLink() && attrs.isRegularFile()) {
+                                String relKey = realBucketPath.relativize(file).toString().replace('\\', '/');
+                                if (!isPartialObjectKey(relKey)) {
+                                    if (count.incrementAndGet() >= MAX_OBJECT_COUNT_SCAN) {
+                                        return FileVisitResult.TERMINATE;
+                                    }
+                                }
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
+            return count.get();
+        } catch (IOException | IllegalArgumentException e) {
             return -1;
         }
     }
@@ -901,9 +1175,10 @@ public class FileSystemBucketStore implements IBucketStore {
     public String getResourceURI(String bucketName, String key) throws DataStoreException {
         if (!bucketExists(bucketName))
             throw new DataStoreException(BUCKET_NOT_FOUND);
-        if (!objectExists(bucketName, key))
+        Path existing = resolveExistingObjectPath(bucketName, key);
+        if (existing == null)
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName);
-        return rootDirectory.resolve(bucketName).resolve(key).toString();
+        return existing.toString();
     }
 
     @Override
@@ -913,8 +1188,9 @@ public class FileSystemBucketStore implements IBucketStore {
 
         try {
             UploadPolicy.validateUpload(key, Map.of());
-            Path bucketPath = getBucketPath(bucketName).toRealPath();
-            Path objectPath = resolveObjectPath(bucketName, key);
+            Path bucketPath = requireConfinedBucketDirectory(bucketName);
+            String effectiveKey = resolveShardedWriteKey(bucketName, key);
+            Path objectPath = resolveObjectPathInBucket(bucketPath, effectiveKey);
             Path parent = objectPath.getParent();
             if (parent != null)
                 createObjectParentDirectories(bucketPath, parent);
@@ -928,10 +1204,17 @@ public class FileSystemBucketStore implements IBucketStore {
     public String getRelativeResourceURI(String bucketName, String key) throws DataStoreException {
         if (!bucketExists(bucketName))
             throw new DataStoreException(BUCKET_NOT_FOUND);
-        if (!objectExists(bucketName, key))
+        Path existing = resolveExistingObjectPath(bucketName, key);
+        if (existing == null)
             throw new DataStoreException(OBJECT_NOT_FOUND + bucketName);
-        // This value is consumed as a web resource path, even on Windows hosts.
-        return Paths.get(bucketName, key).toString().replace('\\', '/');
+        try {
+            Path realBucketPath = requireConfinedBucketDirectory(bucketName);
+            String relKey = realBucketPath.relativize(existing).toString().replace('\\', '/');
+            // This value is consumed as a web resource path, even on Windows hosts.
+            return bucketName + "/" + relKey;
+        } catch (IOException e) {
+            throw new DataStoreException(OBJECT_NOT_FOUND + bucketName, e);
+        }
     }
 
     private static boolean isPartialObjectKey(String key) {
@@ -978,17 +1261,19 @@ public class FileSystemBucketStore implements IBucketStore {
 
         private final Path filePath;
         private final boolean deleteOnOverflow;
+        private final Path staleLegacyFlatPath;
         private long bytesWritten;
 
         LimitedOutputStream(OutputStream out, Path filePath) {
-            this(out, filePath, 0, true);
+            this(out, filePath, 0, true, null);
         }
 
-        LimitedOutputStream(OutputStream out, Path filePath, long initialBytes, boolean deleteOnOverflow) {
+        LimitedOutputStream(OutputStream out, Path filePath, long initialBytes, boolean deleteOnOverflow, Path staleLegacyFlatPath) {
             super(out);
             this.filePath = filePath;
             this.bytesWritten = initialBytes;
             this.deleteOnOverflow = deleteOnOverflow;
+            this.staleLegacyFlatPath = staleLegacyFlatPath;
         }
 
         @Override
@@ -1008,10 +1293,14 @@ public class FileSystemBucketStore implements IBucketStore {
             try {
                 super.close();
             } finally {
-                if (deleteOnOverflow && bytesWritten > maxFileSizeBytes)
+                if (deleteOnOverflow && bytesWritten > maxFileSizeBytes) {
                     Files.deleteIfExists(filePath);
-                else if (Files.exists(filePath))
+                } else if (Files.exists(filePath)) {
                     setFilePermissions(filePath);
+                    if (staleLegacyFlatPath != null && !staleLegacyFlatPath.equals(filePath)) {
+                        Files.deleteIfExists(staleLegacyFlatPath);
+                    }
+                }
             }
         }
 

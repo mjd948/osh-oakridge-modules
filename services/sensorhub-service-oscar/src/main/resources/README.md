@@ -2,7 +2,7 @@
 
 ## Administrator and operator manual
 
-The detailed OSCAR 4.3.9 manual (`OSCAR 4.3.9 (Ramen)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
+The detailed OSCAR 4.4.1 manual (`OSCAR 4.4.1 (Gelato)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
 
 - [English](com/botts/impl/service/oscar/i18n/README.md)
 - [Español](com/botts/impl/service/oscar/i18n/README_es.md)
@@ -19,7 +19,7 @@ The detailed OSCAR 4.3.9 manual (`OSCAR 4.3.9 (Ramen)`) is maintained beside `OS
 Keep all eleven localized manuals synchronized whenever configuration or operator workflows change. All 40 bundled offline `1080p` `30 fps` workflow video guides with localized subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
 
 ## Purpose
-This module provides core OSCAR 4.3.9 (Ramen) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, ephemeral Training Sandbox / Multi-Tenant OSCAR Academy support, and diagnostics services.
+This module provides core OSCAR 4.4.1 (Gelato) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, ephemeral Training Sandbox / Multi-Tenant OSCAR Academy support, and diagnostics services.
 
 ### Configuration/UI
 - Spreadsheet (CSV) for lanes config
@@ -36,7 +36,7 @@ This module provides core OSCAR 4.3.9 (Ramen) site configuration, multi-year rep
   - Bounded `O(1)` hourly rollup ring (`hotRingDays = 90`), evaluation/flush intervals, and cross-lane peer normalization (`peerNormalizationMinLanes = 4`)
   - Newest-first Parquet historical backfill (`backfillMaxMonths = 120`), disabled rule IDs (`disabledRuleIds`), and clamped per-rule parameter overrides (`ruleParameterOverridesJson`)
 
-OSCAR 4.3.9 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
+OSCAR 4.4.1 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
 legacy video playback for events without the retained-media representation. High-volume
 detector observations are owned by the tiered PostgreSQL/Parquet (`PARQUET_PRIMARY`) lifecycle,
 while the required direct daily-file journal publishes immutable legacy CSVs independently of
@@ -49,7 +49,7 @@ indexes under `videos/retained-media/v1` (processed-observation hour buckets rec
 behind the durable late-arrival cutoff, and a file-locked compact pressure-deletion index). Back up
 and restore the complete `videos/retained-media/v1` prefix together with the database as one unit
 so reconciliation never reconstructs intentionally deleted media; never run an older binary against
-a 4.3.9 storage prefix.
+a 4.4.1 storage prefix.
 
 ### Multi-Year Reporting, Predictive Subsystem Health, Analytics, Oversight & Zero-SSH Host Admin
 - **Streaming Reports (`CSV`, `JSON`, `XLSX`) & Bounded `PDF`:** All nine report types (`RDS_SITE`, `LANE`, `EVENT`, `ADJUDICATION`, `ADJUDICATION_DETAILS`, `VEHICLE_INCIDENT`, `SUBSYSTEM_HEALTH`, `OPERATOR_ASSESSMENT`, and `OPERATIONAL_ANALYTICS`) stream full matching rows across multi-year spans in `CSV`, `JSON`, and `Excel (.xlsx)` with zero truncation. `PDF` detail tables cap at `10,000` rows with a clear warning callout directing operators to `CSV`/`JSON`/`Excel` for the full set, and multi-year `EVENT` PDFs automatically roll up to monthly summaries.

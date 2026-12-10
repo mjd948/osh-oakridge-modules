@@ -314,9 +314,11 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
     }
 
     protected void discardFailedStream() {
+        MpegTsProcessor processor = mpegTsProcessor;
         try {
-            if (mpegTsProcessor != null) {
-                mpegTsProcessor.closeStream();
+            if (processor != null) {
+                processor.stopProcessingStream();
+                processor.closeStream();
             }
         } catch (Exception e) {
             logger.debug("Could not close failed video input stream", e);
@@ -365,9 +367,13 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
      * their life cycle.
      */
     protected void setupExecutor() {
-    	if (executor == null) {
-    		logger.debug("Executor was null, so creating a new one");
-	        executor = Executors.newSingleThreadScheduledExecutor();
+    	if (executor == null || executor.isShutdown()) {
+    		logger.debug("Executor was null or shutdown, so creating a new one");
+	        executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+	            Thread thread = new Thread(runnable, "ffmpeg-decoder-" + getLocalID());
+	            thread.setDaemon(true);
+	            return thread;
+	        });
     	} else {
     		logger.debug("Already had an exector.");
     	}

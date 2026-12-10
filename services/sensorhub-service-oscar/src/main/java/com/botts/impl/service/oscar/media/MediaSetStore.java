@@ -16,8 +16,10 @@ import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -29,6 +31,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -47,6 +50,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32C;
 
 /**
@@ -58,8 +62,18 @@ import java.util.zip.CRC32C;
  */
 public final class MediaSetStore {
     public static final String VIDEO_BUCKET = "videos";
+    /** Legacy v1 retained-media event prefix ({@code retained-media/v1/events/<event>/lanes/<lane>/cameras/<cam>/}). */
     public static final String ROOT_PREFIX = "retained-media/v1/events/";
+    /**
+     * Compact v2 retained-media event prefix ({@code retained-media/v2/events/YYYY/MM/<event>/<lane>/<cam>/})
+     * eliminating {@code lanes/} and {@code cameras/} wrapper folders for a 40% reduction in directory
+     * inodes per media set ({@code ORNL/oscar#255}).
+     */
+    public static final String V2_ROOT_PREFIX = "retained-media/v2/events/";
     public static final String API_PREFIX = "media/";
+    private static final Pattern YEAR_DIR_PATTERN = Pattern.compile("^\\d{4}$");
+    private static final Pattern MONTH_DIR_PATTERN = Pattern.compile("^(0[1-9]|1[0-2])$");
+    private static final int EVENT_MONTH_CACHE_MAX_ENTRIES = 8_192;
     public static final String RETENTION_CHECKPOINT_KEY =
             "retained-media/v1/.retention-scan-checkpoint.json";
     public static final String MAINTENANCE_CHECKPOINT_KEY =
@@ -136,7 +150,15 @@ public final class MediaSetStore {
 
     private final IBucketStore bucketStore;
     private final Path videoBucketRoot;
+    private final Clock clock;
     private final Object[] identityLocks = new Object[256];
+    private final Map<String, YearMonth> eventMonthCache =
+            new LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, YearMonth> eldest) {
+                    return size() > EVENT_MONTH_CACHE_MAX_ENTRIES;
+                }
+            };
     /**
      * A small per-store LRU avoids reparsing a busy exact-index file for every occupancy. Every hit is
      * guarded by a fresh filesystem stamp while the cross-process index lock is held, so an append
@@ -157,14 +179,20 @@ public final class MediaSetStore {
     ) {}
 
     public MediaSetStore(IBucketStore bucketStore) throws DataStoreException {
-        this(bucketStore, null);
+        this(bucketStore, null, Clock.systemUTC());
     }
 
     public MediaSetStore(IBucketStore bucketStore, Duration secondaryFrameRetention)
             throws DataStoreException {
+        this(bucketStore, secondaryFrameRetention, Clock.systemUTC());
+    }
+
+    public MediaSetStore(IBucketStore bucketStore, Duration secondaryFrameRetention, Clock clock)
+            throws DataStoreException {
         if (secondaryFrameRetention != null && secondaryFrameRetention.isNegative())
             throw new IllegalArgumentException("Secondary frame retention must not be negative");
         this.secondaryFrameRetention = secondaryFrameRetention;
+        this.clock = clock != null ? clock : Clock.systemUTC();
         this.bucketStore = Objects.requireNonNull(bucketStore, "bucketStore");
         for (int index = 0; index < identityLocks.length; index++)
             identityLocks[index] = new Object();
@@ -198,9 +226,181 @@ public final class MediaSetStore {
     }
 
     public String baseKey(Identity identity) {
+        Objects.requireNonNull(identity, "identity");
+        String encodedEvent = encode(identity.eventId());
+        YearMonth existingV2Month = findExistingV2EventYearMonth(encodedEvent);
+        if (existingV2Month != null) {
+            String v2Candidate = v2BaseKey(identity, existingV2Month);
+            if (isRegularNonSymlinkDirectory(videoBucketRoot.resolve(v2Candidate))
+                    || !isExistingV1Set(identity)) {
+                return v2Candidate;
+            }
+        }
+        if (isExistingV1Set(identity)) {
+            return v1BaseKey(identity);
+        }
+        YearMonth targetMonth = existingV2Month != null ? existingV2Month : YearMonth.now(clock);
+        return v2BaseKey(identity, targetMonth);
+    }
+
+    public String v1BaseKey(Identity identity) {
+        Objects.requireNonNull(identity, "identity");
         return ROOT_PREFIX + encode(identity.eventId())
                 + "/lanes/" + encode(identity.laneUid())
                 + "/cameras/" + encode(identity.cameraUid());
+    }
+
+    public String v2BaseKey(Identity identity, YearMonth yearMonth) {
+        Objects.requireNonNull(identity, "identity");
+        Objects.requireNonNull(yearMonth, "yearMonth");
+        return V2_ROOT_PREFIX + formatYearMonth(yearMonth) + "/"
+                + encode(identity.eventId()) + "/"
+                + encode(identity.laneUid()) + "/"
+                + encode(identity.cameraUid());
+    }
+
+    private static String formatYearMonth(YearMonth ym) {
+        return String.format(Locale.ROOT, "%04d/%02d", ym.getYear(), ym.getMonthValue());
+    }
+
+    private static boolean isRegularNonSymlinkDirectory(Path path) {
+        return path != null
+                && !Files.isSymbolicLink(path)
+                && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private boolean isExistingV1Set(Identity identity) {
+        return isRegularNonSymlinkDirectory(videoBucketRoot.resolve(v1BaseKey(identity)));
+    }
+
+    private boolean isExistingV2EventDir(YearMonth ym, String encodedEvent) {
+        Path v2Root = videoBucketRoot.resolve("retained-media/v2/events");
+        Path yearDir = v2Root.resolve(String.format(Locale.ROOT, "%04d", ym.getYear()));
+        if (!isRegularNonSymlinkDirectory(yearDir)) {
+            return false;
+        }
+        Path monthDir = yearDir.resolve(String.format(Locale.ROOT, "%02d", ym.getMonthValue()));
+        if (!isRegularNonSymlinkDirectory(monthDir)) {
+            return false;
+        }
+        return isRegularNonSymlinkDirectory(monthDir.resolve(encodedEvent));
+    }
+
+    private YearMonth findExistingV2EventYearMonth(String encodedEvent) {
+        YearMonth cached;
+        synchronized (eventMonthCache) {
+            cached = eventMonthCache.get(encodedEvent);
+        }
+        if (cached != null) {
+            if (isExistingV2EventDir(cached, encodedEvent)) {
+                return cached;
+            }
+            synchronized (eventMonthCache) {
+                eventMonthCache.remove(encodedEvent, cached);
+            }
+        }
+
+        YearMonth current = YearMonth.now(clock);
+        if (isExistingV2EventDir(current, encodedEvent)) {
+            cacheEventYearMonth(encodedEvent, current);
+            return current;
+        }
+        YearMonth previous = current.minusMonths(1);
+        if (isExistingV2EventDir(previous, encodedEvent)) {
+            cacheEventYearMonth(encodedEvent, previous);
+            return previous;
+        }
+
+        List<YearMonth> months = listV2EventYearMonthsDescending();
+        for (YearMonth ym : months) {
+            if (ym.equals(current) || ym.equals(previous)) {
+                continue;
+            }
+            if (isExistingV2EventDir(ym, encodedEvent)) {
+                cacheEventYearMonth(encodedEvent, ym);
+                return ym;
+            }
+        }
+        return null;
+    }
+
+    private List<YearMonth> findAllExistingV2EventYearMonths(String encodedEvent) {
+        List<YearMonth> found = new ArrayList<>();
+        YearMonth primary = findExistingV2EventYearMonth(encodedEvent);
+        if (primary != null) {
+            found.add(primary);
+        }
+        for (YearMonth ym : listV2EventYearMonthsDescending()) {
+            if (!ym.equals(primary) && isExistingV2EventDir(ym, encodedEvent)) {
+                found.add(ym);
+            }
+        }
+        return found;
+    }
+
+    private List<YearMonth> listV2EventYearMonthsDescending() {
+        Path v2Root = videoBucketRoot.resolve("retained-media/v2/events");
+        if (!isRegularNonSymlinkDirectory(v2Root)) {
+            return List.of();
+        }
+        List<String> years = new ArrayList<>();
+        try (DirectoryStream<Path> yearStream = Files.newDirectoryStream(v2Root)) {
+            for (Path entry : yearStream) {
+                String name = entry.getFileName().toString();
+                if (YEAR_DIR_PATTERN.matcher(name).matches() && isRegularNonSymlinkDirectory(entry)) {
+                    years.add(name);
+                }
+            }
+        } catch (IOException ignored) {
+            return List.of();
+        }
+        years.sort(Comparator.reverseOrder());
+
+        List<YearMonth> result = new ArrayList<>();
+        for (String year : years) {
+            Path yearDir = v2Root.resolve(year);
+            List<String> months = new ArrayList<>();
+            try (DirectoryStream<Path> monthStream = Files.newDirectoryStream(yearDir)) {
+                for (Path entry : monthStream) {
+                    String name = entry.getFileName().toString();
+                    if (MONTH_DIR_PATTERN.matcher(name).matches() && isRegularNonSymlinkDirectory(entry)) {
+                        months.add(name);
+                    }
+                }
+            } catch (IOException ignored) {
+                continue;
+            }
+            months.sort(Comparator.reverseOrder());
+            int yearInt = Integer.parseInt(year);
+            for (String month : months) {
+                result.add(YearMonth.of(yearInt, Integer.parseInt(month)));
+            }
+        }
+        return result;
+    }
+
+    private void cacheEventYearMonth(String encodedEvent, YearMonth yearMonth) {
+        if (encodedEvent == null || yearMonth == null) {
+            return;
+        }
+        synchronized (eventMonthCache) {
+            eventMonthCache.put(encodedEvent, yearMonth);
+        }
+    }
+
+    private void recordEventMonthIfV2Key(String encodedEvent, String key) {
+        if (key == null || !key.startsWith(V2_ROOT_PREFIX)) {
+            return;
+        }
+        String rest = key.substring(V2_ROOT_PREFIX.length());
+        if (rest.length() >= 7 && rest.charAt(4) == '/') {
+            String yStr = rest.substring(0, 4);
+            String mStr = rest.substring(5, 7);
+            if (YEAR_DIR_PATTERN.matcher(yStr).matches() && MONTH_DIR_PATTERN.matcher(mStr).matches()) {
+                cacheEventYearMonth(encodedEvent,
+                        YearMonth.of(Integer.parseInt(yStr), Integer.parseInt(mStr)));
+            }
+        }
     }
 
     public String manifestKey(Identity identity) {
@@ -223,9 +423,17 @@ public final class MediaSetStore {
     }
 
     public Optional<MediaManifest> findManifest(Identity identity) throws IOException {
-        String key = manifestKey(identity);
-        return bucketStore.objectExists(VIDEO_BUCKET, key)
-                ? Optional.of(readManifest(key)) : Optional.empty();
+        Objects.requireNonNull(identity, "identity");
+        YearMonth existingV2Month = findExistingV2EventYearMonth(encode(identity.eventId()));
+        if (existingV2Month != null) {
+            String v2Key = v2BaseKey(identity, existingV2Month) + "/" + MANIFEST_FILE;
+            if (bucketStore.objectExists(VIDEO_BUCKET, v2Key)) {
+                return Optional.of(readManifest(v2Key));
+            }
+        }
+        String v1Key = v1BaseKey(identity) + "/" + MANIFEST_FILE;
+        return bucketStore.objectExists(VIDEO_BUCKET, v1Key)
+                ? Optional.of(readManifest(v1Key)) : Optional.empty();
     }
 
     public Optional<MediaManifest> findSiblingManifestForSource(Identity identity,
@@ -253,20 +461,24 @@ public final class MediaSetStore {
         validateIdentity(eventId, "eventId");
         if (maximumEntries < 1)
             throw new IllegalArgumentException("maximumEntries must be positive");
-        String prefix = ROOT_PREFIX + encode(eventId) + "/";
+        String encodedEvent = encode(eventId);
         List<ManifestEntry> result = new ArrayList<>();
+        Set<String> seenSetIds = new HashSet<>();
         try {
-            for (String key : bucketStore.listObjects(VIDEO_BUCKET, prefix,
-                    "/" + MANIFEST_FILE, maximumEntries)) {
-                String normalizedKey = key.replace('\\', '/');
-                if (isFinalManifestKey(normalizedKey) && normalizedKey.startsWith(prefix)) {
-                    MediaManifest manifest = readManifest(normalizedKey);
-                    if (eventId.equals(manifest.eventId())
-                            && (manifest.lifecycleState() == MediaManifest.LifecycleState.AVAILABLE
-                            || manifest.lifecycleState() == MediaManifest.LifecycleState.HELD))
-                        result.add(new ManifestEntry(normalizedKey, manifest));
-                    if (result.size() >= maximumEntries)
-                        break;
+            // 1. Check v2 YYYY/MM/<encEvent>/ directories (newest-first, direct stat probe).
+            for (YearMonth ym : findAllExistingV2EventYearMonths(encodedEvent)) {
+                if (result.size() >= maximumEntries) {
+                    break;
+                }
+                String v2Prefix = V2_ROOT_PREFIX + formatYearMonth(ym) + "/" + encodedEvent + "/";
+                collectEventManifests(eventId, v2Prefix, maximumEntries, result, seenSetIds);
+            }
+
+            // 2. Transparent dual-read fallback to legacy v1/events/<encEvent>/.
+            if (result.size() < maximumEntries) {
+                String v1Prefix = ROOT_PREFIX + encodedEvent + "/";
+                if (isRegularNonSymlinkDirectory(videoBucketRoot.resolve(ROOT_PREFIX + encodedEvent))) {
+                    collectEventManifests(eventId, v1Prefix, maximumEntries, result, seenSetIds);
                 }
             }
         } catch (DataStoreException e) {
@@ -275,6 +487,31 @@ public final class MediaSetStore {
         result.sort(Comparator.comparing((ManifestEntry entry) -> entry.manifest().laneUid())
                 .thenComparing(entry -> entry.manifest().cameraUid()));
         return result;
+    }
+
+    private void collectEventManifests(String eventId, String prefix, int maximumEntries,
+                                       List<ManifestEntry> result, Set<String> seenSetIds)
+            throws IOException, DataStoreException {
+        int remaining = maximumEntries - result.size();
+        if (remaining <= 0) {
+            return;
+        }
+        for (String key : bucketStore.listObjects(VIDEO_BUCKET, prefix,
+                "/" + MANIFEST_FILE, remaining)) {
+            String normalizedKey = key.replace('\\', '/');
+            if (isFinalManifestKey(normalizedKey) && normalizedKey.startsWith(prefix)) {
+                MediaManifest manifest = readManifest(normalizedKey);
+                if (eventId.equals(manifest.eventId())
+                        && (manifest.lifecycleState() == MediaManifest.LifecycleState.AVAILABLE
+                        || manifest.lifecycleState() == MediaManifest.LifecycleState.HELD)
+                        && seenSetIds.add(manifest.mediaSetId())) {
+                    result.add(new ManifestEntry(normalizedKey, manifest));
+                }
+                if (result.size() >= maximumEntries) {
+                    break;
+                }
+            }
+        }
     }
 
     /**
@@ -291,26 +528,37 @@ public final class MediaSetStore {
         try {
             if (!bucketStore.bucketExists(VIDEO_BUCKET))
                 return result;
-            String cursor = "";
-            while (true) {
-                IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
-                        VIDEO_BUCKET, ROOT_PREFIX, "/" + MANIFEST_FILE, cursor, 1_000);
-                for (String key : page.keys()) {
-                    String normalizedKey = key.replace('\\', '/');
-                    if (isFinalManifestKey(normalizedKey))
-                        result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
-                }
-                if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
-                    break;
-                cursor = page.nextCursor();
-            }
+            collectAllManifestsForRoot(ROOT_PREFIX, result);
+            collectAllManifestsForRoot(V2_ROOT_PREFIX, result);
         } catch (DataStoreException e) {
             throw new IOException("Unable to list retained media catalog", e);
         }
         return result;
     }
 
-    /** Returns the next stable, lexicographically ordered slice of the committed catalog. */
+    private void collectAllManifestsForRoot(String rootPrefix, List<ManifestEntry> result)
+            throws IOException, DataStoreException {
+        String trimmedRoot = rootPrefix.endsWith("/")
+                ? rootPrefix.substring(0, rootPrefix.length() - 1) : rootPrefix;
+        if (!isRegularNonSymlinkDirectory(videoBucketRoot.resolve(trimmedRoot))) {
+            return;
+        }
+        String cursor = "";
+        while (true) {
+            IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                    VIDEO_BUCKET, rootPrefix, "/" + MANIFEST_FILE, cursor, 1_000);
+            for (String key : page.keys()) {
+                String normalizedKey = key.replace('\\', '/');
+                if (isFinalManifestKey(normalizedKey))
+                    result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
+            }
+            if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
+                break;
+            cursor = page.nextCursor();
+        }
+    }
+
+    /** Returns the next stable, lexicographically ordered slice of the committed catalog across v1 and v2. */
     public List<ManifestEntry> listManifests(String afterKey, int limit) throws IOException {
         if (limit < 1)
             throw new IllegalArgumentException("manifest listing limit must be positive");
@@ -319,26 +567,45 @@ public final class MediaSetStore {
         try {
             if (!bucketStore.bucketExists(VIDEO_BUCKET))
                 return result;
-            while (result.size() < limit) {
-                int remaining = limit - result.size();
-                IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
-                        VIDEO_BUCKET, ROOT_PREFIX, "/" + MANIFEST_FILE, cursor, remaining);
-                for (String key : page.keys()) {
-                    String normalizedKey = key.replace('\\', '/');
-                    if (isFinalManifestKey(normalizedKey)) {
-                        result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
-                        if (result.size() >= limit)
-                            break;
-                    }
+            if (cursor.isEmpty() || cursor.compareTo(V2_ROOT_PREFIX) < 0) {
+                collectManifestPageForRoot(ROOT_PREFIX, cursor, limit, result);
+                if (result.size() < limit) {
+                    collectManifestPageForRoot(V2_ROOT_PREFIX, "", limit, result);
                 }
-                if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
-                    break;
-                cursor = page.nextCursor();
+            } else {
+                collectManifestPageForRoot(V2_ROOT_PREFIX, cursor, limit, result);
             }
         } catch (DataStoreException e) {
             throw new IOException("Unable to scan retained media catalog", e);
         }
         return result;
+    }
+
+    private void collectManifestPageForRoot(String rootPrefix, String initialCursor, int limit,
+                                            List<ManifestEntry> result)
+            throws IOException, DataStoreException {
+        String trimmedRoot = rootPrefix.endsWith("/")
+                ? rootPrefix.substring(0, rootPrefix.length() - 1) : rootPrefix;
+        if (!isRegularNonSymlinkDirectory(videoBucketRoot.resolve(trimmedRoot))) {
+            return;
+        }
+        String cursor = initialCursor;
+        while (result.size() < limit) {
+            int remaining = limit - result.size();
+            IBucketStore.ObjectListingPage page = bucketStore.listObjectsPage(
+                    VIDEO_BUCKET, rootPrefix, "/" + MANIFEST_FILE, cursor, remaining);
+            for (String key : page.keys()) {
+                String normalizedKey = key.replace('\\', '/');
+                if (isFinalManifestKey(normalizedKey)) {
+                    result.add(new ManifestEntry(normalizedKey, readManifest(normalizedKey)));
+                    if (result.size() >= limit)
+                        break;
+                }
+            }
+            if (!page.truncated() || page.nextCursor() == null || page.nextCursor().equals(cursor))
+                break;
+            cursor = page.nextCursor();
+        }
     }
 
     public MediaManifest readManifest(String key) throws IOException {
@@ -379,7 +646,9 @@ public final class MediaSetStore {
                 || !identity.laneUid().equals(ledger.laneUid())
                 || !identity.cameraUid().equals(ledger.cameraUid()))
             throw new IOException("Ledger identity does not match its catalog key");
-        atomicWriteJson(ledgerKey(identity), ledger, MediaJobLedger.class);
+        String key = ledgerKey(identity);
+        atomicWriteJson(key, ledger, MediaJobLedger.class);
+        recordEventMonthIfV2Key(encode(identity.eventId()), key);
         if (ledger.state() == MediaJobLedger.JobState.DECODING
                 || ledger.state() == MediaJobLedger.JobState.PUBLISHING
                 || ledger.state() == MediaJobLedger.JobState.FAILED) {
@@ -408,6 +677,7 @@ public final class MediaSetStore {
             JpegFrameExtractor.verifyBaselineSrgbJpeg(partial);
             atomicReplace(partial, target);
             forceDirectory(target.getParent());
+            recordEventMonthIfV2Key(encode(identity.eventId()), key);
             JpegFrameExtractor.JpegInfo info = JpegFrameExtractor.verifyBaselineSrgbJpeg(target);
             return new PublishedAsset(key, sha256(target), Files.size(target), info.width(), info.height());
         } finally {
@@ -423,7 +693,8 @@ public final class MediaSetStore {
                 || !identity.laneUid().equals(manifest.laneUid())
                 || !identity.cameraUid().equals(manifest.cameraUid()))
             throw new IOException("Manifest identity does not match its catalog key");
-        validateManifestIdentityAndKeys(manifestKey(identity), manifest);
+        String key = manifestKey(identity);
+        validateManifestIdentityAndKeys(key, manifest);
         validateManifestAssetsExist(manifest);
         validateManifestSource(manifest);
         // Reserve both direct-addressed work queues before committing the manifest. Consumers use
@@ -432,8 +703,9 @@ public final class MediaSetStore {
         // leave neither lifecycle reconciliation nor pressure deletion without durable work.
         ensureCatalogCandidate(identity, manifest);
         ensurePressureCandidate(identity, manifest);
-        atomicWriteJson(manifestKey(identity), manifest, MediaManifest.class);
-        MediaManifest reopened = readManifest(manifestKey(identity));
+        atomicWriteJson(key, manifest, MediaManifest.class);
+        recordEventMonthIfV2Key(encode(identity.eventId()), key);
+        MediaManifest reopened = readManifest(key);
         if (!reopened.equals(manifest))
             throw new IOException("Published media manifest did not round-trip exactly");
         ensureManifestMaintenance(identity, manifest);
@@ -532,8 +804,10 @@ public final class MediaSetStore {
         }
         MediaPublicationCommit reserved = MediaPublicationCommit.reserved(
                 identity.mediaSetId(), graceSeconds);
-        atomicWriteJson(publicationCommitKey(identity), reserved,
+        String commitKey = publicationCommitKey(identity);
+        atomicWriteJson(commitKey, reserved,
                 MediaPublicationCommit.class);
+        recordEventMonthIfV2Key(encode(identity.eventId()), commitKey);
         return reserved;
     }
 
@@ -1095,8 +1369,7 @@ public final class MediaSetStore {
         if (existing.isPresent()) {
             MediaPressureJob member = existing.get();
             validatePressureJob(member);
-            Optional<MediaPressureJob> item = readInternalJson(
-                    pressureItemKey(member.sequence()), MediaPressureJob.class);
+            Optional<MediaPressureJob> item = readPressureItem(member.sequence());
             if (member.identity().equals(identity)
                     && member.sequence() >= state.headSequence()
                     && member.sequence() < state.nextSequence()
@@ -1118,8 +1391,7 @@ public final class MediaSetStore {
         if (state.headSequence() >= state.nextSequence())
             return Optional.empty();
         long sequence = state.headSequence();
-        Optional<MediaPressureJob> job = readInternalJson(pressureItemKey(sequence),
-                MediaPressureJob.class);
+        Optional<MediaPressureJob> job = readPressureItem(sequence);
         boolean currentMembership = false;
         if (job.isPresent()) {
             validatePressureJob(job.get());
@@ -1147,7 +1419,7 @@ public final class MediaSetStore {
             if (member.isPresent() && member.get().equals(job))
                 deleteIfPresent(pressureMemberKey(job.identity()));
         }
-        deleteIfPresent(pressureItemKey(entry.sequence()));
+        deletePressureItem(entry.sequence());
         writePressureQueueState(state.advance(Instant.now()));
     }
 
@@ -1180,7 +1452,7 @@ public final class MediaSetStore {
                 MediaPressureJob.class);
         atomicWriteJson(pressureMemberKey(replacement.identity()), replacement,
                 MediaPressureJob.class);
-        deleteIfPresent(pressureItemKey(entry.sequence()));
+        deletePressureItem(entry.sequence());
         writePressureQueueState(reserved.advance(Instant.now()));
     }
 
@@ -1216,7 +1488,7 @@ public final class MediaSetStore {
                 MediaPressureJob.class);
         deleteIfPresent(pressureMemberKey(identity));
         if (member.isPresent())
-            deleteIfPresent(pressureItemKey(member.get().sequence()));
+            deletePressureItem(member.get().sequence());
     }
 
     /**
@@ -1241,8 +1513,7 @@ public final class MediaSetStore {
         if (existing.isPresent()) {
             MediaCatalogJob member = existing.get();
             validateCatalogJob(member);
-            Optional<MediaCatalogJob> item = readInternalJson(
-                    catalogItemKey(member.sequence()), MediaCatalogJob.class);
+            Optional<MediaCatalogJob> item = readCatalogItem(member.sequence());
             if (member.identity().equals(identity)
                     && member.sequence() >= state.headSequence()
                     && member.sequence() < state.nextSequence()
@@ -1264,8 +1535,7 @@ public final class MediaSetStore {
         if (state.headSequence() >= state.nextSequence())
             return Optional.empty();
         long sequence = state.headSequence();
-        Optional<MediaCatalogJob> job = readInternalJson(catalogItemKey(sequence),
-                MediaCatalogJob.class);
+        Optional<MediaCatalogJob> job = readCatalogItem(sequence);
         boolean currentMembership = false;
         if (job.isPresent()) {
             validateCatalogJob(job.get());
@@ -1293,7 +1563,7 @@ public final class MediaSetStore {
             if (member.isPresent() && member.get().equals(job))
                 deleteIfPresent(catalogMemberKey(job.identity()));
         }
-        deleteIfPresent(catalogItemKey(entry.sequence()));
+        deleteCatalogItem(entry.sequence());
         writeCatalogQueueState(state.advance(Instant.now()));
     }
 
@@ -1325,7 +1595,7 @@ public final class MediaSetStore {
                 MediaCatalogJob.class);
         atomicWriteJson(catalogMemberKey(replacement.identity()), replacement,
                 MediaCatalogJob.class);
-        deleteIfPresent(catalogItemKey(entry.sequence()));
+        deleteCatalogItem(entry.sequence());
         writeCatalogQueueState(reserved.advance(Instant.now()));
     }
 
@@ -1358,7 +1628,41 @@ public final class MediaSetStore {
                 MediaCatalogJob.class);
         deleteIfPresent(catalogMemberKey(identity));
         if (member.isPresent())
-            deleteIfPresent(catalogItemKey(member.get().sequence()));
+            deleteCatalogItem(member.get().sequence());
+    }
+
+    private Optional<MediaPressureJob> readPressureItem(long sequence) throws IOException {
+        Optional<MediaPressureJob> sharded = readInternalJson(pressureItemKey(sequence),
+                MediaPressureJob.class);
+        if (sharded.isPresent()) {
+            return sharded;
+        }
+        return readInternalJson(legacyPressureItemKey(sequence), MediaPressureJob.class);
+    }
+
+    private void deletePressureItem(long sequence) throws IOException {
+        deleteIfPresent(pressureItemKey(sequence));
+        String legacyKey = legacyPressureItemKey(sequence);
+        if (bucketStore.objectExists(VIDEO_BUCKET, legacyKey)) {
+            deleteIfPresent(legacyKey);
+        }
+    }
+
+    private Optional<MediaCatalogJob> readCatalogItem(long sequence) throws IOException {
+        Optional<MediaCatalogJob> sharded = readInternalJson(catalogItemKey(sequence),
+                MediaCatalogJob.class);
+        if (sharded.isPresent()) {
+            return sharded;
+        }
+        return readInternalJson(legacyCatalogItemKey(sequence), MediaCatalogJob.class);
+    }
+
+    private void deleteCatalogItem(long sequence) throws IOException {
+        deleteIfPresent(catalogItemKey(sequence));
+        String legacyKey = legacyCatalogItemKey(sequence);
+        if (bucketStore.objectExists(VIDEO_BUCKET, legacyKey)) {
+            deleteIfPresent(legacyKey);
+        }
     }
 
     /**
@@ -1613,6 +1917,13 @@ public final class MediaSetStore {
             recordTerminalDeletion(identity);
         clearMaintenance(identity);
 
+        String setBase = entry.manifestKey().replace('\\', '/');
+        if (setBase.endsWith("/" + MANIFEST_FILE)) {
+            setBase = setBase.substring(0, setBase.length() - ("/" + MANIFEST_FILE).length());
+        } else {
+            setBase = baseKey(identity);
+        }
+
         long deletedBytes = 0;
         try {
             for (MediaManifest.Asset asset : manifest.assets())
@@ -1620,8 +1931,8 @@ public final class MediaSetStore {
             // A terminal set delete verifies the source is absent even when an older manifest says
             // DELETED. This also removes a directory entry replayed after a pre-upgrade crash.
             deletedBytes += deleteIfPresent(stripVideoBucket(manifest.source().objectKey()));
-            deletedBytes += deleteIfPresent(ledgerKey(identity));
-            deletedBytes += deleteIfPresent(publicationCommitKey(identity));
+            deletedBytes += deleteIfPresent(setBase + "/" + LEDGER_FILE);
+            deletedBytes += deleteIfPresent(setBase + "/" + PUBLICATION_COMMIT_FILE);
             deletedBytes += deleteIfPresent(entry.manifestKey());
             clearMaintenance(identity);
             clearPressureCandidate(identity);
@@ -2115,7 +2426,15 @@ public final class MediaSetStore {
         return ledger.updatedAt().plusSeconds(delayMinutes * 60L);
     }
 
-    private static String pressureItemKey(long sequence) {
+    public static String pressureItemKey(long sequence) {
+        if (sequence < 0)
+            throw new IllegalArgumentException("pressure queue sequence must not be negative");
+        String shard = String.format(Locale.ROOT, "%02x", (int) (sequence & 0xFFL));
+        return PRESSURE_QUEUE_ITEM_PREFIX + shard + "/"
+                + String.format(Locale.ROOT, "%019d.json", sequence);
+    }
+
+    public static String legacyPressureItemKey(long sequence) {
         if (sequence < 0)
             throw new IllegalArgumentException("pressure queue sequence must not be negative");
         return PRESSURE_QUEUE_ITEM_PREFIX
@@ -2128,7 +2447,15 @@ public final class MediaSetStore {
                 + mediaSetId + ".json";
     }
 
-    private static String catalogItemKey(long sequence) {
+    public static String catalogItemKey(long sequence) {
+        if (sequence < 0)
+            throw new IllegalArgumentException("catalog queue sequence must not be negative");
+        String shard = String.format(Locale.ROOT, "%02x", (int) (sequence & 0xFFL));
+        return CATALOG_QUEUE_ITEM_PREFIX + shard + "/"
+                + String.format(Locale.ROOT, "%019d.json", sequence);
+    }
+
+    public static String legacyCatalogItemKey(long sequence) {
         if (sequence < 0)
             throw new IllegalArgumentException("catalog queue sequence must not be negative");
         return CATALOG_QUEUE_ITEM_PREFIX
@@ -2520,19 +2847,46 @@ public final class MediaSetStore {
         }
         if (!identity.mediaSetId().equals(manifest.mediaSetId()))
             throw new IOException("Manifest media-set identity digest does not match its fields");
-        if (!manifestKey(identity).equals(key.replace('\\', '/')))
+        String normalizedKey = key.replace('\\', '/');
+        String expectedBase = resolveExpectedBaseForManifestKey(normalizedKey, identity);
+        if (expectedBase == null)
             throw new IOException("Manifest identity does not match its catalog path");
         for (MediaManifest.Asset asset : manifest.assets()) {
             int frameIndex = asset.position().ordinal() + 1;
-            if (!frameKey(identity, frameIndex).equals(asset.objectKey().replace('\\', '/')))
+            String expectedAssetKey = expectedBase + String.format(Locale.ROOT, "/frame-%02d.jpg", frameIndex);
+            if (!expectedAssetKey.equals(asset.objectKey().replace('\\', '/')))
                 throw new IOException("Manifest asset does not match its retained-media set path");
         }
         normalizedSourceKey(manifest.source().objectKey());
     }
 
+    private String resolveExpectedBaseForManifestKey(String normalizedKey, Identity identity) {
+        String v1Base = v1BaseKey(identity);
+        if ((v1Base + "/" + MANIFEST_FILE).equals(normalizedKey)) {
+            return v1Base;
+        }
+        if (normalizedKey.startsWith(V2_ROOT_PREFIX) && normalizedKey.endsWith("/" + MANIFEST_FILE)) {
+            String rest = normalizedKey.substring(V2_ROOT_PREFIX.length(),
+                    normalizedKey.length() - ("/" + MANIFEST_FILE).length());
+            // Expected v2 structure: YYYY/MM/<encEvent>/<encLane>/<encCam>
+            String[] parts = rest.split("/", -1);
+            if (parts.length == 5
+                    && YEAR_DIR_PATTERN.matcher(parts[0]).matches()
+                    && MONTH_DIR_PATTERN.matcher(parts[1]).matches()
+                    && encode(identity.eventId()).equals(parts[2])
+                    && encode(identity.laneUid()).equals(parts[3])
+                    && encode(identity.cameraUid()).equals(parts[4])) {
+                return V2_ROOT_PREFIX + rest;
+            }
+        }
+        return null;
+    }
+
     private static boolean isFinalManifestKey(String key) {
-        return key != null && key.startsWith(ROOT_PREFIX)
-                && key.endsWith("/" + MANIFEST_FILE) && !key.contains(PARTIAL_MARKER);
+        return key != null
+                && (key.startsWith(V2_ROOT_PREFIX) || key.startsWith(ROOT_PREFIX))
+                && key.endsWith("/" + MANIFEST_FILE)
+                && !key.contains(PARTIAL_MARKER);
     }
 
     private static Path partialSibling(Path target) {

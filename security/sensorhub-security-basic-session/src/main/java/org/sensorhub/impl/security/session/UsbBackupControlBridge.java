@@ -8,11 +8,15 @@ import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -29,6 +33,11 @@ import java.util.regex.Pattern;
  * the unprivileged {@code oscar} container.
  */
 final class UsbBackupControlBridge {
+    static final String PROP_CONTROL_DIR = "oscar.usbBackup.controlDir";
+    static final String ENV_CONTROL_DIR = "OSCAR_USB_BACKUP_CONTROL_DIR";
+    static final String DEFAULT_IPC_ROOT = "/run/oscar-host-ipc";
+    static final String IPC_CONTROL_SUBDIR = "usb-backup-control";
+    static final String DEFAULT_CONTROL_DIR = "/var/lib/oscar/.moduledata/usb-backup-control";
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final Set<String> ALLOWED_ACTIONS = Set.of(
             "prepare-drive", "set-mode", "sync", "eject", "attach", "verify", "refresh-status");
@@ -42,12 +51,38 @@ final class UsbBackupControlBridge {
     private final Logger log;
 
     UsbBackupControlBridge(Path identityStoreFile, Logger log) {
-        if (identityStoreFile != null && identityStoreFile.getParent() != null) {
-            this.controlDir = identityStoreFile.getParent().resolve("usb-backup-control");
-        } else {
-            this.controlDir = Paths.get("/var/lib/oscar/.moduledata/usb-backup-control");
-        }
+        Path legacyFallback = (identityStoreFile != null && identityStoreFile.getParent() != null)
+                ? identityStoreFile.getParent().resolve(IPC_CONTROL_SUBDIR)
+                : Paths.get(DEFAULT_CONTROL_DIR);
+        this.controlDir = resolveControlDir(
+                System.getProperty(PROP_CONTROL_DIR),
+                System.getenv(ENV_CONTROL_DIR),
+                Paths.get(DEFAULT_IPC_ROOT),
+                legacyFallback);
         this.log = log;
+    }
+
+    static Path resolveControlDir(
+            String propOverride,
+            String envOverride,
+            Path ipcRoot,
+            Path legacyFallback) {
+        if (propOverride != null && !propOverride.isBlank()) {
+            return Paths.get(propOverride.trim());
+        }
+        if (envOverride != null && !envOverride.isBlank()) {
+            return Paths.get(envOverride.trim());
+        }
+        if (ipcRoot != null) {
+            Path ipcCandidate = ipcRoot.resolve(IPC_CONTROL_SUBDIR);
+            if (Files.isDirectory(ipcRoot, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcRoot)
+                    && Files.isDirectory(ipcCandidate, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcCandidate)) {
+                return ipcCandidate;
+            }
+        }
+        return legacyFallback;
     }
 
     Path getControlDir() {
@@ -258,8 +293,20 @@ final class UsbBackupControlBridge {
         Files.createDirectories(controlDir);
         Path tmp = controlDir.resolve(".request." + UUID.randomUUID() + ".tmp");
         Path dest = controlDir.resolve("request.json");
-        Files.writeString(tmp, GSON.toJson(req) + "\n", StandardCharsets.UTF_8);
-        Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        byte[] bytes = (GSON.toJson(req) + "\n").getBytes(StandardCharsets.UTF_8);
+        try {
+            try (FileChannel channel = FileChannel.open(
+                    tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                ByteBuffer buf = ByteBuffer.wrap(bytes);
+                while (buf.hasRemaining()) {
+                    channel.write(buf);
+                }
+                channel.force(true);
+            }
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     private static String optString(JsonObject obj, String key) {

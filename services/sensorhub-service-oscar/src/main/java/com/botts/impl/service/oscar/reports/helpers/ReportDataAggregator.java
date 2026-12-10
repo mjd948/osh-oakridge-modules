@@ -368,7 +368,7 @@ public final class ReportDataAggregator {
             if (db.getDataStreamStore() != null) {
                 DataStreamFilter laneDsFilter = new DataStreamFilter.Builder()
                         .withObservedProperties(ALL_REPORT_OBSERVED_PROPERTIES)
-                        .withCurrentVersion()
+                        .withAllVersions()
                         .build();
                 try (var dsStream = db.getDataStreamStore().select(laneDsFilter)) {
                     dsStream.forEach(ds -> {
@@ -387,7 +387,7 @@ public final class ReportDataAggregator {
             if (db.getCommandStreamStore() != null) {
                 CommandStreamFilter adjCsFilter = new CommandStreamFilter.Builder()
                         .withControlInputNames("adjudicationControl")
-                        .withCurrentVersion()
+                        .withAllVersions()
                         .build();
                 try (var csStream = db.getCommandStreamStore().select(adjCsFilter)) {
                     csStream.forEach(cs -> {
@@ -485,7 +485,7 @@ public final class ReportDataAggregator {
             IObsSystemDatabase db = missingUids.isEmpty() ? null : getDatabase(module);
             if (db != null && db.getSystemDescStore() != null) {
                 try (var sysStream = db.getSystemDescStore().select(
-                        new SystemFilter.Builder().withUniqueIDs(missingUids).withCurrentVersion().build())) {
+                        new SystemFilter.Builder().withUniqueIDs(missingUids).withAllVersions().build())) {
                     sysStream.forEach(sys -> {
                         if (sys != null && sys.getUniqueIdentifier() != null
                                 && sys.getName() != null && !sys.getName().isBlank()) {

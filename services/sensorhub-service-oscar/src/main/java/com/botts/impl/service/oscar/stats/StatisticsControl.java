@@ -14,12 +14,17 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class StatisticsControl extends AbstractSensorControl<OSCARSystem> implements IStreamingControlInterfaceWithResult {
 
     public static final String NAME = "statsRequest";
     public static final String LABEL = "Stats Request";
     public static final String DESCRIPTION = "Control interface to request up to date stats";
+
+    private static final ExecutorService STATS_COMMAND_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
 
     private DataComponent resultDescription;
     private DataComponent commandDescription;
@@ -92,7 +97,7 @@ public class StatisticsControl extends AbstractSensorControl<OSCARSystem> implem
                     .withStatusCode(ICommandStatus.CommandStatusCode.COMPLETED)
                     .withExecutionTime(TimeExtent.period(Instant.ofEpochMilli(execStartTime), Instant.now()))
                     .build();
-        });
+        }, STATS_COMMAND_EXECUTOR);
     }
 
     @Override

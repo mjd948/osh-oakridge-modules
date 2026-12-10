@@ -16,7 +16,11 @@
 package com.botts.impl.service.oscar.diagnostics;
 
 import com.botts.impl.service.oscar.OSCARServiceConfig;
+import com.botts.impl.service.oscar.diagnostics.health.HostHealthStatusInspector;
 import com.botts.impl.service.oscar.diagnostics.health.OperatorAssessmentManager;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemDiagnosticsConfig;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
+import com.botts.impl.service.oscar.diagnostics.health.advisor.EquipmentDiagnosticAdvisorRegistry;
 import com.botts.impl.system.lane.AdjudicationControl.AdjudicationAuditEvent;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -252,6 +256,118 @@ public class SystemDiagnosticsServletTest {
         JsonObject bfJson = JsonParser.parseString(bfOk.bodyUtf8()).getAsJsonObject();
         assertTrue(bfJson.has("state"));
         assertEquals("COMPLETED", bfJson.get("state").getAsString());
+    }
+
+    @Test
+    public void hostHealthEndpointAndSubsystemsHostSnapshotExposeAdditiveScadaFieldsAndOmitWindowsNullsOnLinux() throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-09T13:38:00Z"), ZoneOffset.UTC);
+        Path missingTls = tempFolder.getRoot().toPath().resolve("missing-tls.pem");
+        Path missingUps = tempFolder.getRoot().toPath().resolve("missing-ups.json");
+        Path hostHealthFile = tempFolder.newFile("host-health-status.json").toPath();
+        Files.writeString(hostHealthFile, """
+                {
+                  "schemaVersion": 1,
+                  "updatedAt": "2026-12-09T13:37:50Z",
+                  "osFamily": "Ubuntu 26.04.1 LTS",
+                  "diskUsedPct": 14.2,
+                  "cpuTempCMax": 59.5,
+                  "nicLinkSpeedMbps": 1000,
+                  "ntpOffsetMs": 0.4,
+                  "ntpSynced": true,
+                  "backupEnabled": true,
+                  "inodeUsedPct": 5.2,
+                  "inodeUsedCount": 54408,
+                  "inodeTotalCount": 1048576,
+                  "maxFlatDirEntries": 1240,
+                  "backupLastVerifiedAt": "2026-12-09T12:00:00Z",
+                  "backupVerifyPassed": true,
+                  "backupVerifyMessage": "SHA-256 verified",
+                  "containerRuntime": "linux-dockerd",
+                  "wslVhdxBytes": null,
+                  "wslVhdxSparse": null,
+                  "dockerBackendRssBytes": null,
+                  "vmmemWslBytes": null,
+                  "hostWatchdogActive": true
+                }
+                """, StandardCharsets.UTF_8);
+
+        ISensorHub hub = stubHub(Map.of(
+                "admin", List.of("admin"),
+                "operator", List.of("operator"),
+                "svc-fed-node1", List.of("operator")
+        ));
+        HostHealthStatusInspector hostInspector = new HostHealthStatusInspector(hostHealthFile, clock);
+        UpsStatusInspector upsInspector = new UpsStatusInspector(missingUps, clock);
+        GatewayTlsCertInspector tlsInspector = new GatewayTlsCertInspector(missingTls, clock);
+        Path stateDir = tempFolder.newFolder("diag-state").toPath();
+        SubsystemHealthManager healthManager = new SubsystemHealthManager(
+                hub,
+                new OSCARServiceConfig(),
+                new SubsystemDiagnosticsConfig(),
+                stateDir,
+                hostInspector,
+                upsInspector,
+                tlsInspector,
+                new EquipmentDiagnosticAdvisorRegistry(),
+                clock,
+                LoggerFactory.getLogger(SystemDiagnosticsServletTest.class)
+        );
+        SystemDiagnosticsServlet servlet = new SystemDiagnosticsServlet(
+                hub,
+                tlsInspector,
+                upsInspector,
+                hostInspector,
+                healthManager,
+                null,
+                LoggerFactory.getLogger(SystemDiagnosticsServletTest.class)
+        );
+
+        // Unauthenticated and federation service accounts rejected
+        ResponseCapture unauth = new ResponseCapture();
+        servlet.doGet(stubRequest("/host-health", null), unauth.proxy());
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, unauth.status);
+
+        ResponseCapture fed = new ResponseCapture();
+        servlet.doGet(stubRequest("/host-health", "svc-fed-node1"), fed.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, fed.status);
+
+        // Authenticated operator receives HTTP 200 with full Linux SCADA telemetry and zero Windows VHDX/WSL keys
+        ResponseCapture ok = new ResponseCapture();
+        servlet.doGet(stubRequest("/host-health", "operator"), ok.proxy());
+        assertEquals(HttpServletResponse.SC_OK, ok.status);
+        assertEquals("no-store", ok.headers.get("Cache-Control"));
+        assertEquals("nosniff", ok.headers.get("X-Content-Type-Options"));
+
+        JsonObject hostJson = JsonParser.parseString(ok.bodyUtf8()).getAsJsonObject();
+        assertTrue(hostJson.get("configured").getAsBoolean());
+        assertTrue(hostJson.get("available").getAsBoolean());
+        assertEquals("Ubuntu 26.04.1 LTS", hostJson.get("osFamily").getAsString());
+        assertEquals(5.2, hostJson.get("inodeUsedPct").getAsDouble(), 0.001);
+        assertEquals(54408L, hostJson.get("inodeUsedCount").getAsLong());
+        assertEquals(1048576L, hostJson.get("inodeTotalCount").getAsLong());
+        assertEquals(1240L, hostJson.get("maxFlatDirEntries").getAsLong());
+        assertTrue(hostJson.get("backupEnabled").getAsBoolean());
+        assertEquals("2026-12-09T12:00:00Z", hostJson.get("backupLastVerifiedAt").getAsString());
+        assertTrue(hostJson.get("backupVerifyPassed").getAsBoolean());
+        assertEquals("SHA-256 verified", hostJson.get("backupVerifyMessage").getAsString());
+        assertEquals("linux-dockerd", hostJson.get("containerRuntime").getAsString());
+        assertTrue(hostJson.get("hostWatchdogActive").getAsBoolean());
+        assertFalse(hostJson.has("wslVhdxBytes"));
+        assertFalse(hostJson.has("wslVhdxSparse"));
+        assertFalse(hostJson.has("dockerBackendRssBytes"));
+        assertFalse(hostJson.has("vmmemWslBytes"));
+
+        // GET /subsystems hostSnapshot carries the exact same additive SCADA fields
+        ResponseCapture subOk = new ResponseCapture();
+        servlet.doGet(stubRequest("/subsystems", "admin"), subOk.proxy());
+        assertEquals(HttpServletResponse.SC_OK, subOk.status);
+        JsonObject subSnapshot = JsonParser.parseString(subOk.bodyUtf8())
+                .getAsJsonObject()
+                .getAsJsonObject("hostSnapshot");
+        assertEquals("linux-dockerd", subSnapshot.get("containerRuntime").getAsString());
+        assertEquals(5.2, subSnapshot.get("inodeUsedPct").getAsDouble(), 0.001);
+        assertTrue(subSnapshot.get("hostWatchdogActive").getAsBoolean());
+        assertFalse(subSnapshot.has("wslVhdxBytes"));
     }
 
     private static ISensorHub stubHub(Map<String, Collection<String>> userRoles) {

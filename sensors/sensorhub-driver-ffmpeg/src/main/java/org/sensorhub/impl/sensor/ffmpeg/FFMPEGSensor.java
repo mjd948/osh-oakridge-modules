@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * Sensor driver that can read video data that is compatible with FFMPEG.
@@ -37,6 +38,10 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
     private static final Logger logger = LoggerFactory.getLogger(FFMPEGSensor.class);
 
     static final long DEFAULT_RECONNECT_PERIOD_MS = 2_000L;
+    static final long MAX_RECONNECT_BACKOFF_MS = 60_000L;
+    static final long STABLE_CONNECTION_RESET_MS = 30_000L;
+    static final int RECONNECT_LOG_BURST_LIMIT = 3;
+    static final long RECONNECT_LOG_MIN_INTERVAL_MS = 60_000L;
     static final long POST_CONNECT_STATUS_CONFIRMATION_DELAY_MS = 1_500L;
 
     private final Object reconnectLock = new Object();
@@ -47,14 +52,30 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
     private ScheduledFuture<?> postConnectStatusTask;
     private boolean reconnectEnabled;
     private int currentReconnect;
+    private int reconnectBackoffStep;
+    private long connectedAtNanos;
+    private boolean hasConnectedTimestamp;
+    private int reconnectNoticeBurstCount;
+    private int suppressedReconnectNotices;
+    private long lastReconnectNoticeNanos;
+    private boolean hasLastReconnectNotice;
+    private long lastScheduledReconnectDelayMs;
+    private int emittedReconnectNoticeCount;
     private int heartbeatTickCount;
     long postConnectStatusDelayMs = POST_CONNECT_STATUS_CONFIRMATION_DELAY_MS;
+    long maxReconnectBackoffMs = MAX_RECONNECT_BACKOFF_MS;
+    long stableConnectionResetMs = STABLE_CONNECTION_RESET_MS;
+    long reconnectLogMinIntervalMs = RECONNECT_LOG_MIN_INTERVAL_MS;
+    LongSupplier nanoClock = System::nanoTime;
 
     @Override
     protected void doInit() throws SensorHubException {
         disableReconnect();
         super.doInit();
-        currentReconnect = 0;
+        synchronized (reconnectLock) {
+            currentReconnect = 0;
+            resetFlapContainmentStateLocked();
+        }
 
         // We need the background thread here since we start reading the video data immediately in order to determine
         // the video size.
@@ -95,10 +116,14 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
             scheduleReconnect(e);
             return;
         }
+        synchronized (reconnectLock) {
+            currentReconnect = 0;
+            connectedAtNanos = nanoClock.getAsLong();
+            hasConnectedTimestamp = true;
+        }
         publishConnectionStatus(true);
         schedulePostConnectStatusConfirmation();
 
-        currentReconnect = 0;
         startStreamMonitor(mpegTsProcessor);
     }
 
@@ -183,10 +208,21 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
         final int attempt;
         final int maxAttempts;
         final long delayMillis;
+        final String statusNotice;
 
         synchronized (reconnectLock) {
             if (!reconnectEnabled || (reconnectTask != null && !reconnectTask.isDone()))
                 return;
+
+            long nowNanos = nanoClock.getAsLong();
+            if (hasConnectedTimestamp) {
+                long uptimeMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, nowNanos - connectedAtNanos));
+                connectedAtNanos = 0L;
+                hasConnectedTimestamp = false;
+                if (uptimeMs >= Math.max(0L, stableConnectionResetMs)) {
+                    resetFlapContainmentStateLocked();
+                }
+            }
 
             maxAttempts = config.connectionConfig.reconnectAttempts;
             if (maxAttempts == 0 || (maxAttempts > 0 && currentReconnect >= maxAttempts)) {
@@ -199,12 +235,15 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
             }
 
             attempt = ++currentReconnect;
-            delayMillis = config.connectionConfig.reconnectPeriod > 0
+            long baseDelayMillis = config.connectionConfig.reconnectPeriod > 0
                     ? config.connectionConfig.reconnectPeriod
                     : DEFAULT_RECONNECT_PERIOD_MS;
+            delayMillis = computeBoundedBackoffDelayMs(baseDelayMillis, reconnectBackoffStep, maxReconnectBackoffMs);
+            reconnectBackoffStep = Math.min(reconnectBackoffStep + 1, 30);
+            lastScheduledReconnectDelayMs = delayMillis;
+
             String attemptLimit = maxAttempts < 0 ? "unlimited" : Integer.toString(maxAttempts);
-            reportStatus("Reconnect attempt " + attempt + "/" + attemptLimit
-                    + " in " + delayMillis + " ms");
+            statusNotice = formatRateLimitedReconnectNoticeLocked(attempt, attemptLimit, delayMillis, nowNanos);
 
             reconnectTask = reconnectExecutor.schedule(() -> {
                 synchronized (reconnectLock) {
@@ -216,6 +255,60 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
                 attemptStreamReconnect();
             }, delayMillis, TimeUnit.MILLISECONDS);
         }
+
+        if (statusNotice != null) {
+            reportStatus(statusNotice);
+            logger.warn("Camera {} reconnect scheduled: {}", getLocalID(), statusNotice);
+        } else {
+            logger.debug("Camera {} reconnect attempt {} scheduled in {} ms (rate-limited status)",
+                    getLocalID(), attempt, delayMillis);
+        }
+    }
+
+    static long computeBoundedBackoffDelayMs(long baseDelayMillis, int backoffStep, long maxBackoffMillis) {
+        long safeBase = Math.max(1L, baseDelayMillis);
+        long safeCap = Math.max(safeBase, maxBackoffMillis);
+        int shift = Math.max(0, Math.min(backoffStep, 30));
+        if (safeBase >= (safeCap >> shift)) {
+            return safeCap;
+        }
+        return Math.min(safeCap, safeBase << shift);
+    }
+
+    private String formatRateLimitedReconnectNoticeLocked(
+            int attempt, String attemptLimit, long delayMillis, long nowNanos) {
+        boolean withinBurst = reconnectNoticeBurstCount < RECONNECT_LOG_BURST_LIMIT;
+        long elapsedSinceLastMs = !hasLastReconnectNotice
+                ? Long.MAX_VALUE
+                : TimeUnit.NANOSECONDS.toMillis(Math.max(0L, nowNanos - lastReconnectNoticeNanos));
+        boolean intervalElapsed = elapsedSinceLastMs >= Math.max(0L, reconnectLogMinIntervalMs);
+        if (!withinBurst && !intervalElapsed) {
+            suppressedReconnectNotices++;
+            return null;
+        }
+
+        int suppressed = suppressedReconnectNotices;
+        suppressedReconnectNotices = 0;
+        reconnectNoticeBurstCount++;
+        lastReconnectNoticeNanos = nowNanos;
+        hasLastReconnectNotice = true;
+        emittedReconnectNoticeCount++;
+
+        String baseMessage = "Reconnect attempt " + attempt + "/" + attemptLimit + " in " + delayMillis + " ms";
+        if (suppressed > 0) {
+            return baseMessage + " (suppressed " + suppressed + " repeated reconnect notices)";
+        }
+        return baseMessage;
+    }
+
+    private void resetFlapContainmentStateLocked() {
+        reconnectBackoffStep = 0;
+        connectedAtNanos = 0L;
+        hasConnectedTimestamp = false;
+        reconnectNoticeBurstCount = 0;
+        suppressedReconnectNotices = 0;
+        lastReconnectNoticeNanos = 0L;
+        hasLastReconnectNotice = false;
     }
 
     void attemptStreamReconnect() {
@@ -251,6 +344,8 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
                 return;
             }
             currentReconnect = 0;
+            connectedAtNanos = nanoClock.getAsLong();
+            hasConnectedTimestamp = true;
         }
         publishConnectionStatus(true);
         schedulePostConnectStatusConfirmation();
@@ -313,6 +408,7 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
         synchronized (reconnectLock) {
             reconnectEnabled = false;
             heartbeatTickCount = 0;
+            resetFlapContainmentStateLocked();
             if (reconnectTask != null) {
                 reconnectTask.cancel(true);
                 reconnectTask = null;
@@ -346,6 +442,30 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
     int getReconnectAttemptCount() {
         synchronized (reconnectLock) {
             return currentReconnect;
+        }
+    }
+
+    int getReconnectBackoffStep() {
+        synchronized (reconnectLock) {
+            return reconnectBackoffStep;
+        }
+    }
+
+    long getLastScheduledReconnectDelayMs() {
+        synchronized (reconnectLock) {
+            return lastScheduledReconnectDelayMs;
+        }
+    }
+
+    int getEmittedReconnectNoticeCount() {
+        synchronized (reconnectLock) {
+            return emittedReconnectNoticeCount;
+        }
+    }
+
+    int getSuppressedReconnectNoticeCount() {
+        synchronized (reconnectLock) {
+            return suppressedReconnectNotices;
         }
     }
 

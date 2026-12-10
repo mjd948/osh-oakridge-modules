@@ -17,6 +17,7 @@ import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.utils.Async;
 import org.vast.data.TextEncodingImpl;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -32,6 +33,14 @@ import java.util.function.Supplier;
 public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
 
     public static final String NAME = "siteStatistics";
+    public static final String PROP_INTERACTIVE_REFRESH_WAIT_MS = "oscar.stats.interactiveRefreshWaitMs";
+    static final long DEFAULT_INTERACTIVE_REFRESH_WAIT_MS = 10_000L;
+    private static final long MIN_INTERACTIVE_REFRESH_WAIT_MS = 50L;
+    private static final long MAX_INTERACTIVE_REFRESH_WAIT_MS = 14_000L;
+    private static final Duration ROLLING_BASELINE_MAX_ANCHOR_AGE = Duration.ofHours(6);
+    private static final Duration ROLLING_BASELINE_MAX_STEP = Duration.ofHours(2);
+    private static final ExecutorService INTERACTIVE_REFRESH_EXECUTOR =
+            Executors.newVirtualThreadPerTaskExecutor();
     private static final long DEFAULT_STOP_TIMEOUT_MILLIS = 5_000L;
     private static final Instant LEGACY_STATS_EPOCH_SECONDS_MIN =
             Instant.parse("2020-01-01T00:00:00Z");
@@ -78,6 +87,7 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
 
     private final Object lifecycleMonitor = new Object();
     private final Object workMonitor = new Object();
+    private final Object inFlightLock = new Object();
     private final ReentrantLock publicationLock = new ReentrantLock(true);
     private final Set<StatisticsWork> activeWork = new HashSet<>();
     private final ThreadLocal<Boolean> operationScope =
@@ -87,10 +97,29 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
     private final AtomicReference<RuntimeException> unsafeStopFailure = new AtomicReference<>();
     private volatile boolean stopRequested;
     private long lifecycleGeneration;
+    private int pendingInteractiveRefreshes;
+    private InFlightPublication inFlightPublication;
+    private volatile RollingBaseline rollingBaseline;
+    private volatile long interactiveRefreshWaitMs = resolveInteractiveRefreshWaitMs();
     private ScheduledExecutorService service;
     private final IObsSystemDatabase database;
 
+    private record InFlightPublication(
+            CompletableFuture<BigId> future,
+            java.util.concurrent.atomic.AtomicBoolean interactiveWaiter) {
+    }
+
     private record LastStatisticObservationData(Instant timestamp, Statistics total) {
+
+    }
+
+    private record RollingBaseline(
+            Instant timestamp,
+            Instant anchoredAt,
+            Statistics allTime,
+            Statistics monthly,
+            Statistics weekly,
+            Statistics daily) {
 
     }
 
@@ -161,6 +190,7 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
             synchronized (workMonitor) {
                 stopRequested = true;
                 lifecycleGeneration++;
+                rollingBaseline = null;
                 requestActiveWorkCancellationLocked();
             }
             if (service != null)
@@ -200,7 +230,7 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
                 boolean schedulerTerminated = stopping == null || stopping.isTerminated();
                 boolean workTerminated;
                 synchronized (workMonitor) {
-                    workTerminated = activeWork.isEmpty();
+                    workTerminated = activeWork.isEmpty() && pendingInteractiveRefreshes == 0;
                 }
                 if (schedulerTerminated && workTerminated)
                     break;
@@ -213,7 +243,7 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
                     stopping.awaitTermination(slice, TimeUnit.NANOSECONDS);
                 } else {
                     synchronized (workMonitor) {
-                        if (!activeWork.isEmpty())
+                        if (!activeWork.isEmpty() || pendingInteractiveRefreshes > 0)
                             TimeUnit.NANOSECONDS.timedWait(workMonitor, slice);
                     }
                 }
@@ -239,23 +269,185 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
 
     public final void publishLatestStatistics() {
         runSerializedPublication(() -> runCancellableStatistics(() -> {
-            publishLatestStatisticsWithinScope();
-            return null;
+            InFlightPublication flight = registerInFlightIfAbsent(false);
+            BigId previousObservationId = flight != null ? tryGetLatestObservationIdWithinScope() : null;
+            try {
+                publishLatestStatisticsWithinScope();
+                if (flight != null) {
+                    BigId resolvedId = flight.interactiveWaiter().get()
+                            ? waitForLatestObservationIdWithinScope(previousObservationId)
+                            : tryGetLatestObservationIdWithinScope();
+                    flight.future().complete(resolvedId);
+                }
+                return null;
+            } catch (Throwable error) {
+                if (flight != null) {
+                    flight.future().completeExceptionally(error);
+                }
+                throw error;
+            } finally {
+                clearInFlightIfSame(flight);
+            }
         }));
     }
 
     /**
      * Publishes a complete site-statistics record and returns the ID assigned to that
-     * exact publication.  The baseline lookup, publication, and fresh-ID check are
-     * serialized with scheduled publications so a caller can never be handed an older
-     * observation merely because one already exists in the datastore.
+     * exact publication, coalescing concurrent interactive/scheduled refreshes onto a single
+     * in-flight publication and bounding interactive HTTP wait time so 50-lane cold-cache
+     * Parquet stage sealing ({@code HH:05}/{@code HH:35}) never blocks requests for 90s.
+     *
+     * <p>When a fresh publication completes within the interactive wait budget (default 10s,
+     * strictly under 15s), the newly persisted observation ID is returned. If a cold stage-seal
+     * stall pushes refresh duration past the interactive wait budget and a committed snapshot
+     * already exists, the latest committed snapshot ID is returned promptly while the single-flight
+     * refresh finishes asynchronously in the background.</p>
      */
     public final BigId publishLatestStatisticsAndGetObservationId() {
-        return runSerializedPublication(() -> runCancellableStatistics(() -> {
-            BigId previousObservationId = getLatestObservationIdWithinScope();
-            publishLatestStatisticsWithinScope();
-            return waitForLatestObservationIdWithinScope(previousObservationId);
-        }));
+        if (stopRequested) {
+            throw new CancellationException("Statistics output is stopping");
+        }
+        InFlightPublication flight = joinOrStartInteractiveRefresh();
+        long waitMs = interactiveRefreshWaitMs;
+        try {
+            return flight.future().get(waitMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timedOut) {
+            BigId committedSnapshot = tryGetLatestObservationIdWithinScope();
+            if (committedSnapshot != null) {
+                getLogger().info(
+                        "National statistics refresh exceeded interactive budget ({} ms) during cold-tier "
+                                + "contention; returning latest committed snapshot {} while background refresh completes",
+                        waitMs, committedSnapshot);
+                return committedSnapshot;
+            }
+            // No committed baseline exists yet (e.g., first boot before any siteStatistics row);
+            // wait for the single-flight refresh to produce the initial snapshot.
+            try {
+                return flight.future().get();
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                CancellationException cancelled =
+                        new CancellationException("Interrupted while waiting for initial statistics snapshot");
+                cancelled.initCause(ie);
+                throw cancelled;
+            } catch (ExecutionException ee) {
+                throw unwrapExecutionException(ee);
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            CancellationException cancelled =
+                    new CancellationException("Interrupted while waiting for statistics refresh");
+            cancelled.initCause(ie);
+            throw cancelled;
+        } catch (ExecutionException ee) {
+            throw unwrapExecutionException(ee);
+        }
+    }
+
+    private InFlightPublication joinOrStartInteractiveRefresh() {
+        InFlightPublication started;
+        synchronized (inFlightLock) {
+            if (inFlightPublication != null && !inFlightPublication.future().isDone()) {
+                inFlightPublication.interactiveWaiter().set(true);
+                return inFlightPublication;
+            }
+            synchronized (workMonitor) {
+                if (stopRequested) {
+                    throw new CancellationException("Statistics output is stopping");
+                }
+                pendingInteractiveRefreshes++;
+            }
+            started = new InFlightPublication(
+                    new CompletableFuture<>(),
+                    new java.util.concurrent.atomic.AtomicBoolean(true));
+            inFlightPublication = started;
+        }
+
+        final InFlightPublication flight = started;
+        try {
+            INTERACTIVE_REFRESH_EXECUTOR.execute(() -> {
+                try {
+                    BigId latestId = runSerializedPublication(() -> runCancellableStatistics(() -> {
+                        BigId previousObservationId = getLatestObservationIdWithinScope();
+                        publishLatestStatisticsWithinScope();
+                        return waitForLatestObservationIdWithinScope(previousObservationId);
+                    }));
+                    flight.future().complete(latestId);
+                } catch (Throwable error) {
+                    flight.future().completeExceptionally(error);
+                } finally {
+                    clearInFlightIfSame(flight);
+                    synchronized (workMonitor) {
+                        pendingInteractiveRefreshes--;
+                        workMonitor.notifyAll();
+                    }
+                }
+            });
+        } catch (RuntimeException | Error submitError) {
+            clearInFlightIfSame(flight);
+            synchronized (workMonitor) {
+                pendingInteractiveRefreshes--;
+                workMonitor.notifyAll();
+            }
+            flight.future().completeExceptionally(submitError);
+            throw submitError;
+        }
+        return flight;
+    }
+
+    private InFlightPublication registerInFlightIfAbsent(boolean interactive) {
+        synchronized (inFlightLock) {
+            if (inFlightPublication != null && !inFlightPublication.future().isDone()) {
+                return null;
+            }
+            InFlightPublication flight = new InFlightPublication(
+                    new CompletableFuture<>(),
+                    new java.util.concurrent.atomic.AtomicBoolean(interactive));
+            inFlightPublication = flight;
+            return flight;
+        }
+    }
+
+    private void clearInFlightIfSame(InFlightPublication flight) {
+        if (flight == null) {
+            return;
+        }
+        synchronized (inFlightLock) {
+            if (inFlightPublication == flight) {
+                inFlightPublication = null;
+            }
+        }
+    }
+
+    private static RuntimeException unwrapExecutionException(ExecutionException ee) {
+        Throwable cause = ee.getCause();
+        if (cause instanceof RuntimeException runtime) {
+            return runtime;
+        }
+        if (cause instanceof Error error) {
+            throw error;
+        }
+        return new IllegalStateException("Statistics refresh failed", cause != null ? cause : ee);
+    }
+
+    private static long resolveInteractiveRefreshWaitMs() {
+        String raw = System.getProperty(PROP_INTERACTIVE_REFRESH_WAIT_MS);
+        if (raw != null && !raw.isBlank()) {
+            try {
+                long parsed = Long.parseLong(raw.trim());
+                return Math.max(MIN_INTERACTIVE_REFRESH_WAIT_MS,
+                        Math.min(MAX_INTERACTIVE_REFRESH_WAIT_MS, parsed));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return DEFAULT_INTERACTIVE_REFRESH_WAIT_MS;
+    }
+
+    void setInteractiveRefreshWaitMsForTest(long waitMs) {
+        if (waitMs <= 0L) {
+            throw new IllegalArgumentException("interactiveRefreshWaitMs must be positive");
+        }
+        this.interactiveRefreshWaitMs = waitMs;
     }
 
     /**
@@ -314,30 +506,62 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
 
         publicationStreamSnapshot.set(new AtomicReference<>());
         try {
+            Statistics newAllTime;
+            Statistics monthly;
+            Statistics weekly;
+            Statistics daily;
+            Instant anchoredAt;
+
+            Instant monthStart = now.minus(30, ChronoUnit.DAYS);
+            Instant weekStart = now.minus(7, ChronoUnit.DAYS);
+            Instant dayStart = now.minus(24, ChronoUnit.HOURS);
+
+            RollingBaseline baseline = this.rollingBaseline;
             if (lastStatisticObservationData != null) {
                 Instant lastTimestamp = lastStatisticObservationData.timestamp();
                 Statistics previousTotal = lastStatisticObservationData.total();
                 Statistics incrementalStats = getStatsAfter(lastTimestamp, now, Set.of());
+                newAllTime = previousTotal.add(incrementalStats);
 
-                Statistics newTotal = previousTotal.add(incrementalStats);
+                if (canAdvanceRollingBaseline(baseline, lastTimestamp, now)) {
+                    Statistics expiredMonthly = getStatsClosedOpen(
+                            lastTimestamp.minus(30, ChronoUnit.DAYS), monthStart, Set.of());
+                    Statistics expiredWeekly = getStatsClosedOpen(
+                            lastTimestamp.minus(7, ChronoUnit.DAYS), weekStart, Set.of());
+                    Statistics expiredDaily = getStatsClosedOpen(
+                            lastTimestamp.minus(24, ChronoUnit.HOURS), dayStart, Set.of());
 
-                i = populateDataBlockWithStats(dataBlock, i, newTotal);
+                    Statistics slidMonthly = baseline.monthly().add(incrementalStats).subtractExactOrNull(expiredMonthly);
+                    Statistics slidWeekly = baseline.weekly().add(incrementalStats).subtractExactOrNull(expiredWeekly);
+                    Statistics slidDaily = baseline.daily().add(incrementalStats).subtractExactOrNull(expiredDaily);
+
+                    monthly = slidMonthly != null ? slidMonthly : getStats(monthStart, now, Set.of());
+                    weekly = slidWeekly != null ? slidWeekly : getStats(weekStart, now, Set.of());
+                    daily = slidDaily != null ? slidDaily : getStats(dayStart, now, Set.of());
+                    anchoredAt = (slidMonthly != null && slidWeekly != null && slidDaily != null)
+                            ? baseline.anchoredAt()
+                            : now;
+                } else {
+                    monthly = getStats(monthStart, now, Set.of());
+                    weekly = getStats(weekStart, now, Set.of());
+                    daily = getStats(dayStart, now, Set.of());
+                    anchoredAt = now;
+                }
             } else {
                 getLogger().debug("No previous stats observation found, calculating from epoch to {}", now);
-                i = populateDataBlock(dataBlock, i, Instant.EPOCH, now);
+                newAllTime = getStats(Instant.EPOCH, now, Set.of());
+                monthly = getStats(monthStart, now, Set.of());
+                weekly = getStats(weekStart, now, Set.of());
+                daily = getStats(dayStart, now, Set.of());
+                anchoredAt = now;
             }
 
-            // last 30 days
-            Instant monthStart = now.minus(30, ChronoUnit.DAYS);
-            i = populateDataBlock(dataBlock, i, monthStart, now);
+            i = populateDataBlockWithStats(dataBlock, i, newAllTime);
+            i = populateDataBlockWithStats(dataBlock, i, monthly);
+            i = populateDataBlockWithStats(dataBlock, i, weekly);
+            populateDataBlockWithStats(dataBlock, i, daily);
 
-            // last 7 days
-            Instant weekStart = now.minus(7, ChronoUnit.DAYS);
-            i = populateDataBlock(dataBlock, i, weekStart, now);
-
-            // last 24 hours
-            Instant dayStart = now.minus(24, ChronoUnit.HOURS);
-            populateDataBlock(dataBlock, i, dayStart, now);
+            this.rollingBaseline = new RollingBaseline(now, anchoredAt, newAllTime, monthly, weekly, daily);
         } finally {
             publicationStreamSnapshot.remove();
         }
@@ -347,6 +571,35 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
         eventHandler.publish(new DataEvent(latestRecordTime, this, dataBlock));
         getLogger().info("Finished stats counting in {}s",
                 (System.currentTimeMillis() - calculationStarted) / 1000);
+    }
+
+    private static boolean canAdvanceRollingBaseline(
+            RollingBaseline baseline,
+            Instant lastTimestamp,
+            Instant now) {
+        if (baseline == null || lastTimestamp == null || now == null) {
+            return false;
+        }
+        if (!lastTimestamp.equals(baseline.timestamp()) || !now.isAfter(lastTimestamp)) {
+            return false;
+        }
+        Duration step = Duration.between(lastTimestamp, now);
+        Duration anchorAge = Duration.between(baseline.anchoredAt(), now);
+        return !step.isNegative()
+                && step.compareTo(ROLLING_BASELINE_MAX_STEP) <= 0
+                && !anchorAge.isNegative()
+                && anchorAge.compareTo(ROLLING_BASELINE_MAX_ANCHOR_AGE) <= 0;
+    }
+
+    private BigId tryGetLatestObservationIdWithinScope() {
+        if (database == null || database.getObservationStore() == null || parentSensor == null) {
+            return null;
+        }
+        try {
+            return getLatestObservationIdWithinScope();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private BigId getLatestObservationIdWithinScope() {
@@ -427,6 +680,15 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
     protected Statistics getStatsAfter(Instant exclusiveStart, Instant inclusiveEnd,
                                        Collection<String> laneUIDs) {
         return getStats(timeRange(exclusiveStart, inclusiveEnd, true), laneUIDs);
+    }
+
+    /** Counts observations in the half-open interval {@code [inclusiveStart, exclusiveEnd)}. */
+    protected Statistics getStatsClosedOpen(Instant inclusiveStart, Instant exclusiveEnd,
+                                            Collection<String> laneUIDs) {
+        if (inclusiveStart == null || exclusiveEnd == null || !exclusiveEnd.isAfter(inclusiveStart)) {
+            return Statistics.zero();
+        }
+        return getStats(Range.closedOpen(inclusiveStart, exclusiveEnd), laneUIDs);
     }
 
     private Statistics getStats(Range<Instant> timeRange, Collection<String> laneUIDs) {
@@ -529,10 +791,11 @@ public class StatisticsOutput extends AbstractSensorOutput<OSCARSystem> {
                 if ((propMask & PROP_OCCUPANCY) != 0) {
                     occupancyStreams.add(id);
                 }
-                if ((propMask & (PROP_GAMMA | PROP_ALARM)) != 0) {
+                boolean hasAlarmState = (propMask & PROP_ALARM) != 0;
+                if (hasAlarmState && ((propMask & PROP_GAMMA) != 0 || (propMask & PROP_NEUTRON) == 0)) {
                     gammaFaultStreams.add(id);
                 }
-                if ((propMask & (PROP_NEUTRON | PROP_ALARM)) != 0) {
+                if (hasAlarmState && ((propMask & PROP_NEUTRON) != 0 || (propMask & PROP_GAMMA) == 0)) {
                     neutronFaultStreams.add(id);
                 }
                 if ((propMask & PROP_EXTENDED_OCCUPANCY_FAULT) != 0) {

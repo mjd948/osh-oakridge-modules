@@ -79,8 +79,68 @@ public final class HostHealthStatusInspector {
             Long nicCarrierChanges,
             Double ntpOffsetMs,
             Boolean ntpSynced,
-            String message
+            String message,
+            Double inodeUsedPct,
+            Long inodeUsedCount,
+            Long inodeTotalCount,
+            Long maxFlatDirEntries,
+            String backupLastVerifiedAt,
+            Boolean backupVerifyPassed,
+            String backupVerifyMessage,
+            String containerRuntime,
+            Long wslVhdxBytes,
+            Boolean wslVhdxSparse,
+            Long dockerBackendRssBytes,
+            Long vmmemWslBytes,
+            Boolean hostWatchdogActive
     ) {
+        /** Backward-compatible 30-argument constructor (sets v4.4.0 extended SCADA fields to null). */
+        public HostHealthStatus(
+                boolean configured,
+                boolean available,
+                boolean stale,
+                long staleThresholdSeconds,
+                Long ageSeconds,
+                String updatedAt,
+                String checkedAt,
+                String osFamily,
+                String ssdModel,
+                Double nvmeWearPctUsed,
+                Double nvmeAvailableSparePct,
+                Long nvmeMediaErrors,
+                Long nvmeUnsafeShutdowns,
+                Double nvmeTempCMax,
+                Double nvmeProjectedEnduranceYrs,
+                Double usbBackupWearPctUsed,
+                Double hoursSinceVerifiedBackup,
+                Boolean backupEnabled,
+                Double diskUsedPct,
+                Long diskUsedBytes,
+                Long diskTotalBytes,
+                Double cpuTempCMax,
+                Long cpuThermalThrottleCount,
+                Integer nicLinkSpeedMbps,
+                Long nicRxTxErrors,
+                Long nicRxDropped,
+                Long nicCarrierChanges,
+                Double ntpOffsetMs,
+                Boolean ntpSynced,
+                String message
+        ) {
+            this(
+                    configured, available, stale, staleThresholdSeconds, ageSeconds,
+                    updatedAt, checkedAt, osFamily, ssdModel,
+                    nvmeWearPctUsed, nvmeAvailableSparePct, nvmeMediaErrors,
+                    nvmeUnsafeShutdowns, nvmeTempCMax, nvmeProjectedEnduranceYrs,
+                    usbBackupWearPctUsed, hoursSinceVerifiedBackup, backupEnabled,
+                    diskUsedPct, diskUsedBytes, diskTotalBytes,
+                    cpuTempCMax, cpuThermalThrottleCount,
+                    nicLinkSpeedMbps, nicRxTxErrors, nicRxDropped, nicCarrierChanges,
+                    ntpOffsetMs, ntpSynced, message,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null
+            );
+        }
+
         public static HostHealthStatus unconfigured(Instant checkedAt, long staleThresholdSeconds) {
             return new HostHealthStatus(
                     false,
@@ -176,6 +236,45 @@ public final class HostHealthStatusInspector {
             }
             if (message != null && !message.isBlank()) {
                 map.put("message", message);
+            }
+            if (inodeUsedPct != null) {
+                map.put("inodeUsedPct", inodeUsedPct);
+            }
+            if (inodeUsedCount != null) {
+                map.put("inodeUsedCount", inodeUsedCount);
+            }
+            if (inodeTotalCount != null) {
+                map.put("inodeTotalCount", inodeTotalCount);
+            }
+            if (maxFlatDirEntries != null) {
+                map.put("maxFlatDirEntries", maxFlatDirEntries);
+            }
+            if (backupLastVerifiedAt != null && !backupLastVerifiedAt.isBlank()) {
+                map.put("backupLastVerifiedAt", backupLastVerifiedAt);
+            }
+            if (backupVerifyPassed != null) {
+                map.put("backupVerifyPassed", backupVerifyPassed);
+            }
+            if (backupVerifyMessage != null && !backupVerifyMessage.isBlank()) {
+                map.put("backupVerifyMessage", backupVerifyMessage);
+            }
+            if (containerRuntime != null && !containerRuntime.isBlank()) {
+                map.put("containerRuntime", containerRuntime);
+            }
+            if (wslVhdxBytes != null) {
+                map.put("wslVhdxBytes", wslVhdxBytes);
+            }
+            if (wslVhdxSparse != null) {
+                map.put("wslVhdxSparse", wslVhdxSparse);
+            }
+            if (dockerBackendRssBytes != null) {
+                map.put("dockerBackendRssBytes", dockerBackendRssBytes);
+            }
+            if (vmmemWslBytes != null) {
+                map.put("vmmemWslBytes", vmmemWslBytes);
+            }
+            if (hostWatchdogActive != null) {
+                map.put("hostWatchdogActive", hostWatchdogActive);
             }
             return map;
         }
@@ -303,7 +402,20 @@ public final class HostHealthStatusInspector {
                 getLongOrNull(root, "nicCarrierChanges"),
                 getDoubleOrNull(root, "ntpOffsetMs"),
                 getBooleanOrNull(root, "ntpSynced"),
-                message
+                message,
+                getDoubleOrNull(root, "inodeUsedPct"),
+                getLongOrNull(root, "inodeUsedCount"),
+                getLongOrNull(root, "inodeTotalCount"),
+                getLongOrNull(root, "maxFlatDirEntries"),
+                getStringOrNull(root, "backupLastVerifiedAt"),
+                getBooleanOrNull(root, "backupVerifyPassed"),
+                getStringOrNull(root, "backupVerifyMessage"),
+                getStringOrNull(root, "containerRuntime"),
+                getLongOrNull(root, "wslVhdxBytes"),
+                getBooleanOrNull(root, "wslVhdxSparse"),
+                getLongOrNull(root, "dockerBackendRssBytes"),
+                getLongOrNull(root, "vmmemWslBytes"),
+                getBooleanOrNull(root, "hostWatchdogActive")
         );
     }
 

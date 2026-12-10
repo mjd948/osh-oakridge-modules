@@ -178,6 +178,30 @@ public class N42Output<T extends IDataProducerModule<?>> extends AbstractSensorO
         eventHandler.publish(new DataEvent(latestRecordTime, N42Output.this, latestRecord));
     }
 
+    private static final IDataProducerModule<?> DETACHED_PARSER_PRODUCER =
+            (IDataProducerModule<?>) java.lang.reflect.Proxy.newProxyInstance(
+                    IDataProducerModule.class.getClassLoader(),
+                    new Class<?>[]{IDataProducerModule.class},
+                    (proxy, method, args) -> {
+                        Class<?> ret = method.getReturnType();
+                        if (ret == boolean.class) return false;
+                        if (ret == int.class) return 0;
+                        if (ret == long.class) return 0L;
+                        if (ret == double.class) return 0.0;
+                        return null;
+                    });
+
+    /**
+     * Parses an N42 XML payload into a standalone {@link DataBlock} matching {@link N42Output}'s
+     * SWE schema without requiring a started live lane/sensor module (used when attaching N42
+     * reports to stopped or retired historical lanes).
+     */
+    public static DataBlock parseToDataBlock(String n42Message, String fileName, String occupancyObsId) {
+        N42Output<?> detached = new N42Output<>(DETACHED_PARSER_PRODUCER);
+        detached.parseN42Message(n42Message, fileName, occupancyObsId);
+        return detached.dataStruct.getData().clone();
+    }
+
 
     private record ParsedMeasurement(
             String classCode,

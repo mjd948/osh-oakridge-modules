@@ -161,8 +161,7 @@ public class StoragePressureRetentionTest {
                     "event-gap", "camera-gap", false);
             MediaSetStore.Identity second = createMediaSet(store, firstStore,
                     "event-after-gap", "camera-after-gap", false);
-            store.deleteObject("videos",
-                    "retained-media/v1/pressure-queue/items/0000000000000000000.json");
+            store.deleteObject("videos", MediaSetStore.pressureItemKey(0));
 
             MediaSetStore restarted = new MediaSetStore(store);
             MediaSetStore.PressureQueueEntry gap = restarted.inspectPressureHead().orElseThrow();

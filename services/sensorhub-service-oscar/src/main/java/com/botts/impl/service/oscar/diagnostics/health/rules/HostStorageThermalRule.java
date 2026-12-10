@@ -63,6 +63,14 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
     static final int THERMAL_THROTTLE_SEVERE_DELTA_FLOOR = 20;
     static final int THERMAL_THROTTLE_NO_TEMP_DELTA_FLOOR = 5;
 
+    static final double INODE_WARN_PCT = 80.0;
+    static final double INODE_CRITICAL_PCT = 90.0;
+    static final long WSL_VHDX_WARN_BYTES = 100L * 1024L * 1024L * 1024L;
+    static final long WSL_VHDX_CRITICAL_BYTES = 200L * 1024L * 1024L * 1024L;
+    static final long DOCKER_BACKEND_RSS_WARN_BYTES = 2L * 1024L * 1024L * 1024L;
+    static final long DOCKER_BACKEND_RSS_CRITICAL_BYTES = 4L * 1024L * 1024L * 1024L;
+    private static final double BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0;
+
     private static final List<String> SUPPORTED_FAMILIES = List.of("HOST_SERVER", "*");
 
     private static final List<RuleParameterDescriptor> PARAMETERS = List.of(
@@ -296,7 +304,14 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             Double backupAgeH,
             boolean tlsExpiry,
             Integer tlsDays,
-            int tlsExpiryDaysThr
+            int tlsExpiryDaysThr,
+            boolean inodePressure,
+            Double inodeUsedPct,
+            boolean backupVerifyFailed,
+            boolean wslVhdxIssue,
+            Long wslVhdxBytes,
+            boolean dockerBackendMemoryRunaway,
+            Long dockerBackendRssBytes
     ) {
         double rate = 0.0;
         if (smartWear) {
@@ -329,6 +344,19 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         if (tlsExpiry && tlsDays != null) {
             rate = Math.max(rate, Math.max(1.0, (double) (tlsExpiryDaysThr - tlsDays + 1)));
         }
+        if (inodePressure && inodeUsedPct != null && Double.isFinite(inodeUsedPct)) {
+            rate = Math.max(rate, inodeUsedPct);
+        }
+        if (backupVerifyFailed) {
+            rate = Math.max(rate, 1.0);
+        }
+        if (wslVhdxIssue) {
+            double gib = wslVhdxBytes != null && wslVhdxBytes > 0L ? (wslVhdxBytes / BYTES_PER_GIB) : 1.0;
+            rate = Math.max(rate, gib);
+        }
+        if (dockerBackendMemoryRunaway && dockerBackendRssBytes != null && dockerBackendRssBytes > 0L) {
+            rate = Math.max(rate, dockerBackendRssBytes / BYTES_PER_GIB);
+        }
         return Math.max(1.0, SubsystemHealthModels.round2(rate));
     }
 
@@ -359,6 +387,20 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         Integer tlsDays = (tls != null && tls.available() && tls.daysRemaining() != null)
                 ? tls.daysRemaining().intValue() : null;
 
+        Double inodeUsedPct = snap != null ? snap.inodeUsedPct() : null;
+        Long inodeUsedCount = snap != null ? snap.inodeUsedCount() : null;
+        Long inodeTotalCount = snap != null ? snap.inodeTotalCount() : null;
+        Long maxFlatDirEntries = snap != null ? snap.maxFlatDirEntries() : null;
+        String backupLastVerifiedAt = snap != null ? snap.backupLastVerifiedAt() : null;
+        Boolean backupVerifyPassed = snap != null ? snap.backupVerifyPassed() : null;
+        String backupVerifyMessage = snap != null ? snap.backupVerifyMessage() : null;
+        String containerRuntime = snap != null ? snap.containerRuntime() : null;
+        Long wslVhdxBytes = snap != null ? snap.wslVhdxBytes() : null;
+        Boolean wslVhdxSparse = snap != null ? snap.wslVhdxSparse() : null;
+        Long dockerBackendRssBytes = snap != null ? snap.dockerBackendRssBytes() : null;
+        Long vmmemWslBytes = snap != null ? snap.vmmemWslBytes() : null;
+        Boolean hostWatchdogActive = snap != null ? snap.hostWatchdogActive() : null;
+
         int throttleHours24h = 0;
         for (HostHourRollup r : hostRollups) {
             if (r.bucketHourEpochSec >= window24hStart) {
@@ -383,8 +425,16 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
                 || (diskPct != null && diskPct >= diskUsedThrPct);
         boolean staleBackup = Boolean.TRUE.equals(backupEnabled) && backupAgeH != null && backupAgeH > 48.0;
         boolean tlsExpiry = tlsDays != null && tlsDays <= tlsExpiryDaysThr;
+        boolean inodePressure = inodeUsedPct != null && Double.isFinite(inodeUsedPct) && inodeUsedPct >= INODE_WARN_PCT;
+        boolean backupVerifyFailed = Boolean.FALSE.equals(backupVerifyPassed);
+        boolean wslVhdxNonSparse = Boolean.FALSE.equals(wslVhdxSparse);
+        boolean wslVhdxBloated = wslVhdxBytes != null && wslVhdxBytes >= WSL_VHDX_WARN_BYTES;
+        boolean wslVhdxIssue = wslVhdxNonSparse || wslVhdxBloated;
+        boolean dockerBackendMemoryRunaway = dockerBackendRssBytes != null
+                && dockerBackendRssBytes >= DOCKER_BACKEND_RSS_WARN_BYTES;
 
-        if (smartWear || thermalThrottle || diskBurn || staleBackup || tlsExpiry) {
+        if (smartWear || thermalThrottle || diskBurn || staleBackup || tlsExpiry
+                || inodePressure || backupVerifyFailed || wslVhdxIssue || dockerBackendMemoryRunaway) {
             List<String> parts = new ArrayList<>();
             boolean critical = false;
             if (smartWear) {
@@ -415,9 +465,47 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             if (staleBackup) {
                 parts.add(String.format(Locale.US, "last verified backup is %.1fh old (>48h)", backupAgeH));
             }
+            if (backupVerifyFailed) {
+                parts.add(backupVerifyMessage != null && !backupVerifyMessage.isBlank()
+                        ? "backup verification failed (" + backupVerifyMessage + ")"
+                        : "backup verification failed");
+            }
             if (tlsExpiry) {
                 if (tlsDays <= 7) critical = true;
                 parts.add(String.format(Locale.US, "gateway TLS certificate expires in %d day(s)", tlsDays));
+            }
+            if (inodePressure) {
+                if (inodeUsedPct >= INODE_CRITICAL_PCT) {
+                    critical = true;
+                }
+                if (inodeUsedCount != null && inodeTotalCount != null && inodeTotalCount > 0L) {
+                    parts.add(String.format(Locale.US, "filesystem inode utilization %.1f%% (%d/%d inodes)",
+                            inodeUsedPct, inodeUsedCount, inodeTotalCount));
+                } else {
+                    parts.add(String.format(Locale.US, "filesystem inode utilization %.1f%%", inodeUsedPct));
+                }
+            }
+            if (wslVhdxIssue) {
+                if (wslVhdxBytes != null && wslVhdxBytes >= WSL_VHDX_CRITICAL_BYTES) {
+                    critical = true;
+                }
+                String sizeText = wslVhdxBytes != null
+                        ? String.format(Locale.US, "%.1f GiB", wslVhdxBytes / BYTES_PER_GIB)
+                        : "unknown size";
+                if (wslVhdxNonSparse && wslVhdxBloated) {
+                    parts.add("WSL VHDX is non-sparse and bloated (" + sizeText + ")");
+                } else if (wslVhdxNonSparse) {
+                    parts.add("WSL VHDX sparse mode is disabled (" + sizeText + ")");
+                } else {
+                    parts.add("WSL VHDX size is elevated (" + sizeText + ")");
+                }
+            }
+            if (dockerBackendMemoryRunaway) {
+                if (dockerBackendRssBytes >= DOCKER_BACKEND_RSS_CRITICAL_BYTES) {
+                    critical = true;
+                }
+                parts.add(String.format(Locale.US, "Docker backend RSS %.2f GiB (>= 2.00 GiB threshold)",
+                        dockerBackendRssBytes / BYTES_PER_GIB));
             }
             String observed = "Host storage/thermal/maintenance warning: " + String.join("; ", parts) + ".";
             Map<String, Object> metrics = new LinkedHashMap<>();
@@ -435,9 +523,26 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             if (projectedDaysTo85 != null) metrics.put("diskDaysTo85", SubsystemHealthModels.round1(projectedDaysTo85));
             metrics.put("staleBackup", staleBackup);
             if (backupAgeH != null) metrics.put("backupAgeHours", SubsystemHealthModels.round1(backupAgeH));
+            metrics.put("backupVerifyFailed", backupVerifyFailed);
+            if (backupVerifyPassed != null) metrics.put("backupVerifyPassed", backupVerifyPassed);
+            if (backupLastVerifiedAt != null) metrics.put("backupLastVerifiedAt", backupLastVerifiedAt);
+            if (backupVerifyMessage != null) metrics.put("backupVerifyMessage", backupVerifyMessage);
             metrics.put("tlsExpiring", tlsExpiry);
             metrics.put("tlsExpiry", tlsExpiry);
             if (tlsDays != null) metrics.put("tlsDaysRemaining", tlsDays);
+            metrics.put("inodePressure", inodePressure);
+            if (inodeUsedPct != null) metrics.put("inodeUsedPct", SubsystemHealthModels.round1(inodeUsedPct));
+            if (inodeUsedCount != null) metrics.put("inodeUsedCount", inodeUsedCount);
+            if (inodeTotalCount != null) metrics.put("inodeTotalCount", inodeTotalCount);
+            if (maxFlatDirEntries != null) metrics.put("maxFlatDirEntries", maxFlatDirEntries);
+            metrics.put("wslVhdxIssue", wslVhdxIssue);
+            if (wslVhdxBytes != null) metrics.put("wslVhdxBytes", wslVhdxBytes);
+            if (wslVhdxSparse != null) metrics.put("wslVhdxSparse", wslVhdxSparse);
+            metrics.put("dockerBackendMemoryRunaway", dockerBackendMemoryRunaway);
+            if (dockerBackendRssBytes != null) metrics.put("dockerBackendRssBytes", dockerBackendRssBytes);
+            if (vmmemWslBytes != null) metrics.put("vmmemWslBytes", vmmemWslBytes);
+            if (containerRuntime != null) metrics.put("containerRuntime", containerRuntime);
+            if (hostWatchdogActive != null) metrics.put("hostWatchdogActive", hostWatchdogActive);
             metrics.put("detail", observed);
 
             double currentRateMetric = computeActiveRateMetric(
@@ -445,7 +550,11 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
                     thermalThrottle, throttleHours24h,
                     diskBurn, diskPct, projectedDaysTo85, diskProjDaysThr,
                     staleBackup, backupAgeH,
-                    tlsExpiry, tlsDays, tlsExpiryDaysThr
+                    tlsExpiry, tlsDays, tlsExpiryDaysThr,
+                    inodePressure, inodeUsedPct,
+                    backupVerifyFailed,
+                    wslVhdxIssue, wslVhdxBytes,
+                    dockerBackendMemoryRunaway, dockerBackendRssBytes
             );
 
             return List.of(new TriggeredAssessment(

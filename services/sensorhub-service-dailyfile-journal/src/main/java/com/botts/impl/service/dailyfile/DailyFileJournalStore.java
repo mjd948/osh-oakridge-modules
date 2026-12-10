@@ -375,6 +375,44 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         return zoneId;
     }
 
+    static Path shardedPublicationDirectory(Path publicationRoot, LocalDate day) {
+        return publicationRoot
+                .resolve(String.format(Locale.ROOT, "%04d", day.getYear()))
+                .resolve(String.format(Locale.ROOT, "%02d", day.getMonthValue()));
+    }
+
+    private Path resolvePublishedFile(LocalDate day, String fileName) {
+        Path shardedDir = shardedPublicationDirectory(publicationDirectory, day);
+        Path sharded = shardedDir.resolve(fileName);
+        if (isConfinedPublicationFile(sharded)) {
+            return sharded;
+        }
+        Path legacyFlat = publicationDirectory.resolve(fileName);
+        if (isConfinedPublicationFile(legacyFlat)) {
+            return legacyFlat;
+        }
+        return sharded;
+    }
+
+    private boolean isConfinedPublicationFile(Path candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        Path normalized = candidate.toAbsolutePath().normalize();
+        if (!normalized.startsWith(publicationDirectory)) {
+            return false;
+        }
+        Path rel = publicationDirectory.relativize(normalized);
+        Path current = publicationDirectory;
+        for (int i = 0; i < rel.getNameCount() - 1; i++) {
+            current = current.resolve(rel.getName(i));
+            if (Files.isSymbolicLink(current) || !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+        }
+        return isRegularFileNoFollow(normalized);
+    }
+
     @Override
     public boolean isPublished(String laneId, Instant startInclusive, Instant endExclusive) {
         try {
@@ -386,9 +424,9 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
             Path ledger = ledgerPath(checkedLaneId, day);
             String csvName = publicationFileId(checkedLaneId) + "_" + day + ".csv";
             String manifestName = csvName + ".manifest.v" + MANIFEST_VERSION + ".json";
-            Path csv = publicationDirectory.resolve(csvName);
-            Path manifest = publicationDirectory.resolve(manifestName);
-            if (!isRegularFileNoFollow(csv) || !isRegularFileNoFollow(manifest))
+            Path csv = resolvePublishedFile(day, csvName);
+            Path manifest = resolvePublishedFile(day, manifestName);
+            if (!isConfinedPublicationFile(csv) || !isConfinedPublicationFile(manifest))
                 return false;
 
             JsonObject ledgerJson = readJsonObject(ledger, "publication ledger");
@@ -468,7 +506,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         if (!isPublished(checkedLaneId, startInclusive, endExclusive))
             throw new IOException("Cannot confirm backup before immutable daily-file publication");
 
-        Path csv = publicationDirectory.resolve(
+        Path csv = resolvePublishedFile(day,
                 publicationFileId(checkedLaneId) + "_" + day + ".csv");
         String actualSha256 = sha256(csv);
         if (!actualSha256.equals(publishedSha256))
@@ -732,7 +770,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
             // receipt first so a retention sweep does not hash every published CSV.
             if (!isPublished(checkedLaneId, startInclusive, endExclusive))
                 return false;
-            Path csv = publicationDirectory.resolve(
+            Path csv = resolvePublishedFile(day,
                     publicationFileId(checkedLaneId) + "_" + day + ".csv");
             String checksum = sha256(csv);
             JsonObject json = readJsonObject(confirmation, "backup confirmation");
@@ -1086,7 +1124,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
 
     private Instant publishedAt(String laneId, LocalDate day) throws IOException {
         String csvName = publicationFileId(laneId) + "_" + day + ".csv";
-        Path manifest = publicationDirectory.resolve(
+        Path manifest = resolvePublishedFile(day,
                 csvName + ".manifest.v" + MANIFEST_VERSION + ".json");
         try {
             return Instant.parse(requiredText(
@@ -1113,7 +1151,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
                 renderedBytes[0] = Math.addExact(renderedBytes[0], line.length);
             });
         }
-        Path csv = publicationDirectory.resolve(publicationFileId(laneId)
+        Path csv = resolvePublishedFile(window.day, publicationFileId(laneId)
                 + "_" + window.day + ".csv");
         return renderedBytes[0] == fileSizeNoFollow(csv)
                 && HexFormat.of().formatHex(digest.digest()).equals(sha256(csv));
@@ -2171,9 +2209,19 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         String fileId = publicationFileId(laneId);
         String csvName = fileId + "_" + day + ".csv";
         String manifestName = csvName + ".manifest.v" + MANIFEST_VERSION + ".json";
-        Path csv = publicationDirectory.resolve(csvName);
-        Path manifest = publicationDirectory.resolve(manifestName);
-        Path csvPartial = publicationDirectory.resolve("." + csvName + ".partial-" + UUID.randomUUID());
+        Path legacyCsv = publicationDirectory.resolve(csvName);
+        Path legacyManifest = publicationDirectory.resolve(manifestName);
+        boolean reuseLegacyFlatDir = Files.exists(legacyCsv, LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(legacyManifest, LinkOption.NOFOLLOW_LINKS);
+        Path targetDir = reuseLegacyFlatDir
+                ? publicationDirectory
+                : shardedPublicationDirectory(publicationDirectory, day);
+        if (!reuseLegacyFlatDir) {
+            createConfinedDirectories(publicationDirectory, targetDir);
+        }
+        Path csv = targetDir.resolve(csvName);
+        Path manifest = targetDir.resolve(manifestName);
+        Path csvPartial = targetDir.resolve("." + csvName + ".partial-" + UUID.randomUUID());
 
         MessageDigest digest = sha256Digest();
         long recordCount = 0;
@@ -2240,7 +2288,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
                 Files.deleteIfExists(csvPartial);
                 throw e;
             }
-            forceDirectory(publicationDirectory);
+            forceDirectory(targetDir);
         }
 
         String manifestJson = manifestJson(laneId, window, csvName, recordCount, byteCount, checksum,
@@ -2264,7 +2312,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
             }
         } else {
             atomicWrite(manifest, manifestJson.getBytes(StandardCharsets.UTF_8));
-            forceDirectory(publicationDirectory);
+            forceDirectory(targetDir);
         }
 
         writeLedger(laneId, window, "PUBLISHED", recordCount, csvName, manifestName, checksum, byteCount);

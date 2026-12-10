@@ -3871,6 +3871,18 @@ public final class SubsystemHealthManager {
         }
     }
 
+    /**
+     * Returns the latest host hardware and SCADA telemetry snapshot enriched with
+     * disk burn-rate projection, TLS certificate days remaining, and UPS status.
+     */
+    public Map<String, Object> getHostHealthSnapshot() {
+        HostHealthStatus fresh = hostInspector.inspect();
+        if (fresh != null) {
+            this.latestHostStatus = fresh;
+        }
+        return buildHostSnapshotMap(this.latestEvaluation);
+    }
+
     private Map<String, Object> buildHostSnapshotMap(EvaluationResult eval) {
         HostHealthStatus h = latestHostStatus != null
                 ? latestHostStatus
@@ -3885,11 +3897,17 @@ public final class SubsystemHealthManager {
         m.put("available", h.available());
         m.put("stale", h.stale());
         m.put("updatedAt", h.updatedAt());
+        if (h.osFamily() != null && !h.osFamily().isBlank()) {
+            m.put("osFamily", h.osFamily());
+        }
         m.put("nvmeWearPctUsed", h.nvmeWearPctUsed());
         m.put("nvmeAvailableSparePct", h.nvmeAvailableSparePct());
         m.put("nvmeMediaErrors", h.nvmeMediaErrors());
         m.put("usbBackupWearPctUsed", h.usbBackupWearPctUsed());
         m.put("hoursSinceVerifiedBackup", h.hoursSinceVerifiedBackup());
+        if (h.backupEnabled() != null) {
+            m.put("backupEnabled", h.backupEnabled());
+        }
         m.put("diskUsedPct", h.diskUsedPct());
         m.put("projectedDaysTo85PctDisk", eval != null ? eval.projectedDaysTo85PctDisk() : null);
         m.put("cpuTempCMax", h.cpuTempCMax());
@@ -3900,6 +3918,46 @@ public final class SubsystemHealthManager {
         m.put("ntpMaxOffsetMs", h.ntpOffsetMs());
         m.put("tlsCertDaysRemaining", (tls != null && tls.available()) ? tls.daysRemaining() : null);
         m.put("upsStatus", u.status());
+        // Additive v4.4.0 (Gelato) SCADA telemetry — omit Windows-only WSL/VHDX keys when null so Linux stays uncluttered
+        if (h.inodeUsedPct() != null) {
+            m.put("inodeUsedPct", h.inodeUsedPct());
+        }
+        if (h.inodeUsedCount() != null) {
+            m.put("inodeUsedCount", h.inodeUsedCount());
+        }
+        if (h.inodeTotalCount() != null) {
+            m.put("inodeTotalCount", h.inodeTotalCount());
+        }
+        if (h.maxFlatDirEntries() != null) {
+            m.put("maxFlatDirEntries", h.maxFlatDirEntries());
+        }
+        if (h.backupLastVerifiedAt() != null && !h.backupLastVerifiedAt().isBlank()) {
+            m.put("backupLastVerifiedAt", h.backupLastVerifiedAt());
+        }
+        if (h.backupVerifyPassed() != null) {
+            m.put("backupVerifyPassed", h.backupVerifyPassed());
+        }
+        if (h.backupVerifyMessage() != null && !h.backupVerifyMessage().isBlank()) {
+            m.put("backupVerifyMessage", h.backupVerifyMessage());
+        }
+        if (h.containerRuntime() != null && !h.containerRuntime().isBlank()) {
+            m.put("containerRuntime", h.containerRuntime());
+        }
+        if (h.hostWatchdogActive() != null) {
+            m.put("hostWatchdogActive", h.hostWatchdogActive());
+        }
+        if (h.wslVhdxBytes() != null) {
+            m.put("wslVhdxBytes", h.wslVhdxBytes());
+        }
+        if (h.wslVhdxSparse() != null) {
+            m.put("wslVhdxSparse", h.wslVhdxSparse());
+        }
+        if (h.dockerBackendRssBytes() != null) {
+            m.put("dockerBackendRssBytes", h.dockerBackendRssBytes());
+        }
+        if (h.vmmemWslBytes() != null) {
+            m.put("vmmemWslBytes", h.vmmemWslBytes());
+        }
         return m;
     }
 

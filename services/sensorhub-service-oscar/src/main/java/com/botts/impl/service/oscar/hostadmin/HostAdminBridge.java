@@ -71,6 +71,10 @@ import java.util.regex.Pattern;
 public final class HostAdminBridge {
 
     public static final String PROP_CONTROL_DIR = "oscar.hostAdmin.controlDir";
+    public static final String ENV_CONTROL_DIR = "OSCAR_HOST_ADMIN_CONTROL_DIR";
+    public static final String DEFAULT_IPC_ROOT = "/run/oscar-host-ipc";
+    public static final String IPC_CONTROL_SUBDIR = "host-admin-control";
+    public static final String DEFAULT_IPC_CONTROL_DIR = DEFAULT_IPC_ROOT + "/" + IPC_CONTROL_SUBDIR;
     public static final String DEFAULT_CONTROL_DIR = "/var/lib/oscar/.moduledata/host-admin-control";
     public static final String PROP_GUI_ENABLED = "oscar.hostAdmin.guiEnabled";
     public static final String ENV_GUI_ENABLED = "OSCAR_GUI_HOST_ADMIN";
@@ -187,11 +191,38 @@ public final class HostAdminBridge {
     }
 
     private static Path resolveDefaultControlDir() {
-        String override = System.getProperty(PROP_CONTROL_DIR);
-        if (override != null && !override.isBlank()) {
-            return Paths.get(override.trim());
+        return resolveControlDir(
+                System.getProperty(PROP_CONTROL_DIR),
+                System.getenv(ENV_CONTROL_DIR),
+                Paths.get(DEFAULT_IPC_ROOT),
+                Paths.get(DEFAULT_CONTROL_DIR));
+    }
+
+    public static Path resolveControlDir(
+            String propOverride,
+            String envOverride,
+            Path ipcRoot,
+            Path legacyFallback) {
+        if (propOverride != null && !propOverride.isBlank()) {
+            return Paths.get(propOverride.trim());
         }
-        return Paths.get(DEFAULT_CONTROL_DIR);
+        if (envOverride != null && !envOverride.isBlank()) {
+            return Paths.get(envOverride.trim());
+        }
+        if (ipcRoot != null) {
+            Path ipcCandidate = ipcRoot.resolve(IPC_CONTROL_SUBDIR);
+            if (isRegularNonSymlinkDirectory(ipcRoot, ipcCandidate)) {
+                return ipcCandidate;
+            }
+        }
+        return legacyFallback;
+    }
+
+    private static boolean isRegularNonSymlinkDirectory(Path ipcRoot, Path candidate) {
+        return Files.isDirectory(ipcRoot, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isSymbolicLink(ipcRoot)
+                && Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isSymbolicLink(candidate);
     }
 
     public Path getControlDir() {

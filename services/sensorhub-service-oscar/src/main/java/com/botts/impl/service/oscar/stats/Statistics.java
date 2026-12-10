@@ -111,6 +111,38 @@ public class Statistics {
                 .build();
     }
 
+    /**
+     * Subtracts {@code other} field-by-field, returning {@code null} if any resulting count would
+     * be negative (signaling callers to fall back to a direct full-window recount).
+     */
+    public Statistics subtractExactOrNull(Statistics other) {
+        if (other == null) {
+            return this;
+        }
+        long occ = this.numOccupancies - other.numOccupancies;
+        long gamma = this.numGammaAlarms - other.numGammaAlarms;
+        long neutron = this.numNeutronAlarms - other.numNeutronAlarms;
+        long gn = this.numGammaNeutronAlarms - other.numGammaNeutronAlarms;
+        long faults = this.numFaults - other.numFaults;
+        long gFaults = this.numGammaFaults - other.numGammaFaults;
+        long nFaults = this.numNeutronFaults - other.numNeutronFaults;
+        long tampers = this.numTampers - other.numTampers;
+        if (occ < 0 || gamma < 0 || neutron < 0 || gn < 0
+                || faults < 0 || gFaults < 0 || nFaults < 0 || tampers < 0) {
+            return null;
+        }
+        return new Statistics.Builder()
+                .numOccupancies(occ)
+                .numGammaAlarms(gamma)
+                .numNeutronAlarms(neutron)
+                .numGammaNeutronAlarms(gn)
+                .numFaults(faults)
+                .numGammaFaults(gFaults)
+                .numNeutronFaults(nFaults)
+                .numTampers(tampers)
+                .build();
+    }
+
     public static Statistics zero() {
         return new Statistics.Builder().build(); // all zeros
     }

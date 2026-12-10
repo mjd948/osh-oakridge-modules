@@ -272,7 +272,7 @@ public final class DailyFileSliceHandler implements IObjectHandler {
 
         String journalCsvName = publicationFileId(laneUid) + "_" + day + ".csv";
         String manifestName = journalCsvName + MANIFEST_SUFFIX;
-        Path manifestPath = resolveConfinedExistingFile(manifestName);
+        Path manifestPath = resolveConfinedExistingFile(day, manifestName);
         if (manifestPath != null) {
             ParsedManifest manifest = readVerifiedManifest(manifestPath, laneUid, journalCsvName);
             if (!windowsOverlap(effectiveStart, effectiveEnd,
@@ -282,7 +282,9 @@ public final class DailyFileSliceHandler implements IObjectHandler {
             if (manifest.recordCount == 0 || manifest.byteCount == 0)
                 return new DayReadResult(true, List.of(), false);
 
-            Path csvPath = resolveConfinedExistingFile(manifest.dataFile);
+            Path csvPath = resolveConfinedExistingFileInDir(manifestPath.getParent(), manifest.dataFile);
+            if (csvPath == null)
+                csvPath = resolveConfinedExistingFile(day, manifest.dataFile);
             if (csvPath == null)
                 throw ServiceErrors.notFound("Published daily CSV is missing for " + day);
 
@@ -290,7 +292,7 @@ public final class DailyFileSliceHandler implements IObjectHandler {
         }
 
         String legacyCsvName = legacyFileId(laneUid) + "_" + day + ".csv";
-        Path legacyCsvPath = resolveConfinedExistingFile(legacyCsvName);
+        Path legacyCsvPath = resolveConfinedExistingFile(day, legacyCsvName);
         if (legacyCsvPath != null)
             return sliceExportedHeaderCsv(legacyCsvPath, effectiveStart, effectiveEnd, remainingCeiling);
 
@@ -748,16 +750,47 @@ public final class DailyFileSliceHandler implements IObjectHandler {
                 recordCount, byteCount, dataFile);
     }
 
-    private Path resolveConfinedExistingFile(String fileName) throws IOException {
-        if (fileName == null || fileName.isBlank()
-                || fileName.equals(".") || fileName.equals("..")
-                || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0
-                || fileName.contains(".partial")
-                || fileName.chars().anyMatch(Character::isISOControl)) {
+    private Path resolveConfinedExistingFile(LocalDate day, String fileName) throws IOException {
+        if (!isSafeSingleFileName(fileName)) {
             return null;
         }
-        Path candidate = dailyFilesRoot.resolve(fileName).normalize();
-        if (!candidate.startsWith(dailyFilesRoot) || !dailyFilesRoot.equals(candidate.getParent()))
+        if (day != null) {
+            Path yearDir = dailyFilesRoot.resolve(String.format(java.util.Locale.ROOT, "%04d", day.getYear())).normalize();
+            if (yearDir.startsWith(dailyFilesRoot)
+                    && dailyFilesRoot.equals(yearDir.getParent())
+                    && !Files.isSymbolicLink(yearDir)
+                    && Files.isDirectory(yearDir, LinkOption.NOFOLLOW_LINKS)) {
+                Path monthDir = yearDir.resolve(String.format(java.util.Locale.ROOT, "%02d", day.getMonthValue())).normalize();
+                if (monthDir.startsWith(yearDir)
+                        && yearDir.equals(monthDir.getParent())
+                        && !Files.isSymbolicLink(monthDir)
+                        && Files.isDirectory(monthDir, LinkOption.NOFOLLOW_LINKS)) {
+                    Path sharded = resolveConfinedExistingFileInDir(monthDir, fileName);
+                    if (sharded != null) {
+                        return sharded;
+                    }
+                }
+            }
+        }
+        return resolveConfinedExistingFileInDir(dailyFilesRoot, fileName);
+    }
+
+    private Path resolveConfinedExistingFileInDir(Path parentDir, String fileName) throws IOException {
+        if (parentDir == null || !isSafeSingleFileName(fileName)) {
+            return null;
+        }
+        Path normalizedParent = parentDir.toAbsolutePath().normalize();
+        if (!normalizedParent.startsWith(dailyFilesRoot)
+                || Files.isSymbolicLink(normalizedParent)
+                || !Files.isDirectory(normalizedParent, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        Path realParent = normalizedParent.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        if (!realParent.startsWith(dailyFilesRoot)) {
+            return null;
+        }
+        Path candidate = realParent.resolve(fileName).normalize();
+        if (!candidate.startsWith(dailyFilesRoot) || !realParent.equals(candidate.getParent()))
             return null;
         if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)
                 || Files.isSymbolicLink(candidate)
@@ -765,9 +798,17 @@ public final class DailyFileSliceHandler implements IObjectHandler {
             return null;
         }
         Path real = candidate.toRealPath(LinkOption.NOFOLLOW_LINKS);
-        if (!dailyFilesRoot.equals(real.getParent()))
+        if (!realParent.equals(real.getParent()) || !real.startsWith(dailyFilesRoot))
             return null;
         return real;
+    }
+
+    private static boolean isSafeSingleFileName(String fileName) {
+        return fileName != null && !fileName.isBlank()
+                && !fileName.equals(".") && !fileName.equals("..")
+                && fileName.indexOf('/') < 0 && fileName.indexOf('\\') < 0
+                && !fileName.contains(".partial")
+                && fileName.chars().noneMatch(Character::isISOControl);
     }
 
     private SliceResponse buildBoundedSliceResponse(String laneUid,

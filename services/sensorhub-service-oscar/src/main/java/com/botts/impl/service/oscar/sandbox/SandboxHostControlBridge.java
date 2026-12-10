@@ -12,11 +12,15 @@ import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -34,6 +38,10 @@ import java.util.UUID;
 public final class SandboxHostControlBridge {
 
     public static final String PROP_CONTROL_DIR = "oscar.sandbox.controlDir";
+    public static final String ENV_CONTROL_DIR = "OSCAR_SANDBOX_CONTROL_DIR";
+    public static final String DEFAULT_IPC_ROOT = "/run/oscar-host-ipc";
+    public static final String IPC_CONTROL_SUBDIR = "sandbox-control";
+    public static final String DEFAULT_CONTROL_DIR = "/var/lib/oscar/.moduledata/sandbox-control";
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final Set<String> ALLOWED_ACTIONS = Set.of("start", "stop", "reset", "extend", "refresh-status");
     private static final int DEFAULT_EXTEND_MINUTES = 120;
@@ -54,11 +62,34 @@ public final class SandboxHostControlBridge {
     }
 
     private static Path resolveDefaultControlDir() {
-        String override = System.getProperty(PROP_CONTROL_DIR);
-        if (override != null && !override.isBlank()) {
-            return Paths.get(override.trim());
+        return resolveControlDir(
+                System.getProperty(PROP_CONTROL_DIR),
+                System.getenv(ENV_CONTROL_DIR),
+                Paths.get(DEFAULT_IPC_ROOT),
+                Paths.get(DEFAULT_CONTROL_DIR));
+    }
+
+    public static Path resolveControlDir(
+            String propOverride,
+            String envOverride,
+            Path ipcRoot,
+            Path legacyFallback) {
+        if (propOverride != null && !propOverride.isBlank()) {
+            return Paths.get(propOverride.trim());
         }
-        return Paths.get("/var/lib/oscar/.moduledata/sandbox-control");
+        if (envOverride != null && !envOverride.isBlank()) {
+            return Paths.get(envOverride.trim());
+        }
+        if (ipcRoot != null) {
+            Path ipcCandidate = ipcRoot.resolve(IPC_CONTROL_SUBDIR);
+            if (Files.isDirectory(ipcRoot, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcRoot)
+                    && Files.isDirectory(ipcCandidate, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isSymbolicLink(ipcCandidate)) {
+                return ipcCandidate;
+            }
+        }
+        return legacyFallback;
     }
 
     public Path getControlDir() {
@@ -182,8 +213,20 @@ public final class SandboxHostControlBridge {
         Files.createDirectories(controlDir);
         Path tmp = controlDir.resolve("request.json.tmp." + requestId);
         Path target = controlDir.resolve("request.json");
-        Files.writeString(tmp, GSON.toJson(req), StandardCharsets.UTF_8);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        byte[] bytes = GSON.toJson(req).getBytes(StandardCharsets.UTF_8);
+        try {
+            try (FileChannel channel = FileChannel.open(
+                    tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                ByteBuffer buf = ByteBuffer.wrap(bytes);
+                while (buf.hasRemaining()) {
+                    channel.write(buf);
+                }
+                channel.force(true);
+            }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
 
         long deadline = System.currentTimeMillis() + 2_000L;
         while (System.currentTimeMillis() < deadline) {

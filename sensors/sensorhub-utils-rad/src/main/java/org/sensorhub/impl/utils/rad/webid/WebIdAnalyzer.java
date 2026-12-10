@@ -6,6 +6,7 @@ import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.common.BigId;
 import org.sensorhub.api.common.IdEncoder;
 import org.sensorhub.api.data.IDataProducerModule;
+import org.sensorhub.api.database.IObsSystemDatabase;
 import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.module.IModule;
@@ -98,8 +99,11 @@ public class WebIdAnalyzer {
         }
 
         N42Output<?> n42output = resolveLaneN42Output(webIdContext.laneUid);
-        if (n42output == null) {
-            logger.warn("No N42Output found on lane {} for spectroscopic upload", webIdContext.laneUid);
+        PersistedLaneDataStream detachedStream = (n42output == null)
+                ? resolvePersistedLaneDataStream(webIdContext.laneUid, N42Output.SENSOR_OUTPUT_NAME)
+                : null;
+        if (n42output == null && detachedStream == null) {
+            logger.warn("No live or persisted N42Output found on lane {} for spectroscopic upload", webIdContext.laneUid);
             return;
         }
 
@@ -113,7 +117,7 @@ public class WebIdAnalyzer {
         if (webIdContext.foregroundData != null
                 && !isRadDataQrCode(webIdContext.foregroundData)
                 && isSpectroscopicPayload(fgName, webIdContext.foregroundData)) {
-            publishSinglePartToN42(n42output, webIdContext.foregroundData, fgName, objectDir, occupancyObsId);
+            publishSinglePartToN42(n42output, detachedStream, webIdContext.foregroundData, fgName, objectDir, occupancyObsId);
         }
 
         if (webIdContext.backgroundData != null
@@ -122,6 +126,7 @@ public class WebIdAnalyzer {
                 && isSpectroscopicPayload(webIdContext.getBackgroundFileName(), webIdContext.backgroundData)) {
             publishSinglePartToN42(
                     n42output,
+                    detachedStream,
                     webIdContext.backgroundData,
                     webIdContext.getBackgroundFileName(),
                     objectDir,
@@ -132,6 +137,7 @@ public class WebIdAnalyzer {
 
     private void publishSinglePartToN42(
             N42Output<?> n42output,
+            PersistedLaneDataStream detachedStream,
             byte[] rawBytes,
             String rawFileName,
             Path objectDir,
@@ -146,11 +152,128 @@ public class WebIdAnalyzer {
                 String storedName = objectDir.toString().isEmpty()
                         ? effectiveName
                         : objectDir.resolve(effectiveName).toString();
-                n42output.onNewMessage(n42Xml, storedName, occupancyObsId);
+                if (n42output != null) {
+                    n42output.onNewMessage(n42Xml, storedName, occupancyObsId);
+                } else if (detachedStream != null && hub != null) {
+                    DataBlock n42Block = N42Output.parseToDataBlock(n42Xml, storedName, occupancyObsId);
+                    var txnHandler = new SystemDatabaseTransactionHandler(hub.getEventBus(), detachedStream.writeDb());
+                    var dsHandler = txnHandler.getDataStreamHandler(detachedStream.dataStreamId());
+                    if (dsHandler != null) {
+                        dsHandler.addObs(n42Block);
+                    }
+                }
             }
         } catch (Throwable e) {
             logger.error("Failed to publish N42 report for spectroscopic file {}", effectiveName, e);
         }
+    }
+
+    private record PersistedLaneDataStream(IObsSystemDatabase writeDb, BigId dataStreamId) {}
+
+    private PersistedLaneDataStream resolvePersistedLaneDataStream(String laneUid, String outputName) {
+        if (hub == null || laneUid == null || laneUid.isBlank() || outputName == null || outputName.isBlank()) {
+            return null;
+        }
+        try {
+            IObsSystemDatabase driverDb = hub.getSystemDriverRegistry() != null
+                    ? hub.getSystemDriverRegistry().getDatabase(laneUid)
+                    : null;
+            if (driverDb != null && !driverDb.isReadOnly() && driverDb.isOpen() && driverDb.getObservationStore() != null) {
+                BigId dsId = findNewestDataStreamId(driverDb, laneUid, outputName);
+                if (dsId != null) {
+                    return new PersistedLaneDataStream(driverDb, dsId);
+                }
+            }
+            var dbRegistry = hub.getDatabaseRegistry();
+            if (dbRegistry == null) {
+                return null;
+            }
+            var federatedDb = dbRegistry.getFederatedDatabase();
+            if (federatedDb == null || federatedDb.getDataStreamStore() == null) {
+                return null;
+            }
+            DataStreamFilter filter = new DataStreamFilter.Builder()
+                    .withSystems()
+                    .withUniqueIDs(laneUid)
+                    .done()
+                    .withOutputNames(outputName)
+                    .withAllVersions()
+                    .build();
+            BigId bestId = null;
+            IObsSystemDatabase bestDb = null;
+            try (var entries = federatedDb.getDataStreamStore().selectEntries(filter)) {
+                var iter = entries.iterator();
+                while (iter.hasNext()) {
+                    var entry = iter.next();
+                    BigId candidateId = entry.getKey() != null ? entry.getKey().getInternalID() : null;
+                    if (candidateId == null) {
+                        continue;
+                    }
+                    IObsSystemDatabase writeDb = dbRegistry.getObsDatabaseByNum(candidateId.getScope());
+                    if (writeDb == null || writeDb.isReadOnly() || !writeDb.isOpen()) {
+                        continue;
+                    }
+                    if (bestId == null
+                            || (bestId.getScope() == 0 && candidateId.getScope() > 0)
+                            || (candidateId.getScope() == bestId.getScope() && candidateId.compareTo(bestId) > 0)) {
+                        bestId = candidateId;
+                        bestDb = writeDb;
+                    }
+                }
+            }
+            return (bestDb != null && bestId != null) ? new PersistedLaneDataStream(bestDb, bestId) : null;
+        } catch (Exception e) {
+            logger.error("Failed to resolve persisted {} datastream for lane UID: {}", outputName, laneUid, e);
+            return null;
+        }
+    }
+
+    private static BigId findNewestDataStreamId(IObsSystemDatabase db, String laneUid, String outputName) {
+        DataStreamFilter filter = new DataStreamFilter.Builder()
+                .withSystems()
+                .withUniqueIDs(laneUid)
+                .done()
+                .withOutputNames(outputName)
+                .withAllVersions()
+                .build();
+        try (var keys = db.getObservationStore().getDataStreams().selectKeys(filter)) {
+            BigId best = null;
+            var iter = keys.iterator();
+            while (iter.hasNext()) {
+                BigId id = iter.next().getInternalID();
+                if (id != null && (best == null || id.compareTo(best) > 0)) {
+                    best = id;
+                }
+            }
+            return best;
+        }
+    }
+
+    private IObsSystemDatabase resolveWritableLaneDatabase(String laneUid, BigId fallbackObsId) {
+        if (hub == null) {
+            return null;
+        }
+        if (laneUid != null && !laneUid.isBlank() && hub.getSystemDriverRegistry() != null) {
+            IObsSystemDatabase driverDb = hub.getSystemDriverRegistry().getDatabase(laneUid);
+            if (driverDb != null && !driverDb.isReadOnly() && driverDb.isOpen()) {
+                return driverDb;
+            }
+        }
+        var dbRegistry = hub.getDatabaseRegistry();
+        if (dbRegistry == null) {
+            return null;
+        }
+        if (fallbackObsId != null) {
+            IObsSystemDatabase scoped = dbRegistry.getObsDatabaseByNum(fallbackObsId.getScope());
+            if (scoped != null && !scoped.isReadOnly() && scoped.isOpen()) {
+                return scoped;
+            }
+        }
+        PersistedLaneDataStream occOrWebId = resolvePersistedLaneDataStream(laneUid, "webIdAnalysis");
+        if (occOrWebId != null) {
+            return occOrWebId.writeDb();
+        }
+        return null;
     }
 
     private N42Output<?> resolveLaneN42Output(String laneUid) {
@@ -159,7 +282,7 @@ public class WebIdAnalyzer {
         }
         try {
             for (IModule<?> module : hub.getModuleRegistry().getLoadedModules()) {
-                if (module instanceof IDataProducerModule<?> producer) {
+                if (module instanceof IDataProducerModule<?> producer && module.isStarted()) {
                     try {
                         if (laneUid.equals(producer.getUniqueIdentifier())) {
                             var out = producer.getOutputs().get(N42Output.SENSOR_OUTPUT_NAME);
@@ -273,34 +396,25 @@ public class WebIdAnalyzer {
         analysis.setSampleTime(Instant.now());
         analysis.setOccupancyObsId(webIdContext.occupancyObsId != null ? webIdContext.occupancyObsId : "");
 
-        // Insert WebId observation into lane database
+        // Insert WebId observation into lane database (supports both active and retired/stopped lanes)
         String encodedWebIdObsId = null;
         if (webIdContext.laneUid != null && !webIdContext.laneUid.isBlank() && hub != null && obsIdEncoder != null) {
             try {
-                var laneDb = hub.getSystemDriverRegistry().getDatabase(webIdContext.laneUid);
-                if (laneDb == null) {
-                    logger.error("No database found for lane UID: {}", webIdContext.laneUid);
-                    return analysis;
-                }
-
-                var obsStore = laneDb.getObservationStore();
-                var dsKeys = obsStore.getDataStreams().selectKeys(new DataStreamFilter.Builder()
-                        .withSystems()
-                        .withUniqueIDs(webIdContext.laneUid)
-                        .done()
-                        .withOutputNames("webIdAnalysis")
-                        .build()).toList();
-
-                if (dsKeys.isEmpty()) {
+                PersistedLaneDataStream webIdStream = resolvePersistedLaneDataStream(webIdContext.laneUid, "webIdAnalysis");
+                if (webIdStream == null) {
                     logger.error("No webIdAnalysis datastream found for lane: {}", webIdContext.laneUid);
                     return analysis;
                 }
 
-                var dsId = dsKeys.get(0).getInternalID();
                 DataBlock webIdDataBlock = WebIdAnalysis.fromWebIdAnalysis(analysis);
 
-                var txnHandler = new SystemDatabaseTransactionHandler(hub.getEventBus(), laneDb);
-                var obsId = txnHandler.getDataStreamHandler(dsId).addObs(webIdDataBlock);
+                var txnHandler = new SystemDatabaseTransactionHandler(hub.getEventBus(), webIdStream.writeDb());
+                var dsHandler = txnHandler.getDataStreamHandler(webIdStream.dataStreamId());
+                if (dsHandler == null) {
+                    logger.error("No writable datastream handler for webIdAnalysis on lane: {}", webIdContext.laneUid);
+                    return analysis;
+                }
+                var obsId = dsHandler.addObs(webIdDataBlock);
 
                 encodedWebIdObsId = obsIdEncoder.encodeID(obsId);
                 logger.info("WebId analysis observation stored with ID: {}", encodedWebIdObsId);
@@ -318,7 +432,7 @@ public class WebIdAnalyzer {
                 && obsIdEncoder != null) {
             try {
                 BigId decodedOccObsId = obsIdEncoder.decodeID(webIdContext.occupancyObsId);
-                var laneDb = hub.getSystemDriverRegistry().getDatabase(webIdContext.laneUid);
+                var laneDb = resolveWritableLaneDatabase(webIdContext.laneUid, decodedOccObsId);
                 if (laneDb == null) {
                     logger.error("No database found for lane UID when updating occupancy: {}", webIdContext.laneUid);
                     return analysis;

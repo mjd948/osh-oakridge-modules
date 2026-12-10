@@ -66,6 +66,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -596,7 +597,9 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
                 ? normalizedType.name().toLowerCase(Locale.ROOT) + "-" + eventType.name().toLowerCase(Locale.ROOT)
                 : normalizedType.name().toLowerCase(Locale.ROOT);
 
-        return String.format(
+        Instant shardAnchor = end != null ? end : (start != null ? start : Instant.now());
+        YearMonth ym = YearMonth.from(shardAnchor.atZone(ZoneOffset.UTC));
+        String fileName = String.format(
                 Locale.ROOT,
                 "%s_%s_%s_%s_%s%s",
                 module.getOSCARSystem().getNodeId(),
@@ -606,6 +609,7 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
                 endTime,
                 effectiveFormat.extension()
         ).toLowerCase(Locale.ROOT);
+        return String.format(Locale.ROOT, "%04d/%02d/%s", ym.getYear(), ym.getMonthValue(), fileName);
     }
 
     private String buildVehicleIncidentScopeToken(String rawSpec) {

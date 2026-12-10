@@ -408,6 +408,26 @@ public class DailyFileSliceHandlerTest {
         }
     }
 
+    @Test
+    public void servesDateShardedYearMonthJournalPublications() throws Exception {
+        String laneUid = "urn:osh:system:lane:lane-sharded";
+        LocalDate day = LocalDate.of(2026, 11, 5);
+        String csvName = writePublishedJournalDay(laneUid, day, ZoneOffset.UTC, List.of(
+                new RawRecord(Instant.parse("2026-11-05T14:22:10.500Z"), "GA,sharded-month-hit")));
+
+        // Move CSV + manifest into YYYY/MM/ shard layout and remove flat copies
+        Path monthDir = dailyFilesDir.resolve("2026").resolve("11");
+        Files.createDirectories(monthDir);
+        Files.move(dailyFilesDir.resolve(csvName), monthDir.resolve(csvName));
+        Files.move(dailyFilesDir.resolve(csvName + ".manifest.v1.json"),
+                monthDir.resolve(csvName + ".manifest.v1.json"));
+        assertFalse(Files.exists(dailyFilesDir.resolve(csvName)));
+
+        HttpClient client = HttpClient.newHttpClient();
+        assertSingleSliceMatch(client, laneUid,
+                Instant.parse("2026-11-05T14:22:10.500Z"), "GA,sharded-month-hit");
+    }
+
     private void assertSingleSliceMatch(HttpClient client, String laneUid,
                                         Instant target, String expectedMessage) throws Exception {
         HttpResponse<String> resp = sendAuth(client, "GET", sliceQuery(

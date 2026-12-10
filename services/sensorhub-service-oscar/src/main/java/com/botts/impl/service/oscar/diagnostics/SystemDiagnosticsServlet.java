@@ -18,6 +18,7 @@ package com.botts.impl.service.oscar.diagnostics;
 import com.botts.impl.service.oscar.diagnostics.health.FleetBenchmarkAggregator;
 import com.botts.impl.service.oscar.diagnostics.health.FleetReliabilityExporter.ExportPreview;
 import com.botts.impl.service.oscar.diagnostics.health.FleetReliabilityExporter.ExportRequest;
+import com.botts.impl.service.oscar.diagnostics.health.HostHealthStatusInspector;
 import com.botts.impl.service.oscar.diagnostics.health.MaintenanceHandoffService;
 import com.botts.impl.service.oscar.diagnostics.health.MaintenanceHandoffService.HandoffPackageResult;
 import com.botts.impl.service.oscar.diagnostics.health.MaintenanceHandoffService.PublicKeyInfo;
@@ -74,6 +75,7 @@ import java.util.Set;
  *   <li>{@code GET /tls-status}: public X.509 expiry status and trust certificate metadata.</li>
  *   <li>{@code GET /tls-certificate}: downloads the public X.509 PEM trust certificate.</li>
  *   <li>{@code GET /ups-status}: read-only host UPS telemetry snapshot.</li>
+ *   <li>{@code GET /host-health}: read-only host hardware and SCADA telemetry snapshot.</li>
  *   <li>{@code GET /subsystems}: holistic predictive subsystem health console payload.</li>
  *   <li>{@code GET /national-summary}: lightweight site health rollup (allows federation read accounts).</li>
  *   <li>{@code GET /lanes/{laneUid}/trends}: per-lane peer envelope, diurnal matrix, and fault ticks.</li>
@@ -104,6 +106,7 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
     private final ISensorHub hub;
     private final GatewayTlsCertInspector tlsInspector;
     private final UpsStatusInspector upsInspector;
+    private final HostHealthStatusInspector hostHealthInspector;
     private final SubsystemHealthManager healthManager;
     private final OperatorAssessmentManager operatorAssessmentManager;
     private final Logger logger;
@@ -161,9 +164,22 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             SubsystemHealthManager healthManager,
             OperatorAssessmentManager operatorAssessmentManager,
             Logger logger) {
+        this(hub, tlsInspector, upsInspector, new HostHealthStatusInspector(), healthManager,
+                operatorAssessmentManager, logger);
+    }
+
+    public SystemDiagnosticsServlet(
+            ISensorHub hub,
+            GatewayTlsCertInspector tlsInspector,
+            UpsStatusInspector upsInspector,
+            HostHealthStatusInspector hostHealthInspector,
+            SubsystemHealthManager healthManager,
+            OperatorAssessmentManager operatorAssessmentManager,
+            Logger logger) {
         this.hub = hub;
         this.tlsInspector = Objects.requireNonNull(tlsInspector, "tlsInspector");
         this.upsInspector = Objects.requireNonNull(upsInspector, "upsInspector");
+        this.hostHealthInspector = Objects.requireNonNull(hostHealthInspector, "hostHealthInspector");
         this.healthManager = healthManager;
         this.operatorAssessmentManager = operatorAssessmentManager != null
                 ? operatorAssessmentManager
@@ -292,6 +308,13 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
         if ("/ups-status".equals(sub)) {
             UpsStatusInspector.UpsStatus status = upsInspector.inspect();
             sendJson(resp, HttpServletResponse.SC_OK, status.toMap());
+            return;
+        }
+        if ("/host-health".equals(sub)) {
+            Map<String, Object> payload = healthManager != null
+                    ? healthManager.getHostHealthSnapshot()
+                    : hostHealthInspector.inspect().toMap();
+            sendJson(resp, HttpServletResponse.SC_OK, payload);
             return;
         }
         if ("/tls-certificate".equals(sub)) {

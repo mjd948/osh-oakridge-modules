@@ -1499,17 +1499,19 @@ public class DailyFileJournalStoreTest {
                 live.indexJournalDayForRecovery(laneId, today.minusDays(daysAgo));
 
             live.maintainBoundedLifecycle(clock.instant());
-            try (var paths = Files.list(root.resolve("dailyfiles"))) {
+            try (var paths = Files.walk(root.resolve("dailyfiles"))) {
                 assertEquals(DailyFileJournalStore.LIFECYCLE_MAINTENANCE_DAY_LIMIT,
-                        paths.filter(path -> path.getFileName().toString()
+                        paths.filter(Files::isRegularFile)
+                                .filter(path -> path.getFileName().toString()
                                         .startsWith(DailyFileJournalStore.publicationFileId(laneId) + "_"))
                                 .filter(path -> path.getFileName().toString().endsWith(".csv"))
                                 .count());
             }
 
             live.maintainBoundedLifecycle(clock.instant());
-            try (var paths = Files.list(root.resolve("dailyfiles"))) {
-                assertEquals(17, paths.filter(path -> path.getFileName().toString()
+            try (var paths = Files.walk(root.resolve("dailyfiles"))) {
+                assertEquals(17, paths.filter(Files::isRegularFile)
+                                .filter(path -> path.getFileName().toString()
                                         .startsWith(DailyFileJournalStore.publicationFileId(laneId) + "_"))
                                 .filter(path -> path.getFileName().toString().endsWith(".csv"))
                                 .count());
@@ -1920,8 +1922,42 @@ public class DailyFileJournalStoreTest {
     }
 
     private Path publishedFile(String laneId, LocalDate day) {
-        return root.resolve("dailyfiles/" + DailyFileJournalStore.publicationFileId(laneId)
-                + "_" + day + ".csv");
+        return DailyFileJournalStore.shardedPublicationDirectory(root.resolve("dailyfiles"), day)
+                .resolve(DailyFileJournalStore.publicationFileId(laneId) + "_" + day + ".csv");
+    }
+
+    @Test
+    public void publishedDayWritesToYearMonthShardAndDualReadsLegacyFlatArtifacts() throws Exception {
+        String laneId = "urn:oscar:lane:ShardDualRead";
+        Instant timestamp = clock.instant();
+        LocalDate day = LocalDate.ofInstant(timestamp, NEW_YORK);
+        DailyFileJournalStore.DayWindow window = DailyFileJournalStore.DayWindow.forDate(day, NEW_YORK);
+
+        try (DailyFileJournalStore store = newStore()) {
+            try (DailyFileWriterHandle writer = store.openWriter(laneId)) {
+                writer.append(new DailyFileRecord(timestamp, "GB,000188,000206,000262,000243"));
+            }
+            clock.set(day.plusDays(1).atStartOfDay(NEW_YORK).toInstant().plusSeconds(1));
+            store.sealCompletedDays(clock.instant());
+
+            Path shardedCsv = publishedFile(laneId, day);
+            Path shardedManifest = Path.of(shardedCsv + ".manifest.v1.json");
+            assertTrue("New publications must land under YYYY/MM/", Files.isRegularFile(shardedCsv));
+            assertTrue("New manifests must land under YYYY/MM/", Files.isRegularFile(shardedManifest));
+            assertTrue(shardedCsv.toString().replace('\\', '/').endsWith(
+                    "/dailyfiles/2026/10/" + DailyFileJournalStore.publicationFileId(laneId) + "_2026-10-16.csv"));
+            assertTrue(store.isPublished(laneId, window.startInclusive(), window.endExclusive()));
+
+            // Simulate a pre-v4.4.0 flat deployment by relocating CSV + manifest to publication root
+            Path legacyFlatCsv = root.resolve("dailyfiles").resolve(shardedCsv.getFileName());
+            Path legacyFlatManifest = root.resolve("dailyfiles").resolve(shardedManifest.getFileName());
+            Files.move(shardedCsv, legacyFlatCsv);
+            Files.move(shardedManifest, legacyFlatManifest);
+            assertFalse(Files.exists(shardedCsv));
+
+            assertTrue("isPublished must transparently dual-read legacy flat artifacts",
+                    store.isPublished(laneId, window.startInclusive(), window.endExclusive()));
+        }
     }
 
     private Path ledgerFile(String laneId, LocalDate day) {

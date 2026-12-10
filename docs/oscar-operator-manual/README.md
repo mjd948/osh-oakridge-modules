@@ -1,6 +1,6 @@
 # OSCAR operator-manual assets
 
-The localized OSCAR 4.3.9 administrator and operator manuals (`OSCAR 4.3.9 (Ramen)`) are loaded directly by the OpenSensorHub administration interface from the OSCAR Service configuration package:
+The localized OSCAR 4.4.1 administrator and operator manuals (`OSCAR 4.4.1 (Gelato)`) are loaded directly by the OpenSensorHub administration interface from the OSCAR Service configuration package:
 
 - [English](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README.md)
 - [Español](../../services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_es.md)
@@ -18,11 +18,11 @@ The `images` directory contains all **69** shared, ordered training screenshots 
 
 Companion bite-sized `1080p` `30 fps` workflow screen recordings are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides). All **40** bundled offline video guides ship with native subtitle tracks that switch automatically with the operator's selected UI language.
 
-All eleven localized manuals cover the full **OSCAR 4.3.9 (Ramen)** operator and administrator suite, including Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking, Monte Carlo Poisson Ground-Truth Verification, the Visual 20-Rule Threshold Editor (`/extensions?tab=diagnostics`), Zero-SSH Host Administration (`/sensorhub/oscar/host-admin/*`), shared `:8444` Training Sandbox presence awareness, and opt-in Multi-Tenant OSCAR Academy classrooms. They also cover optional dual-stream Adaptive Bitrate (ABR) camera substreams (`LowBitrateStreamPath0` / **Low-Bandwidth Substream Path (Optional)**), the live **Video quality** (`Auto / High / Low`) selector, non-blocking **Buffering live video…** cellular recovery, and the compact mobile top-bar language selector.
+All eleven localized manuals cover the full **OSCAR 4.4.1 (Gelato)** operator and administrator suite, including Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking, Monte Carlo Poisson Ground-Truth Verification, the Visual 20-Rule Threshold Editor (`/extensions?tab=diagnostics`), Zero-SSH Host Administration (`/sensorhub/oscar/host-admin/*`), shared `:8444` Training Sandbox presence awareness, and opt-in Multi-Tenant OSCAR Academy classrooms. They also cover optional dual-stream Adaptive Bitrate (ABR) camera substreams (`LowBitrateStreamPath0` / **Low-Bandwidth Substream Path (Optional)**), the live **Video quality** (`Auto / High / Low`) selector, non-blocking **Buffering live video…** cellular recovery, and the compact mobile top-bar language selector.
 
 ## Deployment methods
 
-- **Ubuntu Server Bare-Metal Autoinstall USB (preferred / recommended for production):** Dedicated Ubuntu Server 24.04 or 26.04 LTS appliance provisioned from a UEFI Secure-Boot installer USB created with `oscar-4.3.9-autoinstall-usb-creator.zip` (see Section 13 of the localized manuals).
+- **Ubuntu Server Bare-Metal Autoinstall USB (preferred / recommended for production):** Dedicated Ubuntu Server 24.04 or 26.04 LTS appliance provisioned from a UEFI Secure-Boot installer USB created with `oscar-4.4.1-autoinstall-usb-creator.zip` (see Section 13 of the localized manuals).
 - **Ubuntu Server manual Docker install (supported alternative):** Existing Ubuntu Server 24.04 or 26.04 LTS host deployed and managed with `sudo bash oscar.sh`.
 - **Windows 11 + WSL 2 (supported alternative):** Windows 11 host deployed and managed with `.\oscar.bat`.
 
@@ -52,7 +52,7 @@ When introducing an OSCAR Viewer page or toolbar/lane action in the manuals, alw
 
 ## Optional side-by-side CAS Rapiscan RPM Edge Proxy (`oscar-rpm-proxy`)
 
-Portals running OSCAR 4.3.9 (Ramen) alongside an existing Central Alarm Station (CAS) can fan out `1–50` Rapiscan RPM TCP feeds in real time (`< 1 ms` latency) inside an isolated `oscar-rpm-proxy` container (`sudo bash oscar.sh rpm-proxy` on Ubuntu Server 24.04 / 26.04 LTS or `.\oscar.bat rpm-proxy` on Windows 11 + WSL 2). This keeps the CAS online across OSCAR restarts and upgrades. The proxy supports Port-Mapped (`11601..11650`) and Ubuntu Transparent Virtual-IP `:1600` modes, automatic `SG1..SG3` / `SN1..SN2` setup replay, line-aligned framing, and `<= 4 s` disconnect detection:
+Portals running OSCAR 4.4.1 (Gelato) alongside an existing Central Alarm Station (CAS) can fan out `1–50` Rapiscan RPM TCP feeds in real time (`< 1 ms` latency) inside an isolated `oscar-rpm-proxy` container (`sudo bash oscar.sh rpm-proxy` on Ubuntu Server 24.04 / 26.04 LTS or `.\oscar.bat rpm-proxy` on Windows 11 + WSL 2). This keeps the CAS online across OSCAR restarts and upgrades. The proxy supports Port-Mapped (`11601..11650`) and Ubuntu Transparent Virtual-IP `:1600` modes, automatic `SG1..SG3` / `SN1..SN2` setup replay, line-aligned framing, and `<= 4 s` disconnect detection:
 
 ```sh
 sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start

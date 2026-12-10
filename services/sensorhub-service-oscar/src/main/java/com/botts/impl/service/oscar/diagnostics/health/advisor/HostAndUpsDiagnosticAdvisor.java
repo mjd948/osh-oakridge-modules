@@ -149,6 +149,26 @@ public final class HostAndUpsDiagnosticAdvisor implements EquipmentDiagnosticAdv
                     checks.add("Coordinate with system administrators to rotate or renew the OSCAR HTTPS gateway certificate before expiration to avoid browser/client trust interruption.");
                     tags.add("TLS-CERT-EXPIRY");
                 }
+                if (ctx.flag("inodePressure")) {
+                    causes.add("Filesystem inode exhaustion risk from accumulated unsharded media or queue files");
+                    checks.add("Inspect df -i inode usage and verify date-sharded bucket layout and retention cleanup are healthy.");
+                    tags.add("INODE-CAPACITY");
+                }
+                if (ctx.flag("backupVerifyFailed")) {
+                    causes.add("Most recent USB backup integrity verification failed checksum or snapshot checks");
+                    checks.add("Inspect host backup verification logs and run a fresh verified OSCAR_BACKUP sync.");
+                    tags.add("BACKUP-INTEGRITY");
+                }
+                if (ctx.flag("wslVhdxIssue")) {
+                    causes.add("Windows WSL 2 virtual disk is non-sparse or growing without automatic block reclamation");
+                    checks.add("Enable WSL 2 sparse VHDX mode or compact the container runtime virtual disk during a maintenance window.");
+                    tags.add("WSL-VHDX");
+                }
+                if (ctx.flag("dockerBackendMemoryRunaway")) {
+                    causes.add("Container runtime backend memory RSS exceeded 2 GiB (potential runtime memory leak)");
+                    checks.add("Review host runtime memory usage and schedule a clean container runtime restart if RSS continues climbing.");
+                    tags.add("CONTAINER-RUNTIME-MEMORY");
+                }
                 if (causes.isEmpty()) {
                     causes.add("Possible host storage, cooling, backup, or TLS maintenance condition");
                 }

@@ -53,6 +53,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -2843,16 +2844,18 @@ public final class SubsystemHealthStore {
         Path target = dir.resolve(monthKey + SHARD_EXT);
         Path temp = dir.resolve(monthKey + SHARD_EXT + ".partial-" + UUID.randomUUID());
         try {
-            try (var rawOut = Files.newOutputStream(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                 var gzOut = new GZIPOutputStream(new BufferedOutputStream(rawOut, 32_768));
-                 var writer = new BufferedWriter(new OutputStreamWriter(gzOut, StandardCharsets.UTF_8))) {
+            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 setOwnerReadWritePermissions(temp);
+                var gzOut = new GZIPOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel), 32_768));
+                var writer = new BufferedWriter(new OutputStreamWriter(gzOut, StandardCharsets.UTF_8));
                 for (Object rec : records) {
                     writer.write(toCompactShardJson(rec));
                     writer.write('\n');
                 }
                 writer.flush();
                 gzOut.finish();
+                gzOut.flush();
+                channel.force(true);
             }
             moveAtomically(temp, target);
             setOwnerReadWritePermissions(target);
@@ -2989,6 +2992,18 @@ public final class SubsystemHealthStore {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ignored) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        syncDirectoryBestEffort(target.getParent());
+    }
+
+    private static void syncDirectoryBestEffort(Path dir) {
+        if (dir == null) {
+            return;
+        }
+        try (FileChannel dirChannel = FileChannel.open(dir, StandardOpenOption.READ)) {
+            dirChannel.force(true);
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // Best effort only; non-POSIX filesystems such as Windows NTFS do not support opening directories as FileChannel.
         }
     }
 
