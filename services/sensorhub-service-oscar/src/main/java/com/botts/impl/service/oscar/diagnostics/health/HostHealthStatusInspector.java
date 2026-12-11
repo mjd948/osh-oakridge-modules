@@ -92,9 +92,75 @@ public final class HostHealthStatusInspector {
             Boolean wslVhdxSparse,
             Long dockerBackendRssBytes,
             Long vmmemWslBytes,
-            Boolean hostWatchdogActive
+            Boolean hostWatchdogActive,
+            Long wslVhdxExt4UsedBytes,
+            Long wslVhdxSlackBytes
     ) {
-        /** Backward-compatible 30-argument constructor (sets v4.4.0 extended SCADA fields to null). */
+        /** Backward-compatible 43-argument constructor (sets v4.4.3 VHDX ext4/slack fields to null). */
+        public HostHealthStatus(
+                boolean configured,
+                boolean available,
+                boolean stale,
+                long staleThresholdSeconds,
+                Long ageSeconds,
+                String updatedAt,
+                String checkedAt,
+                String osFamily,
+                String ssdModel,
+                Double nvmeWearPctUsed,
+                Double nvmeAvailableSparePct,
+                Long nvmeMediaErrors,
+                Long nvmeUnsafeShutdowns,
+                Double nvmeTempCMax,
+                Double nvmeProjectedEnduranceYrs,
+                Double usbBackupWearPctUsed,
+                Double hoursSinceVerifiedBackup,
+                Boolean backupEnabled,
+                Double diskUsedPct,
+                Long diskUsedBytes,
+                Long diskTotalBytes,
+                Double cpuTempCMax,
+                Long cpuThermalThrottleCount,
+                Integer nicLinkSpeedMbps,
+                Long nicRxTxErrors,
+                Long nicRxDropped,
+                Long nicCarrierChanges,
+                Double ntpOffsetMs,
+                Boolean ntpSynced,
+                String message,
+                Double inodeUsedPct,
+                Long inodeUsedCount,
+                Long inodeTotalCount,
+                Long maxFlatDirEntries,
+                String backupLastVerifiedAt,
+                Boolean backupVerifyPassed,
+                String backupVerifyMessage,
+                String containerRuntime,
+                Long wslVhdxBytes,
+                Boolean wslVhdxSparse,
+                Long dockerBackendRssBytes,
+                Long vmmemWslBytes,
+                Boolean hostWatchdogActive
+        ) {
+            this(
+                    configured, available, stale, staleThresholdSeconds, ageSeconds,
+                    updatedAt, checkedAt, osFamily, ssdModel,
+                    nvmeWearPctUsed, nvmeAvailableSparePct, nvmeMediaErrors,
+                    nvmeUnsafeShutdowns, nvmeTempCMax, nvmeProjectedEnduranceYrs,
+                    usbBackupWearPctUsed, hoursSinceVerifiedBackup, backupEnabled,
+                    diskUsedPct, diskUsedBytes, diskTotalBytes,
+                    cpuTempCMax, cpuThermalThrottleCount,
+                    nicLinkSpeedMbps, nicRxTxErrors, nicRxDropped, nicCarrierChanges,
+                    ntpOffsetMs, ntpSynced, message,
+                    inodeUsedPct, inodeUsedCount, inodeTotalCount, maxFlatDirEntries,
+                    backupLastVerifiedAt, backupVerifyPassed, backupVerifyMessage,
+                    containerRuntime, wslVhdxBytes, wslVhdxSparse,
+                    dockerBackendRssBytes, vmmemWslBytes, hostWatchdogActive,
+                    null, null
+            );
+        }
+
+        /** Backward-compatible 30-argument constructor (sets v4.4.0+ extended SCADA fields to null). */
         public HostHealthStatus(
                 boolean configured,
                 boolean available,
@@ -267,6 +333,12 @@ public final class HostHealthStatusInspector {
             if (wslVhdxSparse != null) {
                 map.put("wslVhdxSparse", wslVhdxSparse);
             }
+            if (wslVhdxExt4UsedBytes != null) {
+                map.put("wslVhdxExt4UsedBytes", wslVhdxExt4UsedBytes);
+            }
+            if (wslVhdxSlackBytes != null) {
+                map.put("wslVhdxSlackBytes", wslVhdxSlackBytes);
+            }
             if (dockerBackendRssBytes != null) {
                 map.put("dockerBackendRssBytes", dockerBackendRssBytes);
             }
@@ -372,6 +444,13 @@ public final class HostHealthStatusInspector {
             }
         }
 
+        Long wslVhdxBytes = getLongOrNull(root, "wslVhdxBytes");
+        Long wslVhdxExt4UsedBytes = getLongOrNull(root, "wslVhdxExt4UsedBytes");
+        Long wslVhdxSlackBytes = getLongOrNull(root, "wslVhdxSlackBytes");
+        if (wslVhdxSlackBytes == null && wslVhdxBytes != null && wslVhdxExt4UsedBytes != null) {
+            wslVhdxSlackBytes = Math.max(0L, wslVhdxBytes - wslVhdxExt4UsedBytes);
+        }
+
         return new HostHealthStatus(
                 true,
                 true,
@@ -411,11 +490,13 @@ public final class HostHealthStatusInspector {
                 getBooleanOrNull(root, "backupVerifyPassed"),
                 getStringOrNull(root, "backupVerifyMessage"),
                 getStringOrNull(root, "containerRuntime"),
-                getLongOrNull(root, "wslVhdxBytes"),
+                wslVhdxBytes,
                 getBooleanOrNull(root, "wslVhdxSparse"),
                 getLongOrNull(root, "dockerBackendRssBytes"),
                 getLongOrNull(root, "vmmemWslBytes"),
-                getBooleanOrNull(root, "hostWatchdogActive")
+                getBooleanOrNull(root, "hostWatchdogActive"),
+                wslVhdxExt4UsedBytes,
+                wslVhdxSlackBytes
         );
     }
 

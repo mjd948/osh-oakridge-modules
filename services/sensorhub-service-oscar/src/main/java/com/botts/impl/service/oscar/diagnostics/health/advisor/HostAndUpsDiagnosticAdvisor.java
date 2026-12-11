@@ -160,8 +160,26 @@ public final class HostAndUpsDiagnosticAdvisor implements EquipmentDiagnosticAdv
                     tags.add("BACKUP-INTEGRITY");
                 }
                 if (ctx.flag("wslVhdxIssue")) {
-                    causes.add("Windows WSL 2 virtual disk is non-sparse or growing without automatic block reclamation");
-                    checks.add("Enable WSL 2 sparse VHDX mode or compact the container runtime virtual disk during a maintenance window.");
+                    double vhdxBytes = ctx.doubleMetric("wslVhdxBytes", -1.0);
+                    double slackBytes = ctx.doubleMetric("wslVhdxSlackBytes", -1.0);
+                    double ext4Bytes = ctx.doubleMetric("wslVhdxExt4UsedBytes", -1.0);
+                    double gib = 1024.0 * 1024.0 * 1024.0;
+                    boolean significantSlack = slackBytes >= 20.0 * gib
+                            || (vhdxBytes > 0.0 && slackBytes > 0.0 && (slackBytes / vhdxBytes) >= 0.25);
+                    if (significantSlack) {
+                        causes.add(String.format(java.util.Locale.US,
+                                "Windows WSL 2 virtual disk retains %.1f GiB of reclaimable NTFS slack from prior archives/deletions (%.1f GiB active ext4 data inside %.1f GiB VHDX)",
+                                slackBytes / gib, Math.max(0.0, ext4Bytes) / gib, Math.max(0.0, vhdxBytes) / gib));
+                        checks.add("Use the administrator-only Compact WSL Virtual Disk action in /health?tab=infrastructure (or run .\\oscar-migrate-wsl.ps1 -Mode compact -Confirm COMPACT -WaitForIdleSeconds 600) on AC power during a scheduled maintenance window.");
+                    } else if (ext4Bytes > 0.0 && slackBytes >= 0.0) {
+                        causes.add(String.format(java.util.Locale.US,
+                                "Windows WSL 2 virtual disk growth reflects genuine active ext4 data (%.1f GiB active, only %.1f GiB reclaimable slack)",
+                                ext4Bytes / gib, slackBytes / gib));
+                        checks.add("Review archive/media retention settings or expand host NTFS storage capacity; VHDX compaction will reclaim minimal space while active ext4 occupancy remains high.");
+                    } else {
+                        causes.add("Windows WSL 2 virtual disk allocation is elevated relative to available host NTFS headroom");
+                        checks.add("Review host disk usage and, if significant reclaimable slack exists, compact the WSL virtual disk from /health?tab=infrastructure or via .\\oscar-migrate-wsl.ps1 -Mode compact -Confirm COMPACT on AC power during a scheduled maintenance window.");
+                    }
                     tags.add("WSL-VHDX");
                 }
                 if (ctx.flag("dockerBackendMemoryRunaway")) {

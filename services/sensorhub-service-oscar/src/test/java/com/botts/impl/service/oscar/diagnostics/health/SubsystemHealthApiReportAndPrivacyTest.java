@@ -76,6 +76,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -618,7 +621,7 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertNull(rearmed.resolvedAt);
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     public void concurrentEvaluateAndAcknowledgeNeverLosesOperatorState() throws Exception {
         Instant now = Instant.parse("2026-12-03T02:00:00Z");
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
@@ -627,21 +630,15 @@ public class SubsystemHealthApiReportAndPrivacyTest {
         assertFalse(initial.indicators().isEmpty());
         String indicatorId = initial.indicators().get(0).indicatorId;
 
-        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
-        java.util.concurrent.atomic.AtomicReference<Throwable> bgFailure = new java.util.concurrent.atomic.AtomicReference<>();
-        Thread evaluator = new Thread(() -> {
-            while (running.get()) {
-                try {
-                    mgr.evaluateAndFlushNow();
-                } catch (Throwable t) {
-                    bgFailure.compareAndSet(null, t);
-                    break;
-                }
-            }
-        }, "test-concurrent-health-eval");
-        evaluator.start();
+        var evaluator = Executors.newSingleThreadExecutor();
+        var startRound = new CyclicBarrier(2);
         try {
             for (int round = 0; round < 20; round++) {
+                var evaluation = evaluator.submit(() -> {
+                    startRound.await(10, TimeUnit.SECONDS);
+                    return mgr.evaluateAndFlushNow();
+                });
+                startRound.await(10, TimeUnit.SECONDS);
                 var deferRes = mgr.acknowledgeIndicator(
                         indicatorId, AckAction.DEFER_FOR_MAINTENANCE, "round " + round, "admin", false, null);
                 assertNotNull(deferRes);
@@ -661,12 +658,12 @@ public class SubsystemHealthApiReportAndPrivacyTest {
                 assertEquals(IndicatorState.ACTIVE.name(), reopenRes.indicator().state);
                 assertNull(reopenRes.indicator().resolvedAt);
                 assertStateVisible(mgr, indicatorId, IndicatorState.ACTIVE.name(), true);
+                evaluation.get(10, TimeUnit.SECONDS);
+                assertStateVisible(mgr, indicatorId, IndicatorState.ACTIVE.name(), true);
             }
         } finally {
-            running.set(false);
-            evaluator.join(5_000L);
+            evaluator.shutdownNow();
         }
-        assertNull("Background evaluator should not fail", bgFailure.get());
     }
 
     @Test

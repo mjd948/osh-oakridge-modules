@@ -1,9 +1,11 @@
 package org.sensorhub.impl.security.session;
 
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -18,7 +20,7 @@ public class UsbBackupControlBridgeTest {
     public final TemporaryFolder tmp = new TemporaryFolder();
 
     @Test
-    public void prefersRegularIpcDirAndRejectsSymlinksWithLegacyFallback() throws Exception {
+    public void prefersRegularIpcDirAndFallsBackWhenIpcIsAbsent() throws Exception {
         Path root = tmp.newFolder("usb-ipc").toPath();
         Path ipcRoot = Files.createDirectories(root.resolve("run/oscar-host-ipc"));
         Path usbIpc = Files.createDirectories(ipcRoot.resolve("usb-backup-control"));
@@ -36,11 +38,21 @@ public class UsbBackupControlBridgeTest {
         // Absent IPC -> falls back to legacy
         assertEquals(legacy, UsbBackupControlBridge.resolveControlDir(
                 null, null, root.resolve("missing-ipc"), legacy));
+    }
 
-        // Symlinked control dir -> rejected -> falls back to legacy
+    @Test
+    public void rejectsSymlinksWithLegacyFallback() throws Exception {
+        Path root = tmp.newFolder("usb-ipc-symlink").toPath();
+        Path ipcRoot = Files.createDirectories(root.resolve("run/oscar-host-ipc"));
+        Files.createDirectories(ipcRoot.resolve("usb-backup-control"));
+        Path legacy = root.resolve("legacy/.moduledata/usb-backup-control");
         Path symIpcRoot = Files.createDirectories(root.resolve("sym-ipc"));
         Path realTarget = Files.createDirectories(root.resolve("real-target"));
-        Files.createSymbolicLink(symIpcRoot.resolve("usb-backup-control"), realTarget);
+        try {
+            Files.createSymbolicLink(symIpcRoot.resolve("usb-backup-control"), realTarget);
+        } catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+            Assume.assumeNoException("This host does not permit creating test symlinks", unavailable);
+        }
         assertEquals(legacy, UsbBackupControlBridge.resolveControlDir(
                 null, null, symIpcRoot, legacy));
 

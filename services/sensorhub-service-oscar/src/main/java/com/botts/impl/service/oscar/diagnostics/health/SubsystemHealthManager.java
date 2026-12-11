@@ -3952,6 +3952,12 @@ public final class SubsystemHealthManager {
         if (h.wslVhdxSparse() != null) {
             m.put("wslVhdxSparse", h.wslVhdxSparse());
         }
+        if (h.wslVhdxExt4UsedBytes() != null) {
+            m.put("wslVhdxExt4UsedBytes", h.wslVhdxExt4UsedBytes());
+        }
+        if (h.wslVhdxSlackBytes() != null) {
+            m.put("wslVhdxSlackBytes", h.wslVhdxSlackBytes());
+        }
         if (h.dockerBackendRssBytes() != null) {
             m.put("dockerBackendRssBytes", h.dockerBackendRssBytes());
         }

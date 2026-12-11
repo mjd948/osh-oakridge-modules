@@ -122,6 +122,10 @@ public final class HostAdminServlet extends HttpServlet {
             sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Invalid host-admin request path");
             return;
         }
+        if ("/cancel".equals(sub) || (sub.startsWith("/results/") && sub.endsWith("/cancel"))) {
+            handleCancelPost(req, resp, sub);
+            return;
+        }
         if (!"/action".equals(sub)) {
             sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown host-admin endpoint: " + sub);
             return;
@@ -176,6 +180,44 @@ public final class HostAdminServlet extends HttpServlet {
             if (paramsObj != null && paramsObj.has("authKey")) {
                 paramsObj.remove("authKey");
             }
+        }
+    }
+
+    private void handleCancelPost(HttpServletRequest req, HttpServletResponse resp, String sub) throws IOException {
+        String username = OscarServletSecurity.resolveUsername(req);
+        try {
+            String requestId;
+            if ("/cancel".equals(sub)) {
+                JsonObject body = OscarServletSecurity.readBoundedJsonObject(req);
+                for (String key : body.keySet()) {
+                    if (!"requestId".equals(key)) {
+                        throw new IllegalArgumentException(
+                                "Unexpected top-level field in host-admin cancel body: '" + key + "'.");
+                    }
+                }
+                JsonElement idEl = body.get("requestId");
+                if (idEl == null || idEl.isJsonNull()
+                        || !idEl.isJsonPrimitive() || !idEl.getAsJsonPrimitive().isString()) {
+                    throw new IllegalArgumentException("Field 'requestId' must be a canonical UUID string.");
+                }
+                requestId = idEl.getAsString();
+            } else {
+                requestId = sub.substring("/results/".length(), sub.length() - "/cancel".length());
+            }
+            JsonObject accepted = bridge.requestCancel(requestId, username);
+            sendJson(resp, HttpServletResponse.SC_ACCEPTED, accepted);
+        } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
+            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
+        } catch (SecurityException se) {
+            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
+        } catch (IllegalArgumentException iae) {
+            sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, iae.getMessage());
+        } catch (Exception e) {
+            if (log != null) {
+                log.warn("Host-admin cancel submission failed: {}", e.getClass().getSimpleName());
+            }
+            sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "Unable to submit host administration task cancellation");
         }
     }
 

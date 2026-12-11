@@ -2,10 +2,12 @@ package com.botts.impl.service.oscar.hostadmin;
 
 import com.botts.impl.service.oscar.sandbox.SandboxHostControlBridge;
 import com.botts.impl.service.oscar.update.SystemUpdateHostBridge;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -59,7 +61,7 @@ public class HostIpcControlDirResolutionTest {
     }
 
     @Test
-    public void fallsBackToLegacyWhenIpcDirAbsentRegularFileOrSymlink() throws Exception {
+    public void fallsBackToLegacyWhenIpcDirIsAbsentOrARegularFile() throws Exception {
         Path root = tmp.newFolder("ipc-fallback").toPath();
         Path absentIpcRoot = root.resolve("absent-ipc");
         Path legacyHostAdmin = root.resolve("legacy/.moduledata/host-admin-control");
@@ -76,9 +78,22 @@ public class HostIpcControlDirResolutionTest {
         Files.writeString(ipcRoot.resolve("host-admin-control"), "not-a-dir");
         assertEquals(legacyHostAdmin, HostAdminBridge.resolveControlDir(null, null, ipcRoot, legacyHostAdmin));
 
-        // Symlinked control directory -> rejected (NOFOLLOW_LINKS) -> legacy fallback
+    }
+
+    @Test
+    public void fallsBackToLegacyWhenIpcDirectoryOrRootIsSymlinked() throws Exception {
+        Path root = tmp.newFolder("ipc-symlink").toPath();
+        Path ipcRoot = Files.createDirectories(root.resolve("ipc"));
+        Path legacyHostAdmin = root.resolve("legacy/.moduledata/host-admin-control");
+        Path legacySandbox = root.resolve("legacy/.moduledata/sandbox-control");
+        Path legacyUpdate = root.resolve("legacy/.moduledata/update-control");
+
         Path targetDir = Files.createDirectories(root.resolve("real-target"));
-        Files.createSymbolicLink(ipcRoot.resolve("sandbox-control"), targetDir);
+        try {
+            Files.createSymbolicLink(ipcRoot.resolve("sandbox-control"), targetDir);
+        } catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+            Assume.assumeNoException("This host does not permit creating test symlinks", unavailable);
+        }
         Files.createSymbolicLink(ipcRoot.resolve("update-control"), targetDir);
         assertEquals(legacySandbox, SandboxHostControlBridge.resolveControlDir(null, null, ipcRoot, legacySandbox));
         assertEquals(legacyUpdate, SystemUpdateHostBridge.resolveControlDir(null, null, ipcRoot, legacyUpdate));

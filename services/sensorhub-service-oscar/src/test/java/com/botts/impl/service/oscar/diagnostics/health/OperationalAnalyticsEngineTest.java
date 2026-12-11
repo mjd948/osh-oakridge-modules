@@ -30,6 +30,7 @@ import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
 import com.botts.impl.service.oscar.reports.types.OperationalAnalyticsReport;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -46,6 +47,7 @@ import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -615,20 +617,11 @@ public class OperationalAnalyticsEngineTest {
 
         writeRawGzipLines(lanesDir.resolve("2026-09.ndjson.gz"), sepLines);
 
-        // Part C: Symlink shard must be ignored (O_NOFOLLOW regular-file safety)
-        Path symlinkShard = lanesDir.resolve("2026-08.ndjson.gz");
-        try {
-            Files.createSymbolicLink(symlinkShard, lanesDir.resolve("2026-10.ndjson.gz"));
-        } catch (UnsupportedOperationException | SecurityException ignored) {
-            // Skip symlink creation on platforms that disallow symlinks
-        }
-
         SubsystemHealthStore store = new SubsystemHealthStore(
                 stateDir, 90, clock, LoggerFactory.getLogger(OperationalAnalyticsEngineTest.class));
         Map<String, Map<String, LaneMonthOperationalSummary>> streamed =
-                store.queryLaneMonthlyOperationalSummaries(YearMonth.of(2026, 8), YearMonth.of(2026, 10));
+                store.queryLaneMonthlyOperationalSummaries(sep, oct);
 
-        assertFalse("Symlink shard 2026-08 must never be read", streamed.containsKey("2026-08"));
         assertTrue(streamed.containsKey("2026-10"));
         assertTrue(streamed.containsKey("2026-09"));
 
@@ -644,7 +637,7 @@ public class OperationalAnalyticsEngineTest {
         assertEquals(2, streamed.get("2026-09").get("urn:osh:system:lane:dup1").hourCount());
         assertEquals(153, streamed.get("2026-09").get("urn:osh:system:lane:dup1").occupancyCount());
 
-        // Part D: Live open month (2026-12) combining disk-only hour, disk+hot overridden hour, and hot-only hour
+        // Part C: Live open month (2026-12) combining disk-only hour, disk+hot overridden hour, and hot-only hour
         YearMonth dec = YearMonth.of(2026, 12);
         long decBase = dec.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
         LaneHourRollup decDiskOnly = buildRichRollup(decBase, "urn:osh:system:lane:live01", "Live-Old", "GENERIC_RPM", 1);
@@ -673,6 +666,34 @@ public class OperationalAnalyticsEngineTest {
         assertEquals(3, liveStreamed.get("2026-12").get("urn:osh:system:lane:live01").hourCount());
         assertEquals(200, liveStreamed.get("2026-12").get("urn:osh:system:lane:live01").occupancyCount());
         assertEquals("Live-Newest", liveStreamed.get("2026-12").get("urn:osh:system:lane:live01").laneLabel());
+    }
+
+    @Test
+    public void streamingSummarizerIgnoresSymlinkShard() throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-05T12:00:00Z"), ZoneOffset.UTC);
+        Path stateDir = tempFolder.newFolder("streaming-symlink").toPath();
+        Path lanesDir = Files.createDirectories(stateDir.resolve("subsystem-health/rollups/lanes"));
+        YearMonth oct = YearMonth.of(2026, 10);
+        YearMonth sep = oct.minusMonths(1);
+        long octBase = oct.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+        Path regularShard = lanesDir.resolve("2026-10.ndjson.gz");
+        writeRawGzipLines(regularShard, List.of(SubsystemHealthStore.toCompactShardJson(
+                buildRichRollup(octBase, "urn:osh:system:lane:p01", "Lane-P1", "RAPISCAN_RPM", 1))));
+        long sepBase = sep.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+        Path outsideShard = stateDir.resolve("outside.ndjson.gz");
+        writeRawGzipLines(outsideShard, List.of(SubsystemHealthStore.toCompactShardJson(
+                buildRichRollup(sepBase, "urn:osh:system:lane:p01", "Lane-P1", "RAPISCAN_RPM", 1))));
+        try {
+            Files.createSymbolicLink(lanesDir.resolve("2026-09.ndjson.gz"), outsideShard);
+        } catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+            Assume.assumeNoException("This host does not permit creating test symlinks", unavailable);
+        }
+
+        SubsystemHealthStore store = new SubsystemHealthStore(
+                stateDir, 90, clock, LoggerFactory.getLogger(OperationalAnalyticsEngineTest.class));
+        var streamed = store.queryLaneMonthlyOperationalSummaries(sep, oct);
+        assertTrue(streamed.containsKey("2026-10"));
+        assertFalse("Symlink shard must never be read", streamed.containsKey("2026-09"));
     }
 
     @Test

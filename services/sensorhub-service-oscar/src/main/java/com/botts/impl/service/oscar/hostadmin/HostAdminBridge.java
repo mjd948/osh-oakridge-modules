@@ -88,6 +88,9 @@ public final class HostAdminBridge {
     public static final int MAX_AUTH_KEY_LENGTH = 512;
     public static final int MAX_SAN_ENTRIES = 16;
 
+    public static final String ACTION_WSL_VHDX_COMPACT = "wsl-vhdx-compact";
+    public static final int MAX_WAIT_FOR_IDLE_SECONDS = 3600;
+
     public static final List<String> SUPPORTED_ACTIONS = List.of(
             "ups-status",
             "ups-configure",
@@ -107,8 +110,11 @@ public final class HostAdminBridge {
             "remote-access-enroll",
             "rpm-proxy-status",
             "rpm-proxy-restart",
-            "rpm-proxy-stop"
+            "rpm-proxy-stop",
+            ACTION_WSL_VHDX_COMPACT
     );
+
+    public static final Set<String> WINDOWS_ONLY_ACTIONS = Set.of(ACTION_WSL_VHDX_COMPACT);
 
     private static final Set<String> SUPPORTED_ACTION_SET = Set.copyOf(SUPPORTED_ACTIONS);
 
@@ -315,8 +321,12 @@ public final class HostAdminBridge {
         addNullableString(out, "activeRequestId", activeRequestId);
         addNullableString(out, "activeAction", activeAction);
 
+        boolean isWindowsHost = hostOs != null && "windows".equalsIgnoreCase(hostOs.trim());
         JsonArray supported = new JsonArray();
         for (String act : SUPPORTED_ACTIONS) {
+            if (WINDOWS_ONLY_ACTIONS.contains(act) && !isWindowsHost) {
+                continue;
+            }
             supported.add(act);
         }
         out.add("supportedActions", supported);
@@ -364,6 +374,13 @@ public final class HostAdminBridge {
         }
 
         JsonObject currentStatus = readRawStatusFile();
+        if (WINDOWS_ONLY_ACTIONS.contains(validated.action())) {
+            String hostOs = optNullableString(currentStatus, "hostOs");
+            if (hostOs != null && !hostOs.isBlank() && !"windows".equalsIgnoreCase(hostOs.trim())) {
+                throw new IllegalArgumentException(
+                        "Action '" + validated.action() + "' is only supported on Windows WSL 2 hosts.");
+            }
+        }
         if (currentStatus != null && optBoolean(currentStatus, "busy", false)) {
             String runningAction = optNullableString(currentStatus, "activeAction");
             String suffix = (runningAction != null && !runningAction.isBlank())
@@ -499,6 +516,54 @@ public final class HostAdminBridge {
         return null;
     }
 
+    /**
+     * Requests cancellation of an in-flight or wait-for-idle queued host-admin task
+     * (such as {@code wsl-vhdx-compact} waiting for an active backup/storage lock).
+     *
+     * <p>Writes an atomic {@code 0600} non-symlink sentinel
+     * {@code <controlDir>/cancel-<requestId>.flag}. Intentionally permitted while
+     * {@code busy == true} so operators can withdraw a waiting task cleanly before
+     * OSCAR shutdown begins.</p>
+     */
+    public synchronized JsonObject requestCancel(String requestId, String username) throws IOException {
+        assertHostAdminEnabled();
+        if (requestId == null || !UUID_PATTERN.matcher(requestId).matches()) {
+            throw new IllegalArgumentException("Invalid requestId format (expected canonical UUID).");
+        }
+        if (Files.isSymbolicLink(controlDir)) {
+            throw new SecurityException("Refusing to write into symlinked host-admin control directory.");
+        }
+        ensureSafeDirectory(controlDir, false);
+
+        Path cancelFile = controlDir.resolve("cancel-" + requestId + ".flag").normalize();
+        assertWithinDirectory(controlDir, cancelFile);
+        if (Files.isSymbolicLink(cancelFile)) {
+            throw new SecurityException("Refusing to overwrite symlinked host-admin cancel file.");
+        }
+
+        String requestedBy = sanitizeUsername(username);
+        String requestedAtUtc = clock.instant().truncatedTo(ChronoUnit.SECONDS).toString();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("schemaVersion", SCHEMA_VERSION);
+        payload.put("requestId", requestId);
+        payload.put("requestedBy", requestedBy);
+        payload.put("requestedAtUtc", requestedAtUtc);
+        byte[] bytes = (GSON_COMPACT.toJson(payload) + "\n").getBytes(StandardCharsets.UTF_8);
+        writeAtomicFile0600(controlDir, cancelFile, bytes, false);
+
+        if (log != null) {
+            log.info("Requested cancellation of host-admin task (requestId={}, requestedBy={})",
+                    requestId, requestedBy);
+        }
+
+        JsonObject out = new JsonObject();
+        out.addProperty("requestId", requestId);
+        out.addProperty("cancelRequested", true);
+        out.addProperty("requestedBy", requestedBy);
+        out.addProperty("requestedAtUtc", requestedAtUtc);
+        return out;
+    }
+
     private ValidatedAction validateActionAndParams(String rawAction, JsonObject rawParams) {
         if (rawAction == null || rawAction.isBlank()) {
             throw new IllegalArgumentException("Host administration 'action' is required.");
@@ -539,9 +604,33 @@ public final class HostAdminBridge {
             case "container-logs" -> validateContainerLogs(params);
             case "discover-devices" -> validateDiscoverDevices(params);
             case "remote-access-enroll" -> validateRemoteAccessEnroll(params);
+            case ACTION_WSL_VHDX_COMPACT -> validateWslVhdxCompact(params);
             default -> throw new IllegalArgumentException(
                     "Unsupported host administration action: '" + sanitizeForError(action) + "'.");
         };
+    }
+
+    private static ValidatedAction validateWslVhdxCompact(JsonObject params) {
+        assertAllowedKeys(params, Set.of("confirm", "waitForIdleSeconds"));
+        String confirm = requireExactString(
+                params, "confirm", "confirm must equal 'COMPACT' to authorize WSL 2 VHDX compaction.");
+        if (!"COMPACT".equals(confirm)) {
+            throw new IllegalArgumentException(
+                    "confirm must equal 'COMPACT' to authorize WSL 2 VHDX compaction.");
+        }
+        int waitForIdleSeconds = 0;
+        if (params.has("waitForIdleSeconds") && !params.get("waitForIdleSeconds").isJsonNull()) {
+            waitForIdleSeconds = requireExactInt(
+                    params,
+                    "waitForIdleSeconds",
+                    0,
+                    MAX_WAIT_FOR_IDLE_SECONDS,
+                    "waitForIdleSeconds must be an integer between 0 and " + MAX_WAIT_FOR_IDLE_SECONDS + ".");
+        }
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("confirm", "COMPACT");
+        canonical.put("waitForIdleSeconds", waitForIdleSeconds);
+        return new ValidatedAction(ACTION_WSL_VHDX_COMPACT, canonical, null);
     }
 
     private static ValidatedAction validateUpsConfigure(JsonObject params) {
