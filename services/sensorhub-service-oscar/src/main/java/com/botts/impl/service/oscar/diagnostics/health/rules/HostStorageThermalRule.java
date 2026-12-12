@@ -28,6 +28,7 @@ import com.botts.impl.service.oscar.diagnostics.health.rule.RuleParameterDescrip
 import com.botts.impl.service.oscar.diagnostics.health.rule.SubsystemAssessmentRule;
 import com.botts.impl.service.oscar.diagnostics.health.rule.TriggeredAssessment;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,6 +74,7 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
     static final double WSL_VHDX_PRESSURE_CRITICAL_DISK_PCT = 85.0;
     static final long DOCKER_BACKEND_RSS_WARN_BYTES = 2L * 1024L * 1024L * 1024L;
     static final long DOCKER_BACKEND_RSS_CRITICAL_BYTES = 4L * 1024L * 1024L * 1024L;
+    static final long WSL_GUEST_PATCH_STALE_DAYS = 90L;
     private static final double BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0;
 
     private static final List<String> SUPPORTED_FAMILIES = List.of("HOST_SERVER", "*");
@@ -409,6 +411,11 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         Long dockerBackendRssBytes = snap != null ? snap.dockerBackendRssBytes() : null;
         Long vmmemWslBytes = snap != null ? snap.vmmemWslBytes() : null;
         Boolean hostWatchdogActive = snap != null ? snap.hostWatchdogActive() : null;
+        Boolean wslGuestRebootRequired = snap != null ? snap.wslGuestRebootRequired() : null;
+        Integer wslGuestPendingSecurityUpdates = snap != null ? snap.wslGuestPendingSecurityUpdates() : null;
+        String wslGuestLastPatchedAt = snap != null ? snap.wslGuestLastPatchedAt() : null;
+        Long wslGuestPatchAgeDays = computeIsoAgeDaysOrNull(wslGuestLastPatchedAt, ctx.evaluatedAtEpochSec());
+        boolean isWslNativeHost = isWindowsWslNativeRuntime(containerRuntime);
 
         int throttleHours24h = 0;
         for (HostHourRollup r : hostRollups) {
@@ -447,9 +454,16 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         boolean wslVhdxIssue = wslVhdxWarn || wslVhdxCritical;
         boolean dockerBackendMemoryRunaway = dockerBackendRssBytes != null
                 && dockerBackendRssBytes >= DOCKER_BACKEND_RSS_WARN_BYTES;
+        boolean wslGuestRebootDue = Boolean.TRUE.equals(wslGuestRebootRequired);
+        boolean wslGuestUpdatesDue = wslGuestPendingSecurityUpdates != null && wslGuestPendingSecurityUpdates > 0;
+        boolean wslGuestPatchStale = isWslNativeHost
+                && wslGuestPatchAgeDays != null
+                && wslGuestPatchAgeDays >= WSL_GUEST_PATCH_STALE_DAYS;
+        boolean wslGuestMaintenanceDue = wslGuestRebootDue || wslGuestUpdatesDue || wslGuestPatchStale;
 
         if (smartWear || thermalThrottle || diskBurn || staleBackup || tlsExpiry
-                || inodePressure || backupVerifyFailed || wslVhdxIssue || dockerBackendMemoryRunaway) {
+                || inodePressure || backupVerifyFailed || wslVhdxIssue || dockerBackendMemoryRunaway
+                || wslGuestMaintenanceDue) {
             List<String> parts = new ArrayList<>();
             boolean critical = false;
             if (smartWear) {
@@ -526,6 +540,19 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
                 parts.add(String.format(Locale.US, "Docker backend RSS %.2f GiB (>= 2.00 GiB threshold)",
                         dockerBackendRssBytes / BYTES_PER_GIB));
             }
+            if (wslGuestMaintenanceDue) {
+                List<String> guestReasons = new ArrayList<>();
+                if (wslGuestRebootDue) {
+                    guestReasons.add("OSCAR-Linux restart required");
+                }
+                if (wslGuestUpdatesDue) {
+                    guestReasons.add(wslGuestPendingSecurityUpdates + " pending security update(s)");
+                }
+                if (wslGuestPatchStale) {
+                    guestReasons.add("last patched " + wslGuestPatchAgeDays + " days ago");
+                }
+                parts.add("WSL guest maintenance due (" + String.join(", ", guestReasons) + ")");
+            }
             String observed = "Host storage/thermal/maintenance warning: " + String.join("; ", parts) + ".";
             Map<String, Object> metrics = new LinkedHashMap<>();
             metrics.put("nvmeIssue", smartWear);
@@ -564,6 +591,11 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             if (vmmemWslBytes != null) metrics.put("vmmemWslBytes", vmmemWslBytes);
             if (containerRuntime != null) metrics.put("containerRuntime", containerRuntime);
             if (hostWatchdogActive != null) metrics.put("hostWatchdogActive", hostWatchdogActive);
+            metrics.put("wslGuestMaintenanceDue", wslGuestMaintenanceDue);
+            if (wslGuestRebootRequired != null) metrics.put("wslGuestRebootRequired", wslGuestRebootRequired);
+            if (wslGuestPendingSecurityUpdates != null) metrics.put("wslGuestPendingSecurityUpdates", wslGuestPendingSecurityUpdates);
+            if (wslGuestLastPatchedAt != null) metrics.put("wslGuestLastPatchedAt", wslGuestLastPatchedAt);
+            if (wslGuestPatchAgeDays != null) metrics.put("wslGuestPatchAgeDays", wslGuestPatchAgeDays);
             metrics.put("detail", observed);
 
             double currentRateMetric = computeActiveRateMetric(
@@ -599,5 +631,29 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             ));
         }
         return List.of();
+    }
+
+    private static boolean isWindowsWslNativeRuntime(String containerRuntime) {
+        if (containerRuntime == null || containerRuntime.isBlank()) {
+            return false;
+        }
+        String norm = containerRuntime.trim().toLowerCase(Locale.ROOT);
+        return "windows-wsl-native".equals(norm) || "wsl-native".equals(norm) || "oscar-linux".equals(norm);
+    }
+
+    private static Long computeIsoAgeDaysOrNull(String isoTimestamp, long evaluatedAtEpochSec) {
+        if (isoTimestamp == null || isoTimestamp.isBlank() || evaluatedAtEpochSec <= 0L) {
+            return null;
+        }
+        try {
+            long tsSec = Instant.parse(isoTimestamp.trim()).getEpochSecond();
+            long delta = evaluatedAtEpochSec - tsSec;
+            if (delta < 0L) {
+                return 0L;
+            }
+            return delta / 86_400L;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }

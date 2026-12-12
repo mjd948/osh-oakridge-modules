@@ -1,8 +1,8 @@
-# Manual de administração e operação do OSCAR 4.4.4 (Gelato)
+# Manual de administração e operação do OSCAR 4.4.7 (Gelato)
 
 Este manual cobre o fluxo completo de primeiro uso e operação, incluindo confiança em certificados, início de sessão, georreferenciamento do diagrama do site, importação/criação manual de faixas, adjudicação de alarmes e evidências, revisão de eventos, estatísticas nacionais, relatórios e federação de nós.
 
-> Esta é uma tradução para o português do manual da interface de administração e operação integrada ao aplicativo OSCAR 4.4.4. As capturas de tela exibem a interface em inglês. O manual também está disponível nos seguintes idiomas:
+> Esta é uma tradução para o português do manual da interface de administração e operação integrada ao aplicativo OSCAR 4.4.7. As capturas de tela exibem a interface em inglês. O manual também está disponível nos seguintes idiomas:
 
 - [English](README.md)
 - [Español](README_es.md)
@@ -39,7 +39,7 @@ Este manual cobre o fluxo completo de primeiro uso e operação, incluindo confi
 
 Você precisará de:
 
-- uma implantação do OSCAR 4.4.4 instalada e em execução;
+- uma implantação do OSCAR 4.4.7 instalada e em execução;
 - a URL do OSCAR, normalmente `https://oscar.local/`, a menos que outro nome de host tenha sido definido na implantação;
 - uma conta de administrador para `/sensorhub/admin`;
 - a imagem aprovada do site e a latitude/longitude dos seus cantos inferior esquerdo e superior direito;
@@ -72,7 +72,7 @@ Para novos sites em produção, o **Ubuntu Server Bare-Metal Autoinstall USB** (
 | **Arquivo Diário e Códigos de Registro (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | O registro CSV diário por faixa das mensagens brutas do RPM gravadas de forma síncrona no diário recuperável contra falhas do OSCAR (com transmissão ao vivo sem duplicar linhas no PostgreSQL ou Parquet) e servido de maneira transparente tanto a partir do diário ativo de hoje quanto dos CSVs de dias concluídos. Códigos principais: `GB`/`NB` = fundo gama/nêutron, `GS` = início de ocupação, `GC`/`NC` = perfil de contagem gama/nêutron, `GA`/`NA`/`NS` = alarme gama/nêutron, `GX` = fim de ocupação, `TT`/`TC` = falha/limpeza de violação (tamper) e `SG1`–`SG3`/`SN1`–`SN2` = parâmetros diários de configuração de hardware gama/nêutron (aplicados automaticamente ao driver Rapiscan). |
 | **UUID do Evento (Event UUID)** | Identificador globalmente único (`UUID`) atribuído a cada evento de ocupação para que os operadores possam pesquisar, exportar resumos em QR e rastrear o evento exato entre relatórios e nós federados. |
 | **Visão Operacional (Operational View)** | Um filtro nomeado selecionável no menu suspenso **Scoped View** na barra superior (ou via URLs `?view=<key>` / `/view/<key>`) que restringe o Painel, Eventos, Estado de Saúde, Mapa e Gerador de Relatórios de uma estação de trabalho a um grupo específico de faixas, respeitando as permissões de visão atribuídas a cada usuário. |
-| **Camada Fria Parquet (`PARQUET_PRIMARY`)** | Único modo de armazenamento do OSCAR 4.4.4 sobre PostgreSQL e PostGIS. O PostgreSQL mantém uma janela ativa de preparação (staging) de 30 minutos antes que o arquivamento em segundo plano exporte automaticamente partições concluídas para arquivos Apache Parquet compactados — separando telemetria de alta taxa gravada uma única vez de arquivos de eventos compactados e pesquisáveis — enquanto arquivos diários fluem ao vivo para o diário sem armazenamento triplicado. |
+| **Camada Fria Parquet (`PARQUET_PRIMARY`)** | Único modo de armazenamento do OSCAR 4.4.7 sobre PostgreSQL e PostGIS. O PostgreSQL mantém uma janela ativa de preparação (staging) de 30 minutos antes que o arquivamento em segundo plano exporte automaticamente partições concluídas para arquivos Apache Parquet compactados — separando telemetria de alta taxa gravada uma única vez de arquivos de eventos compactados e pesquisáveis — enquanto arquivos diários fluem ao vivo para o diário sem armazenamento triplicado. |
 | **Mídia Retida de 5 Quadros** | Para cada ocupação com alarme, o OSCAR extrai 5 capturas JPEG igualmente espaçadas (`frame-01.jpg` a `frame-05.jpg`). Após 30 dias, os quadros secundários (`01`, `02`, `04`, `05`) são descartados enquanto o quadro-chave central (`frame-03.jpg`) é preservado. |
 | **OCR de Contêineres e Placas (`Vehicle OCR`)** | OCR opcional por faixa em segundo plano (desativado por padrão) que lê de forma assíncrona códigos de contêineres marítimos ISO 6346 (com verificação de dígito verificador) e placas de veículos conforme a CPU e a memória do servidor permitem. Salva recortes JPEG de evidência organizados por data junto a `frame-03.jpg` (retenção padrão de 365 dias) e preenche automaticamente **Vehicle ID** para contêineres verificados ou placas de alta confiança (`>= 85%`); quando **Alarms Only** está desmarcado, clipes sem alarme são analisados e descartados imediatamente. |
 | **Carga NII (`WCO UFF 2.0` e `3.0.0`)** | Integração opcional (desativada por padrão) para arquivos comerciais de inspeção de carga por raios X (`.uff`). Os operadores podem enviar arquivos `.uff` locais em **Secondary Inspection** a qualquer momento, ou os administradores podem conectar um compartilhamento de rede somente leitura para indexação assíncrona fragmentada do mais recente para o mais antigo, visualização de radiografias de 16 bits e correlação exata ou aproximada (1 caractere) de contêiner/placa. |
@@ -271,7 +271,7 @@ Fixtures descartáveis de regressão podem reduzir deliberadamente o período de
 
 A limpeza por pressão remove objetos elegíveis apenas do bucket `videos` em ordem de publicação, sem percorrer toda a árvore de diretórios. Junto com a limpeza de mídia, o arquivo frio Parquet protege automaticamente a folga em disco quando o uso do disco de arquivo atinge `85%` (alvo `80%`). Ele recupera arquivos de telemetria bruta com mais de `365 dias` (ou `30 dias` em uso crítico `>= 92%`) protegendo **100% dos eventos, adjudicações, retenções legais, exportações CSV diárias e registros de último estado**. Backups automáticos com carimbo de data/hora `config.json.bak.*` rotacionam até o limite de `25` arquivos preservando backups nomeados manualmente. Configure também monitoramento de armazenamento no sistema operacional — este recurso é um controle emergencial de pressão, não uma política de backup.
 
-O OSCAR rastreia observações processadas e mídias removidas por pressão usando índices internos compactos com soma de verificação armazenados em `videos/retained-media/v1`, de modo que a reconciliação histórica nunca recrie mídias excluídas intencionalmente. Faça sempre backup e restauração do diretório `videos/retained-media/v1` completo junto com o banco de dados como uma única unidade, e nunca execute um binário antigo do OSCAR sobre uma árvore de armazenamento 4.4.4.
+O OSCAR rastreia observações processadas e mídias removidas por pressão usando índices internos compactos com soma de verificação armazenados em `videos/retained-media/v1`, de modo que a reconciliação histórica nunca recrie mídias excluídas intencionalmente. Faça sempre backup e restauração do diretório `videos/retained-media/v1` completo junto com o banco de dados como uma única unidade, e nunca execute um binário antigo do OSCAR sobre uma árvore de armazenamento 4.4.5.
 
 ### 4.5 Guia Subsystem Diagnostics Config
 
@@ -972,7 +972,7 @@ Para fórmulas completas das regras, proteções contra falsos positivos, limite
 
 ![Guia Matriz da Frota e Móveis exibindo a Matriz de Saúde da Frota de 50 faixas em 14 dias](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/63-predictive-subsystem-health-fleet-matrix.png)
 
-![Guia Host, Energia e Regras exibindo telemetria somente leitura de Saúde de Hardware e Armazenamento do Host, status do Certificado HTTPS do Gateway e o Console de Administração de Host Sem SSH](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/64-predictive-subsystem-health-infrastructure.png)
+![Aba Host, Energia e Regras exibindo telemetria somente leitura de hardware e armazenamento com detalhamento ao vivo de ext4 ativo e folga recuperável do VHDX WSL 2 no Windows 11, faixa de orientação de manutenção do Windows, status do certificado HTTPS e Console de Administração sem SSH](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/64-predictive-subsystem-health-infrastructure.png)
 
 <details class="oscar-video-guide">
   <summary>Guia em vídeo (#37, 71s): Triagem de Saúde Preditiva de Subsistemas, Verificação Pós-Manutenção e Matriz da Frota</summary>
@@ -1237,9 +1237,9 @@ Nomes duplicados e pares endereço/porta duplicados são rejeitados. **Edit** al
 
 ## 12. Retenção de dados e comportamento de armazenamento
 
-O OSCAR 4.4.4 (Gelato) usa uma arquitetura de armazenamento em camadas com PostgreSQL 19.0 + PostGIS 3.7.0 e Apache Parquet V2 projetada para operação de 10 anos com 50 faixas:
+O OSCAR 4.4.7 (Gelato) usa uma arquitetura de armazenamento em camadas com PostgreSQL 19.0 + PostGIS 3.7.0 e Apache Parquet V2 projetada para operação de 10 anos com 50 faixas:
 
-- **Armazenamento em camadas PostgreSQL e Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` é o único modo de armazenamento do OSCAR 4.4.4 (o Sandbox Prático de Treinamento efêmero também roda em `PARQUET_PRIMARY` com o arquivamento frio desativado). Saídas operacionais, probatórias e de detectores móveis entram em janelas de preparação (staging) do PostgreSQL de 30 minutos e são arquivadas automaticamente em arquivos Apache Parquet V2 compactados cinco minutos após o fechamento de cada janela — separando telemetria de alta taxa gravada uma única vez de arquivos de eventos compactados e pesquisáveis (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Após verificação exata de linhas e integridade, as partições de preparação concluídas são descartadas automaticamente para que o PostgreSQL permaneça compacto. Adjudicações e readjudicações de eventos arquivados aplicam-se de forma limpa sem reescrever arquivos Parquet históricos, e toda exclusão verifica propriedade de arquivo, integridade e retenções legais ativas em modo fail-closed.
+- **Armazenamento em camadas PostgreSQL e Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` é o único modo de armazenamento do OSCAR 4.4.7 (o Sandbox Prático de Treinamento efêmero também roda em `PARQUET_PRIMARY` com o arquivamento frio desativado). Saídas operacionais, probatórias e de detectores móveis entram em janelas de preparação (staging) do PostgreSQL de 30 minutos e são arquivadas automaticamente em arquivos Apache Parquet V2 compactados cinco minutos após o fechamento de cada janela — separando telemetria de alta taxa gravada uma única vez de arquivos de eventos compactados e pesquisáveis (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Após verificação exata de linhas e integridade, as partições de preparação concluídas são descartadas automaticamente para que o PostgreSQL permaneça compacto. Adjudicações e readjudicações de eventos arquivados aplicam-se de forma limpa sem reescrever arquivos Parquet históricos, e toda exclusão verifica propriedade de arquivo, integridade e retenções legais ativas em modo fail-closed.
 - **Diário direto de arquivos diários:** Cada driver de RPM grava mensagens brutas do portal de forma síncrona em um diário binário recuperável contra falhas e publica cada dia-calendário concluído como um CSV imutável acompanhado de manifesto SHA-256. Os arquivos diários fluem ao vivo para o diário sem armazenamento triplicado no PostgreSQL ou Parquet, e **Event Details** e **Lane View** servem continuamente tanto o diário ativo de hoje quanto os CSVs de dias concluídos (incluindo janelas que atravessam a meia-noite). Segmentos selados do diário são retidos por 30 dias após publicação verificada, com uma trava opcional de confirmação de backup (`requireBackupBeforeSealedJournalDeletion`). A retenção do banco de dados nunca deve substituir este diário.
 - **Vídeo de alarme retido e mídia de 5 quadros:** Cada gravação de ocupação está vinculada exatamente à sua faixa, câmera, carimbo de data/hora e geração de gravação; gravações com falha, sem alarme ou parciais são removidas de forma limpa em vez de serem anexadas a outro evento. Clipes de alarme elegíveis são convertidos assincronamente em cinco JPEGs verificados (consulte as Seções 4.3 e 4.4 para padrões de temporização e pressão), mantêm o MP4 de origem durante um período de carência de reversão de 24 horas e descartam quadros secundários após 30 dias preservando o quadro-chave central (`frame-03.jpg`). A limpeza por pressão de armazenamento remove apenas conjuntos completos de mídia elegíveis e nunca exclui arquivos diários, relatórios, adjudicações, retenções legais ou arquivos Parquet.
 - **Saúde Preditiva de Subsistemas, Operadores e Consolidações Operacionais (`<stateDir>/subsystem-health/`):** Consolidações horárias limitadas `O(1)`, resumos em cache de análise operacional de meses fechados (`operational-analytics-cache.v1.json.gz`), consolidações mensais compactas de avaliação de operadores, anotações de serviço e estado de reconhecimento de indicadores persistem como arquivos JSON atômicos e fragmentos NDJSON mensais compactados (`YYYY-MM.ndjson.gz`), adicionando zero índices SQL crescentes, zero migrações de esquema de banco de dados e zero aberturas de DuckDB em requisições interativas de UI ou relatórios.
@@ -1315,16 +1315,29 @@ Abra **USB Backups** (`/usb-backups`, indicado pelo **ícone de tridente USB**) 
 
 ![Editor Visual de Regras e Limites de Manutenção Preditiva em Runtime Extensions mostrando todas as 20 regras integradas, chaves individuais de ativação e entradas de parâmetros limitadas por mínimo/máximo](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
 
-![Console de Administração de Host Sem SSH em Status of Health mostrando o selo Connected da ponte, indicador de zero docker.sock dentro dos contêineres, todas as seis seções administrativas permitidas e Tarefas Recentes de Administração de Host](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/69-host-admin-zero-ssh-console.png)
+![Console de Administração de Host Sem SSH em Status of Health mostrando o selo Connected da ponte, indicador de zero docker.sock dentro dos contêineres, todas as seis seções administrativas permitidas incluindo Compactar Disco Virtual WSL no Windows e Tarefas Recentes](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/69-host-admin-zero-ssh-console.png)
 
 <details class="oscar-video-guide">
-  <summary>Guia em vídeo (#40, 57s): Ajustar Regras de Manutenção Preditiva Visualmente e Executar Administração de Host Sem SSH</summary>
+  <summary>Guia em vídeo (#40, 68.5s): Ajustar Regras de Manutenção Preditiva Visualmente e Executar Administração de Host Sem SSH</summary>
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
     <track kind="captions" src="/video-guides/captions/es/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="es" label="Español">
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
+  </video>
+</details>
+
+![Interface gráfica do Utilitário de Manutenção OSCAR no Windows 11 exibindo delegação Multi-Admin S4U Broker sem senha compartilhada, postura ao vivo do convidado OSCAR-Linux e folga do VHDX não esparso, faixa WAITING_FOR_BACKUP com Cancelar Espera, todos os oito botões guiados e saída do console ao vivo](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
+
+<details class="oscar-video-guide">
+  <summary>Guia em vídeo (#23, 53s): Preparar hosts Windows 11 WSL 2, executar manutenção via GUI e dimensionar OCR 100%</summary>
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/es/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
 </details>
 
@@ -1381,7 +1394,7 @@ Para portais que operam ao lado de scanners NII de raios X para carga (`UFF 2.0`
 - [ ] O Node ID é único e estável.
 - [ ] O Database ID, a raiz Web ID, o intervalo de estatísticas e o Auto Start estão em conformidade com a política do site.
 - [ ] As configurações de retenção de vídeo e de pressão de armazenamento foram revisadas antes de ativar a limpeza.
-- [ ] Foi utilizada uma configuração/banco de dados novo do OSCAR 4.4.4 ou uma atualização local aprovada 4.x; o status de arquivo e a verificação de integridade são aprovados.
+- [ ] Foi utilizada uma configuração/banco de dados novo do OSCAR 4.4.7 ou uma atualização local aprovada 4.x; o status de arquivo e a verificação de integridade são aprovados.
 - [ ] O modo de backup está registrado. O modo desativado não cria backup gerenciado pelo OSCAR; se `single` estiver habilitado, seu instantâneo atual passa na verificação, sua chave externa está custodiada separadamente e um teste isolado de restauração foi aprovado.
 - [ ] Uma faixa de amostra publica um CSV/manifesto diário respaldado pelo diário; eventos retidos exibem cinco JPEGs enquanto eventos legados continuam sendo reproduzidos.
 - [ ] Bucket Storage Service e OSCAR Service Module estão iniciados (Started).
@@ -1462,7 +1475,7 @@ Os administradores podem atualizar o OSCAR diretamente em **OSCAR Viewer -> User
   </video>
 </details>
 
-Para novas implantações em produção, o **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 ou 26.04 LTS) é o **método de implantação preferencial e recomendado** (com a instalação manual com Docker no Ubuntu Server via `oscar.sh` e o Windows 11 + WSL 2 via `oscar.bat` como alternativas suportadas). Baixe **`oscar-4.4.4-autoinstall-usb-creator.zip`** (`~73 KiB`) junto com a ISO do Ubuntu Server e `oscar-4.4.4-ubuntu-x86_64-offline-full.zip` (não é necessário descompactar o pacote offline antes):
+Para novas implantações em produção, o **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 ou 26.04 LTS) é o **método de implantação preferencial e recomendado** (com a instalação manual com Docker no Ubuntu Server via `oscar.sh` e o Windows 11 + WSL 2 via `oscar.bat` como alternativas suportadas). Baixe **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) junto com a ISO do Ubuntu Server e `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (não é necessário descompactar o pacote offline antes):
 
 - **Três modos de criação:** Inicie a **GUI de Desktop** (`create-autoinstall-usb.bat` no Windows 11 ou `sudo bash create-autoinstall-usb.sh --gui` no Ubuntu), a **TUI Interativa de Terminal** (`-Tui` / `--tui`) ou a **CLI programável** para criar um USB instalador compatível com UEFI Secure-Boot mantendo discos internos do sistema operacional e drives `OSCAR_BACKUP` protegidos.
 - **Segurança e Pré-Configuração Pronta do Site:** Configure hash forte com sal para senha Linux, criptografia opcional de disco inteiro LUKS2 com 12+ caracteres, `--require-sudo-password` e `--ssh-keys-only`. Opcionalmente pré-configure um hash de senha inicial `admin` web do OSCAR (`14+` caracteres, zero texto simples no USB), `lanes.csv` ou `config.json` e inicialização autônoma no primeiro boot (`-AutoInitOscar` / `--auto-init-oscar`) para que a equipe local apenas abra `https://<hostname>/`, cadastre operadores e envie `.pmtiles` ou o diagrama do site.
@@ -1493,7 +1506,7 @@ Para novas implantações em produção, o **Ubuntu Server Bare-Metal Autoinstal
 | Blocos OSM retornam 403/bloqueado | Não direcione tráfego de produção diretamente para servidores voluntários de tiles OSM em violação da política de uso. Utilize o provedor/proxy OSM aprovado pela implantação ou selecione Esri enquanto a configuração do serviço de tiles é corrigida. |
 | CSV rejeitado | Compare o cabeçalho/ordem exatos, grupos de câmera de seis colunas com índices sequenciais, quantidade de células em cada linha, campos numéricos e células vazias simples sem aspas. Remova vírgulas de dentro dos valores. |
 | CSV reporta sucesso, mas falta uma faixa | Verifique se já existe uma faixa carregada com o mesmo UniqueID, se há nome com mais de 12 caracteres, erros de inicialização de módulo filho de dispositivo e se o carregamento assíncrono já terminou. |
-| **Sensors** fica vazio ao reiniciar após envio de CSV | O envio criou módulos em memória, mas a configuração completa não foi persistida. Envie novamente se necessário, aguarde o aparecimento de todas as faixas e filhos, selecione o **Save** global, reinicie o OSCAR e verifique **Sensors** novamente. Se um nó OSCAR 4.4.4 ainda perder as faixas, verifique os logs do OSCAR e confirme se `/var/lib/oscar/config.json` tem permissão de escrita pelo proprietário. |
+| **Sensors** fica vazio ao reiniciar após envio de CSV | O envio criou módulos em memória, mas a configuração completa não foi persistida. Envie novamente se necessário, aguarde o aparecimento de todas as faixas e filhos, selecione o **Save** global, reinicie o OSCAR e verifique **Sensors** novamente. Se um nó OSCAR 4.4.7 ainda perder as faixas, verifique os logs do OSCAR e confirme se `/var/lib/oscar/config.json` tem permissão de escrita pelo proprietário. |
 | Visão operacional com escopo fica vazia ou rejeita sua chave | Confirme se **Operational View Keys** da faixa contém exatamente a chave em minúsculas, aplique e salve globalmente a configuração, reinicie a faixa se necessário e use `?view=<key>` ou `/view/<key>`. Uma atribuição em branco nunca corresponde a uma visão com escopo. |
 | O RPM não inicia | Verifique acessibilidade do host, porta TCP exata, firewall, intervalo Aspect e disponibilidade do dispositivo. Revise o status/erro do driver filho, não apenas da faixa pai. |
 | A câmera não inicia | Verifique acessibilidade RTSP e credenciais, omita `rtsp://` do host, inclua eventual porta apenas uma vez, confirme codec Axis ou caminho Custom e teste o endpoint gerado a partir do host OSCAR. |
@@ -1561,4 +1574,4 @@ Ao coletar dados para suporte, exporte um pacote censurado de diagnóstico de su
 
 ---
 
-Linha de base do documento: comportamento do código-fonte do OSCAR 4.4.4 (Gelato), revisado em 2026-12-06. Se uma versão posterior alterar campos ou fluxos de trabalho, atualize em conjunto o manual canônico em inglês e todas as traduções.
+Linha de base do documento: comportamento do código-fonte do OSCAR 4.4.7 (Gelato), revisado em 2026-12-06. Se uma versão posterior alterar campos ou fluxos de trabalho, atualize em conjunto o manual canônico em inglês e todas as traduções.

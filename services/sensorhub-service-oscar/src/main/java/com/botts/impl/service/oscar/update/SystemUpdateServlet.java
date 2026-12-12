@@ -131,6 +131,8 @@ public final class SystemUpdateServlet extends HttpServlet {
                     String targetVersion = optStr(body, "targetVersion");
                     String expectedSha256 = optStr(body, "expectedSha256");
                     boolean createBackupFirst = optBool(body, "createBackupFirst", false);
+                    int waitForBackupSeconds = optInt(
+                            body, "waitForBackupSeconds", SystemUpdateHostBridge.DEFAULT_WAIT_FOR_BACKUP_SECONDS);
                     String requestedChannel = optStr(body, "channel");
                     String channel = requestedChannel.isBlank()
                             ? bridge.getReleaseChannel()
@@ -150,7 +152,7 @@ public final class SystemUpdateServlet extends HttpServlet {
                     }
 
                     JsonObject queued = bridge.queueGitHubUpgrade(
-                            targetVersion, expectedSha256, createBackupFirst, username);
+                            targetVersion, expectedSha256, createBackupFirst, waitForBackupSeconds, username);
                     JsonObject cached = checker.getCachedReleaseIfFresh(bridge.resolveCurrentVersion(), channel);
                     if (cached != null) {
                         queued.add("latestRelease", cached);
@@ -170,6 +172,11 @@ public final class SystemUpdateServlet extends HttpServlet {
                     boolean applyNow = parseBoolFlag(
                             firstNonBlank(req.getHeader("X-Oscar-Apply-Immediately"), req.getParameter("apply")),
                             true);
+                    int waitForBackupSeconds = parseIntFlag(
+                            firstNonBlank(
+                                    req.getHeader("X-Oscar-Wait-For-Backup-Seconds"),
+                                    req.getParameter("waitForBackupSeconds")),
+                            SystemUpdateHostBridge.DEFAULT_WAIT_FOR_BACKUP_SECONDS);
 
                     JsonObject result = bridge.stageUploadedBundleAndMaybeApply(
                             req.getInputStream(),
@@ -177,8 +184,13 @@ public final class SystemUpdateServlet extends HttpServlet {
                             expectedSha,
                             backupFirst,
                             applyNow,
+                            waitForBackupSeconds,
                             username);
                     sendJson(resp, HttpServletResponse.SC_OK, result);
+                }
+                case "/cancel-wait" -> {
+                    JsonObject cancelResult = bridge.requestCancelWait(username);
+                    sendJson(resp, HttpServletResponse.SC_OK, cancelResult);
                 }
                 default -> sendJsonError(
                         resp, HttpServletResponse.SC_NOT_FOUND, "Unknown system-update endpoint: " + sub);
@@ -281,6 +293,44 @@ public final class SystemUpdateServlet extends HttpServlet {
             return b.trim();
         }
         return "";
+    }
+
+    private static int optInt(JsonObject obj, String key, int def) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return def;
+        }
+        if (!obj.get(key).isJsonPrimitive()) {
+            throw new IllegalArgumentException(key + " must be an integer.");
+        }
+        try {
+            var prim = obj.get(key).getAsJsonPrimitive();
+            if (prim.isNumber()) {
+                double d = prim.getAsDouble();
+                if (!Double.isFinite(d) || Math.rint(d) != d) {
+                    throw new IllegalArgumentException(key + " must be a whole integer.");
+                }
+                if (d < Integer.MIN_VALUE || d > Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException(key + " is out of integer range.");
+                }
+                return (int) d;
+            }
+            return Integer.parseInt(prim.getAsString().trim());
+        } catch (IllegalArgumentException iae) {
+            throw iae;
+        } catch (Exception e) {
+            throw new IllegalArgumentException(key + " must be an integer.");
+        }
+    }
+
+    private static int parseIntFlag(String val, int def) {
+        if (val == null || val.isBlank()) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(val.trim());
+        } catch (NumberFormatException nfe) {
+            throw new IllegalArgumentException("waitForBackupSeconds must be an integer.");
+        }
     }
 
     private static boolean parseBoolFlag(String val, boolean def) {

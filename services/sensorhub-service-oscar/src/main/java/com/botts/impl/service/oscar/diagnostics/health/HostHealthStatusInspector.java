@@ -94,9 +94,79 @@ public final class HostHealthStatusInspector {
             Long vmmemWslBytes,
             Boolean hostWatchdogActive,
             Long wslVhdxExt4UsedBytes,
-            Long wslVhdxSlackBytes
+            Long wslVhdxSlackBytes,
+            Boolean wslGuestRebootRequired,
+            Integer wslGuestPendingSecurityUpdates,
+            String wslGuestLastPatchedAt
     ) {
-        /** Backward-compatible 43-argument constructor (sets v4.4.3 VHDX ext4/slack fields to null). */
+        /** Backward-compatible 45-argument constructor (sets v4.4.5 WSL guest maintenance fields to null). */
+        public HostHealthStatus(
+                boolean configured,
+                boolean available,
+                boolean stale,
+                long staleThresholdSeconds,
+                Long ageSeconds,
+                String updatedAt,
+                String checkedAt,
+                String osFamily,
+                String ssdModel,
+                Double nvmeWearPctUsed,
+                Double nvmeAvailableSparePct,
+                Long nvmeMediaErrors,
+                Long nvmeUnsafeShutdowns,
+                Double nvmeTempCMax,
+                Double nvmeProjectedEnduranceYrs,
+                Double usbBackupWearPctUsed,
+                Double hoursSinceVerifiedBackup,
+                Boolean backupEnabled,
+                Double diskUsedPct,
+                Long diskUsedBytes,
+                Long diskTotalBytes,
+                Double cpuTempCMax,
+                Long cpuThermalThrottleCount,
+                Integer nicLinkSpeedMbps,
+                Long nicRxTxErrors,
+                Long nicRxDropped,
+                Long nicCarrierChanges,
+                Double ntpOffsetMs,
+                Boolean ntpSynced,
+                String message,
+                Double inodeUsedPct,
+                Long inodeUsedCount,
+                Long inodeTotalCount,
+                Long maxFlatDirEntries,
+                String backupLastVerifiedAt,
+                Boolean backupVerifyPassed,
+                String backupVerifyMessage,
+                String containerRuntime,
+                Long wslVhdxBytes,
+                Boolean wslVhdxSparse,
+                Long dockerBackendRssBytes,
+                Long vmmemWslBytes,
+                Boolean hostWatchdogActive,
+                Long wslVhdxExt4UsedBytes,
+                Long wslVhdxSlackBytes
+        ) {
+            this(
+                    configured, available, stale, staleThresholdSeconds, ageSeconds,
+                    updatedAt, checkedAt, osFamily, ssdModel,
+                    nvmeWearPctUsed, nvmeAvailableSparePct, nvmeMediaErrors,
+                    nvmeUnsafeShutdowns, nvmeTempCMax, nvmeProjectedEnduranceYrs,
+                    usbBackupWearPctUsed, hoursSinceVerifiedBackup, backupEnabled,
+                    diskUsedPct, diskUsedBytes, diskTotalBytes,
+                    cpuTempCMax, cpuThermalThrottleCount,
+                    nicLinkSpeedMbps, nicRxTxErrors, nicRxDropped, nicCarrierChanges,
+                    ntpOffsetMs, ntpSynced, message,
+                    inodeUsedPct, inodeUsedCount, inodeTotalCount, maxFlatDirEntries,
+                    backupLastVerifiedAt, backupVerifyPassed, backupVerifyMessage,
+                    containerRuntime, wslVhdxBytes, wslVhdxSparse,
+                    dockerBackendRssBytes, vmmemWslBytes, hostWatchdogActive,
+                    wslVhdxExt4UsedBytes, wslVhdxSlackBytes,
+                    null, null, null
+            );
+        }
+
+        /** Backward-compatible 43-argument constructor (sets v4.4.3+ VHDX ext4/slack and guest fields to null). */
         public HostHealthStatus(
                 boolean configured,
                 boolean available,
@@ -348,6 +418,15 @@ public final class HostHealthStatusInspector {
             if (hostWatchdogActive != null) {
                 map.put("hostWatchdogActive", hostWatchdogActive);
             }
+            if (wslGuestRebootRequired != null) {
+                map.put("wslGuestRebootRequired", wslGuestRebootRequired);
+            }
+            if (wslGuestPendingSecurityUpdates != null) {
+                map.put("wslGuestPendingSecurityUpdates", wslGuestPendingSecurityUpdates);
+            }
+            if (wslGuestLastPatchedAt != null && !wslGuestLastPatchedAt.isBlank()) {
+                map.put("wslGuestLastPatchedAt", wslGuestLastPatchedAt);
+            }
             return map;
         }
     }
@@ -450,6 +529,12 @@ public final class HostHealthStatusInspector {
         if (wslVhdxSlackBytes == null && wslVhdxBytes != null && wslVhdxExt4UsedBytes != null) {
             wslVhdxSlackBytes = Math.max(0L, wslVhdxBytes - wslVhdxExt4UsedBytes);
         }
+        Boolean wslGuestRebootRequired = getBooleanOrNull(root, "wslGuestRebootRequired");
+        Integer rawGuestPendingSec = getIntOrNull(root, "wslGuestPendingSecurityUpdates");
+        Integer wslGuestPendingSecurityUpdates = (rawGuestPendingSec != null && rawGuestPendingSec >= 0)
+                ? rawGuestPendingSec
+                : null;
+        String wslGuestLastPatchedAt = getStringOrNull(root, "wslGuestLastPatchedAt");
 
         return new HostHealthStatus(
                 true,
@@ -496,7 +581,10 @@ public final class HostHealthStatusInspector {
                 getLongOrNull(root, "vmmemWslBytes"),
                 getBooleanOrNull(root, "hostWatchdogActive"),
                 wslVhdxExt4UsedBytes,
-                wslVhdxSlackBytes
+                wslVhdxSlackBytes,
+                wslGuestRebootRequired,
+                wslGuestPendingSecurityUpdates,
+                wslGuestLastPatchedAt
         );
     }
 

@@ -57,6 +57,8 @@ public final class SystemUpdateHostBridge {
     public static final String PROP_CURRENT_VERSION = "oscar.update.currentVersion";
     public static final long MAX_UPLOAD_BYTES = 2_147_483_648L; // 2 GiB
     public static final double MIN_FREE_DISK_GIB = 4.0;
+    public static final int DEFAULT_WAIT_FOR_BACKUP_SECONDS = 1_800; // 30 minutes
+    public static final int MAX_WAIT_FOR_BACKUP_SECONDS = 3_600;     // 60 minutes
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
@@ -358,7 +360,22 @@ public final class SystemUpdateHostBridge {
             String expectedSha256,
             boolean createBackupFirst,
             String username) throws IOException {
+        return queueGitHubUpgrade(
+                targetVersion,
+                expectedSha256,
+                createBackupFirst,
+                DEFAULT_WAIT_FOR_BACKUP_SECONDS,
+                username);
+    }
+
+    public synchronized JsonObject queueGitHubUpgrade(
+            String targetVersion,
+            String expectedSha256,
+            boolean createBackupFirst,
+            int waitForBackupSeconds,
+            String username) throws IOException {
         assertOperationalUpgradeAllowed();
+        validateWaitForBackupSeconds(waitForBackupSeconds);
         if (targetVersion == null || !SystemUpdateReleaseChecker.isValidSemVer(targetVersion.trim())) {
             throw new IllegalArgumentException("A valid semantic version (for example 4.0.1) is required.");
         }
@@ -391,6 +408,7 @@ public final class SystemUpdateHostBridge {
         req.put("targetVersion", cleanVer);
         req.put("expectedSha256", cleanSha);
         req.put("createBackupFirst", createBackupFirst);
+        req.put("waitForBackupSeconds", waitForBackupSeconds);
 
         return writeRequestAndAwaitPickup(req, requestId, cleanVer);
     }
@@ -402,7 +420,26 @@ public final class SystemUpdateHostBridge {
             boolean createBackupFirst,
             boolean applyImmediately,
             String username) throws IOException {
+        return stageUploadedBundleAndMaybeApply(
+                bodyStream,
+                rawFileName,
+                expectedSha256Header,
+                createBackupFirst,
+                applyImmediately,
+                DEFAULT_WAIT_FOR_BACKUP_SECONDS,
+                username);
+    }
+
+    public synchronized JsonObject stageUploadedBundleAndMaybeApply(
+            InputStream bodyStream,
+            String rawFileName,
+            String expectedSha256Header,
+            boolean createBackupFirst,
+            boolean applyImmediately,
+            int waitForBackupSeconds,
+            String username) throws IOException {
         assertOperationalUpgradeAllowed();
+        validateWaitForBackupSeconds(waitForBackupSeconds);
         if (bodyStream == null) {
             throw new IllegalArgumentException("Release .zip upload stream is empty.");
         }
@@ -482,6 +519,7 @@ public final class SystemUpdateHostBridge {
                 req.put("targetVersion", zipMeta.version);
                 req.put("expectedSha256", computedSha256);
                 req.put("createBackupFirst", createBackupFirst);
+                req.put("waitForBackupSeconds", waitForBackupSeconds);
                 return writeRequestAndAwaitPickup(req, requestId, zipMeta.version);
             }
 
@@ -583,9 +621,87 @@ public final class SystemUpdateHostBridge {
         }
     }
 
+    private static void validateWaitForBackupSeconds(int waitForBackupSeconds) {
+        if (waitForBackupSeconds < 0 || waitForBackupSeconds > MAX_WAIT_FOR_BACKUP_SECONDS) {
+            throw new IllegalArgumentException(
+                    "waitForBackupSeconds must be between 0 and " + MAX_WAIT_FOR_BACKUP_SECONDS + " seconds.");
+        }
+    }
+
+    /**
+     * Requests cancellation of a queued or waiting-for-backup system upgrade before
+     * any container stop or destructive upgrade work begins.
+     */
+    public synchronized JsonObject requestCancelWait(String username) throws IOException {
+        assertOperationalUpgradeAllowed();
+        if (Files.isSymbolicLink(controlDir)) {
+            throw new SecurityException("Refusing to write into symlinked system-update control directory.");
+        }
+        JsonObject status = readStatus(null);
+        String state = optString(status, "state").toUpperCase(Locale.ROOT);
+        boolean cancellable = optBoolean(status, "cancellable", false);
+        Path pendingRequestFile = controlDir.resolve("request.json");
+        boolean hasPendingRequestFile = Files.isRegularFile(pendingRequestFile, LinkOption.NOFOLLOW_LINKS);
+
+        if ("RUNNING".equals(state)) {
+            throw new IllegalStateException(
+                    "System update is already past backup wait and actively applying ("
+                            + optString(status, "stage") + "); cancellation is no longer safe.");
+        }
+        boolean canCancel = "WAITING_FOR_BACKUP".equals(state)
+                || "QUEUED".equals(state)
+                || cancellable
+                || hasPendingRequestFile;
+        if (!canCancel) {
+            throw new IllegalStateException("No queued or waiting system update is active to cancel.");
+        }
+
+        String requestId = "";
+        if (status.has("activeJob") && status.get("activeJob").isJsonObject()) {
+            requestId = optString(status.getAsJsonObject("activeJob"), "requestId");
+        }
+        if (requestId.isBlank() && hasPendingRequestFile) {
+            try {
+                JsonElement parsed = JsonParser.parseString(Files.readString(pendingRequestFile, StandardCharsets.UTF_8));
+                if (parsed != null && parsed.isJsonObject()) {
+                    requestId = optString(parsed.getAsJsonObject(), "requestId");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (requestId.isBlank()) {
+            requestId = "active";
+        }
+
+        String requestedBy = (username == null || username.isBlank()) ? "admin" : username.trim();
+        String requestedAt = Instant.now().toString();
+        Files.createDirectories(controlDir);
+        Path cancelFile = controlDir.resolve("cancel-wait.json");
+        if (Files.isSymbolicLink(cancelFile)) {
+            throw new SecurityException("Refusing to overwrite symlinked cancel-wait sentinel.");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("requestId", requestId);
+        payload.put("requestedAt", requestedAt);
+        payload.put("requestedBy", requestedBy);
+        writeUtf8Atomically(cancelFile, GSON.toJson(payload) + "\n", UUID.randomUUID().toString());
+
+        if (log != null) {
+            log.info("Administrator '{}' requested cancel-wait for system update request {}", requestedBy, requestId);
+        }
+
+        JsonObject out = new JsonObject();
+        out.addProperty("cancelRequested", true);
+        out.addProperty("requestId", requestId);
+        out.addProperty("requestedAt", requestedAt);
+        out.addProperty("requestedBy", requestedBy);
+        out.addProperty("state", state.isBlank() ? "QUEUED" : state);
+        return out;
+    }
+
     private static void assertNoActiveUpgradeRunning(JsonObject status) {
         String state = optString(status, "state").toUpperCase(Locale.ROOT);
-        if ("RUNNING".equals(state) || "QUEUED".equals(state)) {
+        if ("RUNNING".equals(state) || "QUEUED".equals(state) || "WAITING_FOR_BACKUP".equals(state)) {
             throw new IllegalStateException("A system update is already in progress (" + optString(status, "stage") + ").");
         }
     }
@@ -610,6 +726,11 @@ public final class SystemUpdateHostBridge {
     private JsonObject writeRequestAndAwaitPickup(Map<String, Object> req, String requestId, String targetVersion)
             throws IOException {
         Files.createDirectories(controlDir);
+        // Clear any leftover cancel-wait sentinel from a previous cancelled wait before queuing a fresh request.
+        Path staleCancel = controlDir.resolve("cancel-wait.json");
+        if (!Files.isSymbolicLink(staleCancel)) {
+            Files.deleteIfExists(staleCancel);
+        }
         Path target = controlDir.resolve("request.json");
         writeUtf8Atomically(target, GSON.toJson(req), requestId);
 
@@ -634,6 +755,7 @@ public final class SystemUpdateHostBridge {
         pending.addProperty("state", "QUEUED");
         pending.addProperty("stage", "QUEUED");
         pending.addProperty("progressPercent", 5);
+        pending.addProperty("cancellable", true);
         pending.addProperty("targetVersion", targetVersion);
         JsonObject job = new JsonObject();
         job.addProperty("requestId", requestId);

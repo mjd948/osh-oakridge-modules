@@ -187,6 +187,22 @@ public final class HostAndUpsDiagnosticAdvisor implements EquipmentDiagnosticAdv
                     checks.add("Review host runtime memory usage and schedule a clean container runtime restart if RSS continues climbing.");
                     tags.add("CONTAINER-RUNTIME-MEMORY");
                 }
+                if (ctx.flag("wslGuestMaintenanceDue")) {
+                    boolean rebootReq = ctx.flag("wslGuestRebootRequired");
+                    int pendingSec = (int) Math.round(ctx.doubleMetric("wslGuestPendingSecurityUpdates", 0.0));
+                    long patchAgeDays = Math.round(ctx.doubleMetric("wslGuestPatchAgeDays", -1.0));
+                    if (rebootReq) {
+                        causes.add("Windows OSCAR-Linux WSL guest has a pending OS restart (/var/run/reboot-required) after security updates");
+                    }
+                    if (pendingSec > 0) {
+                        causes.add("Windows OSCAR-Linux WSL guest has " + pendingSec + " pending security update(s)");
+                    }
+                    if (patchAgeDays >= 90L) {
+                        causes.add("Windows OSCAR-Linux WSL guest has not been patched in " + patchAgeDays + " days");
+                    }
+                    checks.add("During a brief scheduled maintenance window, open OSCAR Maintenance Utility from the Windows Start Menu (approve the Windows UAC prompt with an Administrator account), run Install OSCAR-Linux Security Updates and/or Restart OSCAR-Linux Safely, and verify /health returns green.");
+                    tags.add("WSL-GUEST-MAINTENANCE");
+                }
                 if (causes.isEmpty()) {
                     causes.add("Possible host storage, cooling, backup, or TLS maintenance condition");
                 }

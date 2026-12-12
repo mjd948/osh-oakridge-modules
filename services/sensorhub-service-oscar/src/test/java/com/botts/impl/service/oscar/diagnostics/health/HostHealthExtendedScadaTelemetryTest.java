@@ -317,6 +317,53 @@ public class HostHealthExtendedScadaTelemetryTest {
         assertTrue(activeGrowthGuidance.get().recommendedChecks().stream().anyMatch(c -> c.contains("retention settings")));
     }
 
+    @Test
+    public void parsesWslGuestMaintenanceFieldsTriggersMaintenanceAndAdvisesGuiUtility() throws Exception {
+        Path statusFile = tmp.newFile("status-wsl-guest-maint.json").toPath();
+        Files.writeString(statusFile, """
+                {
+                  "updatedAt": "2026-12-09T11:58:00Z",
+                  "osFamily": "Microsoft Windows 11 Enterprise",
+                  "diskUsedPct": 52.0,
+                  "containerRuntime": "windows-wsl-native",
+                  "wslGuestRebootRequired": true,
+                  "wslGuestPendingSecurityUpdates": 4,
+                  "wslGuestLastPatchedAt": "2026-08-01T00:00:00Z"
+                }
+                """, StandardCharsets.UTF_8);
+
+        HostHealthStatusInspector inspector = new HostHealthStatusInspector(
+                statusFile, FIXED_CLOCK, HostHealthStatusInspector.DEFAULT_STALE_THRESHOLD_SECONDS);
+        HostHealthStatus status = inspector.inspect();
+        assertEquals(Boolean.TRUE, status.wslGuestRebootRequired());
+        assertEquals(Integer.valueOf(4), status.wslGuestPendingSecurityUpdates());
+        assertEquals("2026-08-01T00:00:00Z", status.wslGuestLastPatchedAt());
+        assertEquals(Boolean.TRUE, status.toMap().get("wslGuestRebootRequired"));
+        assertEquals(4, ((Number) status.toMap().get("wslGuestPendingSecurityUpdates")).intValue());
+        assertEquals("2026-08-01T00:00:00Z", status.toMap().get("wslGuestLastPatchedAt"));
+
+        HostStorageThermalRule rule = new HostStorageThermalRule();
+        List<TriggeredAssessment> assessed = rule.evaluate(contextWith(status));
+        assertEquals(1, assessed.size());
+        assertEquals("Guest maintenance must be MAINTENANCE, never CRITICAL", Severity.MAINTENANCE, assessed.get(0).severity());
+        assertTrue(assessed.get(0).observedText().contains("OSCAR-Linux restart required"));
+        assertTrue(assessed.get(0).observedText().contains("4 pending security update(s)"));
+        assertEquals(Boolean.TRUE, assessed.get(0).metrics().get("wslGuestMaintenanceDue"));
+
+        HostAndUpsDiagnosticAdvisor advisor = new HostAndUpsDiagnosticAdvisor();
+        Optional<AdvisorGuidance> guidance = advisor.advise(new DiagnosticContext(
+                DtcCode.DIAG_HOST_STORAGE_THERMAL.code(),
+                DiagnosticDomain.HOST,
+                Severity.MAINTENANCE,
+                SubsystemType.STORAGE,
+                new EquipmentProfile("HOST_SERVER", "HostHealthStatusInspector", "OSCAR Host", "STORAGE", "host", "OSCAR Host"),
+                assessed.get(0).observedText(),
+                assessed.get(0).metrics()));
+        assertTrue(guidance.isPresent());
+        assertTrue(guidance.get().referenceTags().contains("WSL-GUEST-MAINTENANCE"));
+        assertTrue(guidance.get().recommendedChecks().stream().anyMatch(c -> c.contains("OSCAR Maintenance Utility")));
+    }
+
     private static HostHealthStatus healthyHostWith(
             Double inodeUsedPct,
             Boolean backupVerifyPassed,

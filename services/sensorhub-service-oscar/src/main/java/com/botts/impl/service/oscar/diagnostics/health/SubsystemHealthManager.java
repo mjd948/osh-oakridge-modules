@@ -3964,6 +3964,15 @@ public final class SubsystemHealthManager {
         if (h.vmmemWslBytes() != null) {
             m.put("vmmemWslBytes", h.vmmemWslBytes());
         }
+        if (h.wslGuestRebootRequired() != null) {
+            m.put("wslGuestRebootRequired", h.wslGuestRebootRequired());
+        }
+        if (h.wslGuestPendingSecurityUpdates() != null) {
+            m.put("wslGuestPendingSecurityUpdates", h.wslGuestPendingSecurityUpdates());
+        }
+        if (h.wslGuestLastPatchedAt() != null && !h.wslGuestLastPatchedAt().isBlank()) {
+            m.put("wslGuestLastPatchedAt", h.wslGuestLastPatchedAt());
+        }
         return m;
     }
 

@@ -476,6 +476,120 @@ public class SystemUpdateIntegrationTest {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
+    @Test
+    public void supportsWaitForBackupBudgetConflictGatingAndCancelWaitEndpoint() throws Exception {
+        tempDir = Files.createTempDirectory("oscar-system-update-wait-test");
+        System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "4.4.4");
+
+        var logger = LoggerFactory.getLogger(SystemUpdateIntegrationTest.class);
+        SystemUpdateHostBridge bridge = new SystemUpdateHostBridge(tempDir, logger);
+        SystemUpdateReleaseChecker checker = new SystemUpdateReleaseChecker("http://127.0.0.1:1/ORNL/oscar", logger);
+        SystemUpdateServlet servlet = new SystemUpdateServlet(null, bridge, checker, logger);
+
+        // 1. IDLE state with no pending request rejects /cancel-wait with 409
+        Files.writeString(tempDir.resolve("status.json"), """
+                {
+                  "agentActive": true,
+                  "state": "IDLE",
+                  "stage": "IDLE",
+                  "progressPercent": 0,
+                  "availableDiskGib": 32.0
+                }
+                """, StandardCharsets.UTF_8);
+        MockResponse cancelIdle = invokeServlet(
+                servlet, "POST", "/cancel-wait", "admin", true, "XMLHttpRequest", "{}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(409, cancelIdle.status);
+
+        // 2. Out-of-range waitForBackupSeconds rejected with 400
+        MockResponse badWait = invokeServlet(
+                servlet, "POST", "/apply", "admin", true, "XMLHttpRequest",
+                "{\"targetVersion\":\"4.4.5\",\"waitForBackupSeconds\":7200}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(400, badWait.status);
+
+        // 3. Valid waitForBackupSeconds persisted into request.json
+        MockResponse applyOk = invokeServlet(
+                servlet, "POST", "/apply", "admin", true, "XMLHttpRequest",
+                "{\"targetVersion\":\"4.4.5\",\"waitForBackupSeconds\":1200}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(200, applyOk.status);
+        JsonObject reqJson = JsonParser.parseString(
+                Files.readString(tempDir.resolve("request.json"), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(1200, reqJson.get("waitForBackupSeconds").getAsInt());
+        String reqId = reqJson.get("requestId").getAsString();
+
+        // 4. WAITING_FOR_BACKUP blocks conflicting /apply with 409
+        Files.writeString(tempDir.resolve("status.json"), """
+                {
+                  "agentActive": true,
+                  "state": "WAITING_FOR_BACKUP",
+                  "stage": "WAITING_FOR_BACKUP",
+                  "progressPercent": 8,
+                  "cancellable": true,
+                  "waitElapsedSeconds": 24,
+                  "waitBudgetSeconds": 1200,
+                  "waitReason": "continual-backup",
+                  "availableDiskGib": 32.0,
+                  "activeJob": {
+                    "requestId": "%s",
+                    "action": "upgrade-github",
+                    "state": "WAITING_FOR_BACKUP"
+                  }
+                }
+                """.formatted(reqId), StandardCharsets.UTF_8);
+        MockResponse conflictApply = invokeServlet(
+                servlet, "POST", "/apply", "admin", true, "XMLHttpRequest",
+                "{\"targetVersion\":\"4.4.5\"}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(409, conflictApply.status);
+
+        // 5. Non-admin cannot cancel wait (403)
+        MockResponse nonAdminCancel = invokeServlet(
+                servlet, "POST", "/cancel-wait", "operator", false, "XMLHttpRequest", "{}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(403, nonAdminCancel.status);
+
+        // 6. Admin /cancel-wait writes atomic cancel-wait.json matching active requestId
+        MockResponse cancelWaitOk = invokeServlet(
+                servlet, "POST", "/cancel-wait", "admin", true, "XMLHttpRequest", "{}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(200, cancelWaitOk.status);
+        JsonObject cancelResp = JsonParser.parseString(cancelWaitOk.bodyString()).getAsJsonObject();
+        assertTrue(cancelResp.get("cancelRequested").getAsBoolean());
+        assertEquals(reqId, cancelResp.get("requestId").getAsString());
+        assertTrue(Files.isRegularFile(tempDir.resolve("cancel-wait.json")));
+        JsonObject cancelFile = JsonParser.parseString(
+                Files.readString(tempDir.resolve("cancel-wait.json"), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(reqId, cancelFile.get("requestId").getAsString());
+
+        // 7. Once RUNNING (past backup wait), /cancel-wait is rejected with 409
+        Files.writeString(tempDir.resolve("status.json"), """
+                {
+                  "agentActive": true,
+                  "state": "RUNNING",
+                  "stage": "UPGRADING",
+                  "progressPercent": 72,
+                  "cancellable": false,
+                  "availableDiskGib": 32.0
+                }
+                """, StandardCharsets.UTF_8);
+        MockResponse cancelRunning = invokeServlet(
+                servlet, "POST", "/cancel-wait", "admin", true, "XMLHttpRequest", "{}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(409, cancelRunning.status);
+
+        // 8. Fresh /apply after CANCELLED clears stale cancel-wait.json
+        Files.writeString(tempDir.resolve("status.json"), """
+                {
+                  "agentActive": true,
+                  "state": "CANCELLED",
+                  "stage": "CANCELLED",
+                  "progressPercent": 0,
+                  "availableDiskGib": 32.0
+                }
+                """, StandardCharsets.UTF_8);
+        MockResponse secondApply = invokeServlet(
+                servlet, "POST", "/apply", "admin", true, "XMLHttpRequest",
+                "{\"targetVersion\":\"4.4.5\",\"waitForBackupSeconds\":900}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(200, secondApply.status);
+        assertFalse("Fresh upgrade request must clear stale cancel-wait.json",
+                Files.exists(tempDir.resolve("cancel-wait.json")));
+    }
+
     private static final class MockResponse {
         int status = 200;
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
