@@ -17,6 +17,7 @@ package com.botts.impl.service.oscar;
 
 import com.botts.api.service.bucket.IBucketService;
 import com.botts.api.service.bucket.IBucketStore;
+import com.botts.impl.service.oscar.admin.OscarAdminServlet;
 import com.botts.impl.service.oscar.alarms.DashboardAlarmReadStateHandler;
 import com.botts.impl.service.oscar.vehicle.VehicleSearchHandler;
 import com.botts.impl.service.oscar.dailyfile.DailyFileSliceHandler;
@@ -105,6 +106,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
     HostAdminServlet hostAdminServlet;
     LaneWebRelayServlet laneWebRelayServlet;
     SystemDiagnosticsServlet systemDiagnosticsServlet;
+    OscarAdminServlet oscarAdminServlet;
     SubsystemHealthManager subsystemHealthManager;
     HttpServer extensionsHttpServer;
     VideoRetention videoRetention;
@@ -1087,6 +1089,9 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
                 systemDiagnosticsServlet = new SystemDiagnosticsServlet(getParentHub(), subsystemHealthManager, getLogger());
                 server.deployServlet(systemDiagnosticsServlet, SystemDiagnosticsServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemDiagnosticsServlet.ENDPOINT_WILDCARD, true);
+                oscarAdminServlet = new OscarAdminServlet(getParentHub(), getLogger());
+                server.deployServlet(oscarAdminServlet, OscarAdminServlet.ENDPOINT_WILDCARD);
+                server.addServletSecurity(OscarAdminServlet.ENDPOINT_WILDCARD, true);
                 extensionsHttpServer = server;
             }
         } catch (Exception e) {
@@ -1102,6 +1107,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
         SystemUpdateServlet updServlet = systemUpdateServlet;
         HostAdminServlet haServlet = hostAdminServlet;
         SystemDiagnosticsServlet diagServlet = systemDiagnosticsServlet;
+        OscarAdminServlet admServlet = oscarAdminServlet;
         extensionsHttpServer = null;
         runtimeExtensionsServlet = null;
         trainingSandboxServlet = null;
@@ -1109,6 +1115,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
         systemUpdateServlet = null;
         hostAdminServlet = null;
         systemDiagnosticsServlet = null;
+        oscarAdminServlet = null;
         if (server != null && server.isStarted()) {
             if (servlet != null) {
                 server.undeployServlet(servlet);
@@ -1133,6 +1140,10 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
             if (diagServlet != null) {
                 server.undeployServlet(diagServlet);
                 diagServlet.destroy();
+            }
+            if (admServlet != null) {
+                server.undeployServlet(admServlet);
+                admServlet.destroy();
             }
         }
     }

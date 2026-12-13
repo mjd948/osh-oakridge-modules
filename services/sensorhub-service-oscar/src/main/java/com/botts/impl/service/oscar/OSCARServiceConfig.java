@@ -82,6 +82,9 @@ public class OSCARServiceConfig extends ServiceConfig {
     @DisplayInfo(label = "Node Name", desc = "Human-readable site or node name shown in National View, Servers, and multi-node vehicle searches")
     public String nodeName;
 
+    @DisplayInfo(label = "Deployment Name", desc = "Deployment label and release provenance recorded in OSCAR configuration (for example, OSCAR 4.5.0)")
+    public String deploymentName;
+
     @DisplayInfo.ModuleType(IObsSystemDatabaseModule.class)
     @DisplayInfo.FieldType(DisplayInfo.FieldType.Type.MODULE_ID)
     @DisplayInfo(desc = "Database connected to this OSCAR service")

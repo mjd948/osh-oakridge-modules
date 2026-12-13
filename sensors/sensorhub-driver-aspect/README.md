@@ -5,7 +5,7 @@ Sensor adapter for Aspect Radiation Portal Monitor.
 ## Configuration
 
 Configuring the sensor requires:
-Select ```Sensors``` from the left-hand accordion control and right-click for the context-sensitive menu in the
+Open the unified Admin Console (`/admin/` → **All Modules** → **Add Module**) in the
 accordion control.
 Click `Add New Module` and select `Aspect Sensor Driver` from the list of available drivers.
 

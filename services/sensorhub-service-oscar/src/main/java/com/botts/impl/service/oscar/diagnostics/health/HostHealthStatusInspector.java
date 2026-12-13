@@ -496,6 +496,69 @@ public final class HostHealthStatusInspector {
         }
     }
 
+    /**
+     * Reads optional non-secret extended host hardware/runtime metadata published by
+     * {@code oscar-host-health.{sh,ps1}} in the same bounded {@code status.json} file
+     * (zero {@code docker.sock}, {@code NOFOLLOW_LINKS}, {@code <= 128 KiB}).
+     */
+    public Map<String, Object> inspectExtendedHostMetadata() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (statusPath == null) {
+            return out;
+        }
+        try {
+            if (Files.isSymbolicLink(statusPath)
+                    || !Files.isRegularFile(statusPath, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isReadable(statusPath)) {
+                return out;
+            }
+            long size = Files.size(statusPath);
+            if (size <= 0L || size > MAX_STATUS_FILE_BYTES) {
+                return out;
+            }
+            byte[] raw = readBoundedNoFollow(statusPath, MAX_STATUS_FILE_BYTES);
+            if (raw == null || raw.length == 0) {
+                return out;
+            }
+            JsonElement parsed = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8));
+            if (parsed == null || !parsed.isJsonObject()) {
+                return out;
+            }
+            JsonObject root = parsed.getAsJsonObject();
+            putIfPresent(out, "hostOsPrettyName", getStringOrNull(root, "hostOsPrettyName"));
+            putIfPresent(out, "hostArchitecture", getStringOrNull(root, "hostArchitecture"));
+            putIfPresent(out, "hostCpuModel", getStringOrNull(root, "hostCpuModel"));
+            putIfPresent(out, "hostCpuCores", getIntOrNull(root, "hostCpuCores"));
+            putIfPresent(out, "hostMemoryTotalBytes", getLongOrNull(root, "hostMemoryTotalBytes"));
+            putIfPresent(out, "hostShmBytes", getLongOrNull(root, "hostShmBytes"));
+            putIfPresent(out, "usbBackupTargetLabel", getStringOrNull(root, "usbBackupTargetLabel"));
+            putIfPresent(out, "usbBackupMode", getStringOrNull(root, "usbBackupMode"));
+            if (root.has("containerImageTags") && root.get("containerImageTags").isJsonObject()) {
+                Map<String, String> tags = new LinkedHashMap<>();
+                for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("containerImageTags").entrySet()) {
+                    if (e.getValue() != null && e.getValue().isJsonPrimitive()) {
+                        String v = e.getValue().getAsString().trim();
+                        if (!v.isEmpty()) {
+                            tags.put(e.getKey(), v);
+                        }
+                    }
+                }
+                if (!tags.isEmpty()) {
+                    out.put("containerImageTags", tags);
+                }
+            }
+        } catch (Exception ignored) {
+            // Best-effort read-only host metadata
+        }
+        return out;
+    }
+
+    private static void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
+    }
+
     static HostHealthStatus evaluateSnapshot(JsonObject root, Instant checkedAt, long staleThresholdSeconds) {
         if (root == null) {
             return HostHealthStatus.unconfigured(checkedAt, staleThresholdSeconds);

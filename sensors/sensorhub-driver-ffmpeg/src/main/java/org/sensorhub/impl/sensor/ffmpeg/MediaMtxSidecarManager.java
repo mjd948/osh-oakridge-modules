@@ -251,6 +251,31 @@ public final class MediaMtxSidecarManager implements AutoCloseable {
     }
 
     /**
+     * Returns the non-secret loopback MediaMTX relay endpoint ({@code 127.0.0.1:<port>/<pathName>})
+     * for an active stream lease, or {@code null} when MediaMTX is not currently relaying the lease.
+     * Never exposes per-boot RTSP or API credentials.
+     */
+    public String getSanitizedRelayPath(String leaseId) {
+        if (leaseId == null || leaseId.isBlank()) {
+            return null;
+        }
+        synchronized (lock) {
+            if (closed || activeRtspPort <= 0) {
+                return null;
+            }
+            String key = leaseToKey.get(leaseId);
+            if (key == null) {
+                return null;
+            }
+            PathEntry entry = pathsByKey.get(key);
+            if (entry == null || entry.pathName == null || entry.pathName.isBlank()) {
+                return null;
+            }
+            return LOOPBACK_HOST + ":" + activeRtspPort + "/" + entry.pathName;
+        }
+    }
+
+    /**
      * Recycles an unshared MediaMTX upstream path when {@code MpegTsProcessor.openStream()}
      * detects incomplete video codec parameters (for example, an IP camera whose RTSP session
      * continues dripping audio/RTCP packets while stalling its H.264 video track).

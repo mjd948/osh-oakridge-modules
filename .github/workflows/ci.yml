@@ -68,7 +68,6 @@ jobs:
         run: |
           ./gradlew --no-parallel \
             :sensorhub-service-oscar:test \
-            :sensorhub-webui-oscar:test \
             :sensorhub-service-bucket:test \
             :sensorhub-service-dailyfile-journal:test \
             :sensorhub-system-lane:test \

@@ -27,11 +27,11 @@ To use the driver, follow these steps:
 1. Wire the proximity switch to the Raspberry Pi as described in the [Wiring](#wiring) section.
 2. Start the OpenSensorHub node and log in to the web interface.
 3. Add a new driver to the node by selecting `Drivers` from the left-hand accordion control
-   and right-clicking to bring up the context-sensitive menu in the accordion control.
+   in the unified Admin Console (`/admin/` → **All Modules** → **Add Module**).
 4. Select the `Proximity Switch` driver from the list of available drivers.
 5. Configure the driver as described in the [Configuration](#configuration) section.
 6. Start the driver by selecting `Drivers` from the left-hand accordion control
-   and right-clicking the driver in the list of drivers to bring up the context-sensitive menu.
+   using the row action controls in the unified Admin Console (`/admin/` → **All Modules**).
 
 ## Wiring
 

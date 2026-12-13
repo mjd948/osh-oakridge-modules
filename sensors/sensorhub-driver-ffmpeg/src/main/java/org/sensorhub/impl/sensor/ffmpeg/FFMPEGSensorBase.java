@@ -361,6 +361,61 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
     }
 
     /**
+     * Returns the sanitized local MediaMTX loopback relay path (without credentials), or {@code null}
+     * if this camera is not currently leased through MediaMTX.
+     */
+    public String getActiveMediaMtxRelayPath() {
+        return MediaMtxSidecarManager.getInstance().getSanitizedRelayPath(mediaMtxLeaseId);
+    }
+
+    /**
+     * Returns the active video codec name when the FFmpeg demuxer is open, or {@code null} otherwise.
+     */
+    public String getLiveVideoCodec() {
+        var processor = mpegTsProcessor;
+        if (processor == null || !processor.isStreamOpen()) {
+            return null;
+        }
+        try {
+            return processor.getCodecName();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Returns the active {@code [width, height]} frame dimensions when available, or {@code null}.
+     */
+    public int[] getLiveVideoDimensions() {
+        var processor = mpegTsProcessor;
+        if (processor == null || !processor.isStreamOpen()) {
+            return null;
+        }
+        try {
+            int[] dims = processor.getVideoStreamFrameDimensions();
+            return (dims != null && dims.length >= 2 && dims[0] > 0 && dims[1] > 0) ? dims : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Returns the active average stream FPS when available and positive, or {@code null}.
+     */
+    public Double getLiveVideoFps() {
+        var processor = mpegTsProcessor;
+        if (processor == null || !processor.isStreamOpen()) {
+            return null;
+        }
+        try {
+            double fps = processor.getVideoStreamAvgFrameRate();
+            return Double.isFinite(fps) && fps > 0.0 ? Math.round(fps * 100.0) / 100.0 : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
      * Creates the background thread that'll handle video decoding, if it hasn't already been done.
      * Also tells the setDecoder and videoOutput about the executor. This can be called multiple times without causing
      * problems, and that's done on purpose so that the two subclasses could potentially call it at different times in

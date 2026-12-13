@@ -5,7 +5,7 @@ Specialized sensor system module to be used to create a lane with an RPM and vid
 ## Configuration
 
 Configuring the sensor requires:
-Select `Sensors` from the left-hand accordion control and right-click for the context-sensitive menu in the
+Open the unified Admin Console (`/admin/` → **Lanes & CSV** → **Add Lane System**, or **All Modules** → **Add Module**) in the
 accordion control.
 Click 'Add New Module' and select 'Lane System' from the list of available modules.
 

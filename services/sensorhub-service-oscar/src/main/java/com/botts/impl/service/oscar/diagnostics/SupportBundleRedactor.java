@@ -52,7 +52,9 @@ public final class SupportBundleRedactor {
             "passwordconfigured",
             "tokenprefix",
             "hasclientsecret",
-            "hassharedsecret"
+            "hassharedsecret",
+            "authconfigured",
+            "hassecret"
     );
 
     private static final Set<String> SECRET_FILE_KEYS = Set.of(
@@ -337,6 +339,45 @@ public final class SupportBundleRedactor {
                 });
 
         return result;
+    }
+
+    public record SanitizedUri(String url, boolean authConfigured) {}
+
+    /**
+     * Strips embedded URI userinfo ({@code scheme://user:pass@host} -> {@code scheme://host})
+     * without echoing credentials and scrubs any query-string secrets. Reports {@code authConfigured = true}
+     * whenever userinfo or query authentication parameters were present.
+     */
+    public static SanitizedUri stripUriUserinfo(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return new SanitizedUri("", false);
+        }
+        String trimmed = raw.trim();
+        boolean hadAuth = false;
+        Matcher m = URI_USERINFO_PATTERN.matcher(trimmed);
+        if (m.find()) {
+            hadAuth = true;
+            StringBuffer sb = new StringBuffer(trimmed.length());
+            do {
+                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1)));
+            } while (m.find());
+            m.appendTail(sb);
+            trimmed = sb.toString();
+        }
+        RedactionStats queryStats = new RedactionStats();
+        String scrubbed = redactText(trimmed, queryStats);
+        if (queryStats.querySecretsRedacted() > 0 || queryStats.authHeadersRedacted() > 0) {
+            hadAuth = true;
+        }
+        return new SanitizedUri(scrubbed, hadAuth);
+    }
+
+    public static boolean isSensitiveKeyName(String key) {
+        return isSensitiveKey(key);
+    }
+
+    public static boolean isSecretFileKeyName(String key) {
+        return isSecretFileKey(key);
     }
 
     static boolean isSecretFileKey(String key) {
