@@ -27,7 +27,9 @@ import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
 import com.botts.impl.system.lane.config.AxisCameraConfig;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
+import com.botts.impl.sensor.phone.PhonePushConfig;
 import com.botts.impl.system.lane.config.D5RPMConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
@@ -98,6 +100,7 @@ public class AdminSchemaContractTest {
             AspectConfig.class,
             RS350Config.class,
             D5Config.class,
+            PhonePushConfig.class,
             D3sConfig.class,
             FFMPEGConfig.class,
             ProximityConfig.class,
@@ -122,6 +125,7 @@ public class AdminSchemaContractTest {
             AspectRPMConfig.class,
             RS350RPMConfig.class,
             D5RPMConfig.class,
+            PhoneRPMConfig.class,
             SonyCameraConfig.class,
             AxisCameraConfig.class,
             CustomCameraConfig.class

@@ -11,6 +11,7 @@ import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
 import com.botts.impl.system.lane.config.WebRelayOperatingMode;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -49,9 +50,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -181,7 +184,7 @@ public class OscarAdminServletTest {
         assertEquals(3, camSubtypes.size());
         assertNotNull("camera subtype must include defaultConfig", camSubtypes.get(0).get("defaultConfig"));
 
-        // MobileDetectorConfig restricts detectorConfig to RS-350 and Kromek D5 only
+        // MobileDetectorConfig restricts detectorConfig to RS-350, Kromek D5 and the OSCAR-MIKE phone
         Map<String, Object> mobileSchema = AdminConfigSchemaReflector.buildModuleSchema(
                 MobileDetectorConfig.class, Locale.ENGLISH, null);
         List<Map<String, Object>> mobileFields = (List<Map<String, Object>>) mobileSchema.get("fields");
@@ -193,7 +196,27 @@ public class OscarAdminServletTest {
         assertFalse(mobileByName.containsKey("webRelayConfig"));
         List<Map<String, Object>> mobileSubtypes = (List<Map<String, Object>>) mobileByName.get("detectorConfig").get("polymorphicTypes");
         assertNotNull(mobileSubtypes);
-        assertEquals(2, mobileSubtypes.size());
+        assertEquals(3, mobileSubtypes.size());
+        Map<String, Object> phoneSubtype = mobileSubtypes.get(2);
+        assertEquals(PhoneRPMConfig.class.getName(), phoneSubtype.get("className"));
+        assertEquals("OSCAR-MIKE Phone", phoneSubtype.get("label"));
+        Set<String> phoneFieldNames = new LinkedHashSet<>();
+        for (Map<String, Object> f : (List<Map<String, Object>>) phoneSubtype.get("fields")) {
+            phoneFieldNames.add((String) f.get("name"));
+        }
+        // A phone dials in: no Remote Host / Remote Port to fill in, only its push settings
+        assertFalse(phoneFieldNames.contains("remoteHost"));
+        assertFalse(phoneFieldNames.contains("remotePort"));
+        assertTrue(phoneFieldNames.containsAll(List.of("allowedUsers", "silenceTimeoutSeconds", "autoWebId", "webIdDrf")));
+        com.google.gson.JsonObject phoneDefault = (com.google.gson.JsonObject) phoneSubtype.get("defaultConfig");
+        assertFalse(phoneDefault.has("remoteHost"));
+        assertFalse(phoneDefault.has("remotePort"));
+        // RS-350 still asks for its endpoint
+        Set<String> rs350FieldNames = new LinkedHashSet<>();
+        for (Map<String, Object> f : (List<Map<String, Object>>) mobileSubtypes.get(0).get("fields")) {
+            rs350FieldNames.add((String) f.get("name"));
+        }
+        assertTrue(rs350FieldNames.contains("remoteHost"));
 
         // OSCARServiceConfig hides consolidated workflow fields and emits moduleId for databaseID
         Map<String, Object> serviceSchema = AdminConfigSchemaReflector.buildModuleSchema(

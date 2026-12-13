@@ -15,6 +15,7 @@ import com.botts.impl.system.lane.config.RPMConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.config.SonyCameraConfig;
+import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import com.google.gson.JsonObject;
 import org.sensorhub.api.comm.CommProviderConfig;
@@ -406,8 +407,7 @@ public final class AdminConfigSchemaReflector {
         List<Class<?>> candidates = new ArrayList<>();
         if (RPMConfig.class.equals(baseType)) {
             if (mobileOnly) {
-                candidates.add(RS350RPMConfig.class);
-                candidates.add(D5RPMConfig.class);
+                candidates.addAll(MobileDetectorSystem.SUPPORTED_DETECTOR_CONFIGS);
             } else {
                 candidates.add(RapiscanRPMConfig.class);
                 candidates.add(AspectRPMConfig.class);
@@ -437,9 +437,16 @@ public final class AdminConfigSchemaReflector {
             entry.put("className", sub.getName());
             String label = ModuleI18nResolver.trConfig(locale, sub, "type.name", humanizeName(sub.getSimpleName()));
             entry.put("label", label);
-            entry.put("fields", introspectFields(sub, null, locale, registry, depth, activePath, false, Set.of()));
+            List<Map<String, Object>> subFields = introspectFields(sub, null, locale, registry, depth, activePath, false, Set.of());
+            Set<String> unused = mobileOnly ? MobileDetectorSystem.unusedDetectorFields(sub) : Set.of();
+            if (!unused.isEmpty()) {
+                subFields = new ArrayList<>(subFields);
+                subFields.removeIf(f -> unused.contains(String.valueOf(f.get("name"))));
+            }
+            entry.put("fields", subFields);
             JsonObject defaultCfg = buildDefaultSubtypeConfig(sub);
             if (defaultCfg != null) {
+                unused.forEach(defaultCfg::remove);
                 entry.put("defaultConfig", defaultCfg);
             }
             out.add(entry);

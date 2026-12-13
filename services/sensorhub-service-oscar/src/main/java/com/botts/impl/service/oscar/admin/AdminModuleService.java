@@ -84,7 +84,9 @@ public final class AdminModuleService {
             "com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessModule",
             "com.botts.impl.process.occupancy.OccupancyProcessModule",
             "org.sensorhub.impl.process.video.FFmpegDecoderProcess",
-            "org.sensorhub.impl.process.video.transcoder.FFmpegTranscoderProcess"
+            "org.sensorhub.impl.process.video.transcoder.FFmpegTranscoderProcess",
+            // An OSCAR-MIKE phone driver only works inside its Mobile Detector System, which creates it
+            "com.botts.impl.sensor.phone.PhonePushSensor"
     );
 
     public static final class ModuleNotFoundException extends RuntimeException {

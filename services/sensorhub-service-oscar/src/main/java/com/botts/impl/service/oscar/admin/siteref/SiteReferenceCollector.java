@@ -1803,6 +1803,7 @@ public final class SiteReferenceCollector {
         if (raw.contains("Aspect")) return "ASPECT";
         if (raw.contains("RS350")) return "RS350";
         if (raw.contains("D5")) return "KROMEK_D5";
+        if (raw.contains("PhoneRPMConfig")) return "OSCAR_MIKE_PHONE";
         return raw;
     }
 
