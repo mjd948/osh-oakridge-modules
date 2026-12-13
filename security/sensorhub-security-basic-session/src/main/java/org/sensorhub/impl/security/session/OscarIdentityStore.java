@@ -63,6 +63,12 @@ public final class OscarIdentityStore {
     public static final String ROLE_ADMIN = "admin";
     public static final String ROLE_OPERATOR = "operator";
     public static final String ROLE_VIEWER = "viewer";
+    /**
+     * An OSCAR-MIKE phone's upload account: may post to the {@code mobile} bucket and nothing
+     * else. The role and its permissions live in the security realm (see dist config.json); this
+     * store only assigns it to local accounts.
+     */
+    public static final String ROLE_MOBILE_INGEST = "mobile-ingest";
     public static final String FED_SERVICE_USER_PREFIX = "svc-fed-";
     public static final String FED_TOKEN_PREFIX = "oscar_fed_";
     public static final String INVITE_TOKEN_PREFIX = "oscar_inv_";
@@ -954,6 +960,31 @@ public final class OscarIdentityStore {
         return normalizeRoleFlexible(role);
     }
 
+    /**
+     * The roles an administrator may give a local account from the Users page: the three
+     * built-in roles, or {@link #ROLE_MOBILE_INGEST} for an OSCAR-MIKE phone. Federation tokens,
+     * SSO and bulk enrollment keep to the built-in roles ({@link #normalizeRoleFlexible}).
+     */
+    private String normalizeLocalAccountRole(String role) {
+        if (role != null) {
+            String cleaned = role.trim().toLowerCase(Locale.ROOT);
+            if (ROLE_MOBILE_INGEST.equals(cleaned) || "phone".equals(cleaned) || "phone-upload".equals(cleaned)) {
+                BasicSecurityRealm realm = findBasicRealm();
+                if (realm != null && realm.getConfiguration() != null
+                        && findRole(realm.getConfiguration(), ROLE_MOBILE_INGEST) == null)
+                    throw new IllegalArgumentException("This node's security realm has no '" + ROLE_MOBILE_INGEST
+                            + "' role, so it cannot take phone uploads. Add the role to config.json first.");
+                return ROLE_MOBILE_INGEST;
+            }
+        }
+        return normalizeRole(role);
+    }
+
+    /** Whether {@code role} is the phone upload role, whose account cannot use the web UI. */
+    public static boolean isPhoneUploadRole(String role) {
+        return ROLE_MOBILE_INGEST.equals(role);
+    }
+
     public synchronized CreatedOrResetUserResult createUser(String username,
                                                             String displayName,
                                                             String role,
@@ -973,8 +1004,10 @@ public final class OscarIdentityStore {
             throw new IllegalArgumentException("User already exists: " + caseVariant
                     + " (usernames are not case-sensitive at sign-in)");
 
-        String normalizedRole = normalizeRole(role);
-        List<String> sanitizedViews = sanitizeAllowedViews(allowedViews);
+        String normalizedRole = normalizeLocalAccountRole(role);
+        boolean phoneAccount = isPhoneUploadRole(normalizedRole);
+        // A phone only uploads to its lane: operational views do not apply to it.
+        List<String> sanitizedViews = phoneAccount ? new ArrayList<>() : sanitizeAllowedViews(allowedViews);
         String generatedPassword = null;
         String rawPassword;
         if (explicitPassword == null || explicitPassword.isBlank()) {
@@ -984,6 +1017,12 @@ public final class OscarIdentityStore {
         } else {
             validateNewPassword(explicitPassword);
             rawPassword = explicitPassword;
+        }
+
+        if (phoneAccount) {
+            // OSCAR-MIKE signs in with Basic credentials and has no way to change a password, so
+            // a forced change would lock the phone out. The admin types this password into the app.
+            mustChangePassword = false;
         }
 
         String hashed = PasswordHasher.hashPassword(rawPassword);
@@ -1071,7 +1110,7 @@ public final class OscarIdentityStore {
             throw new IllegalArgumentException("User not found: " + targetUsername);
 
         UserProfileRecord profile = ensureProfile(targetUsername);
-        String newRole = role != null ? normalizeRole(role) : getPrimaryRole(targetUsername);
+        String newRole = role != null ? normalizeLocalAccountRole(role) : getPrimaryRole(targetUsername);
         boolean newEnabled = enabled != null ? enabled : profile.enabled;
 
         if (!newEnabled && targetUsername.equals(actorUsername))
@@ -1091,11 +1130,13 @@ public final class OscarIdentityStore {
         upsertRealmUser(targetUsername, cleanDisplay, existing.getPassword(), newRole);
         profile.displayName = cleanDisplay;
         profile.enabled = newEnabled;
-        if (allowedViews != null) {
-            profile.allowedViews = ROLE_ADMIN.equals(newRole)
+        if (allowedViews != null || isPhoneUploadRole(newRole)) {
+            profile.allowedViews = ROLE_ADMIN.equals(newRole) || isPhoneUploadRole(newRole) || allowedViews == null
                     ? new ArrayList<>()
                     : sanitizeAllowedViews(allowedViews);
         }
+        if (isPhoneUploadRole(newRole))
+            profile.mustChangePassword = false;
         if (!newEnabled) {
             revokeEnrollmentInvitesForUser(targetUsername);
             revokeSessionsForUser(targetUsername, null);
@@ -1128,6 +1169,8 @@ public final class OscarIdentityStore {
 
         String hashed = PasswordHasher.hashPassword(rawPassword);
         String currentRole = getPrimaryRole(targetUsername);
+        if (isPhoneUploadRole(currentRole))
+            mustChangePassword = false; // the phone cannot change it; the admin enters it in OSCAR-MIKE
         upsertRealmUser(targetUsername, profile.displayName, hashed, currentRole);
         profile.mustChangePassword = mustChangePassword;
         revokeSessionsForUser(targetUsername, null);
@@ -1382,6 +1425,13 @@ public final class OscarIdentityStore {
             userCfg.allow.clear();
             userCfg.deny.clear();
             applyRoleFallbackPermissions(userCfg, role);
+        } else if (isPhoneUploadRole(role) && !List.of(ROLE_MOBILE_INGEST).equals(userCfg.roles)) {
+            // Becoming a phone account: drop every other role and the built-in fallback grants
+            // (an operator's "*"), so only the realm's mobile-ingest permissions apply.
+            userCfg.roles.clear();
+            userCfg.roles.add(role);
+            userCfg.allow.clear();
+            userCfg.deny.clear();
         } else if (!userCfg.roles.contains(role)) {
             // A custom role (for example the phones' mobile-ingest) carries its own narrow
             // permissions in the realm. Never widen it to the viewer fallback: keep its roles,

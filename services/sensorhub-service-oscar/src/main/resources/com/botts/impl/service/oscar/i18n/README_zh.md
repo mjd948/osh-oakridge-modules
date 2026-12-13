@@ -1,4 +1,4 @@
-# OSCAR 4.4.7 (Gelato) 管理员与操作员手册
+# OSCAR 4.5.0 (Gelato) 管理员与操作员手册
 
 本手册涵盖完整的首次使用与日常运维工作流程，包括证书信任、登录、站点平面图地理配准、通道导入与手动创建、报警研判与证据管理、事件审查、国家级统计、报告生成以及节点联邦。
 
@@ -39,9 +39,9 @@
 
 开始操作前，您需要准备：
 
-- 一套已安装并处于运行状态的 OSCAR 4.4.7 部署环境；
+- 一套已安装并处于运行状态的 OSCAR 4.5.0 部署环境；
 - OSCAR 访问地址，除非部署时指定了其他主机名，否则通常为 `https://oscar.local/`；
-- 用于访问 `/sensorhub/admin` 的管理员账号；
+- 用于访问 `/admin/` 的管理员账号；
 - 经批准的站点平面图图像，以及其左下角和右上角的经纬度坐标；
 - 每台辐射门式监测仪（RPM）的 IP 地址或 DNS 名称及端口号；
 - 每台摄像头的 IP 地址或 DNS 名称、访问凭据、厂商类型及视频流详情；以及
@@ -72,7 +72,7 @@
 | **日日志文件与记录代码（`GB`、`GS`、`GA`、`NS`、`GX`、`SG1`–`SG3`、`SN1`–`SN2`）** | 按通道按日记录的原始 RPM 报文 CSV 日志，同步写入 OSCAR 的崩溃可恢复日日志（Daily Journal），实现实时流式写入且不在 PostgreSQL 或 Parquet 中重复存储，并在当日活跃日志与已归档历史日 CSV 之间无缝提供访问。关键代码：`GB`/`NB` = 伽马/中子本底，`GS` = 占用开始，`GC`/`NC` = 伽马/中子计数曲线，`GA`/`NA`/`NS` = 伽马/中子报警，`GX` = 占用结束，`TT`/`TC` = 防拆故障/恢复，`SG1`–`SG3`/`SN1`–`SN2` = 每日伽马/中子硬件设定参数（自动应用至 Rapiscan 驱动）。 |
 | **事件 UUID（Event UUID）** | 分配给每次占用事件的全局唯一标识符（`UUID`），便于操作员检索、导出二维码摘要，并在各类报告及联邦节点之间精确追溯同一事件。 |
 | **运行视图（Operational View）** | 可从顶部栏**限定视图（Scoped View）**下拉菜单（或通过 `?view=<key>` / `/view/<key>` URL）选择的命名过滤器，用于将工作站的仪表盘、事件、健康状态、地图与报告生成器限定在特定通道组内，同时严格遵守每位用户获授的视图权限。 |
-| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.4.7 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
+| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.5.0 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
 | **保留的 5 帧媒体（Retained 5-Frame Media）** | 针对每次报警占用事件，OSCAR 会均匀提取 5 张 JPEG 快照（`frame-01.jpg` 至 `frame-05.jpg`）。30 天后，辅助帧（`01`、`02`、`04`、`05`）会被清理，同时永久保留中点关键帧（`frame-03.jpg`）。 |
 | **集装箱与车牌光学字符识别（`Vehicle OCR`）** | 可选的按通道后台 OCR 功能（默认关闭），在服务器 CPU 与内存余量允许时异步识别 ISO 6346 海运集装箱箱号（带校验位验证）及车辆牌照。它会将按日期整理的 JPEG 证据裁剪图与 `frame-03.jpg` 一并保存（默认保留 365 天），并为通过校验的集装箱号或高置信度（`>= 85%`）车牌自动填入 **Vehicle ID**；若取消勾选**仅报警事件（Alarms Only）**，非报警视频片段将在扫描完成后立即丢弃。 |
 | **货物非侵入式检查（`WCO UFF 2.0` 与 `3.0.0`）** | 可选集成功能（默认关闭），面向商用货物 X 光检查归档（`.uff`）。操作员可随时在**二次查验（Secondary Inspection）**中上传本地 `.uff` 文件，管理员也可连接只读网络共享以实现异步最新优先分片索引、16 位 X 光射线图像查看以及精确或 1 字符模糊集装箱号/车牌关联。 |
@@ -115,7 +115,7 @@ OSCAR 使用 HTTPS 通信。采用系统自动生成的自签名证书部署时�
 
 ### 2.2 在 Windows Chrome 中导出证书
 
-1. 访问 `https://<oscar-host>/sensorhub/admin`。
+1. 访问 `https://<oscar-host>/admin/`。
 2. 出现隐私警告时，仅在确认该地址为预期 OSCAR 服务器后，点击**高级（Advanced）**。
 3. 点击地址栏旁的站点信息图标，然后选择**证书详情（Certificate details）**。
 
@@ -156,7 +156,7 @@ Android 和 iOS 上的浏览器要求具备受信任的根 CA（`CA:TRUE`）证�
 
 ## 3. 登录并理解保存机制
 
-访问 `https://<oscar-host>/sensorhub/admin` 并输入部署期间创建的管理员凭据。
+访问 `https://<oscar-host>/admin/` 并输入部署期间创建的管理员凭据。
 
 ![OSCAR 管理员登录界面](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/06-login.png)
 
@@ -202,6 +202,17 @@ Android 和 iOS 上的浏览器要求具备受信任的根 CA（`CA:TRUE`）证�
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
 </details>
+
+### 3.4 内置 4 级零密钥站点架构与网络参考 (`/admin?tab=siteReference`)
+
+OSCAR `4.5.0+` 支持在 `/admin/?tab=siteReference`、`/health`、**帮助（`?`）** 以及 CLI（`sudo bash oscar.sh site-reference` / `.\oscar.bat site-reference`）实时生成支持全部 11 种语言的**站点架构与网络参考**（可打印 `HTML`/PDF 或结构化 `JSON`），并在输出前自动脱敏所有密码、令牌及 RTSP `user:pass@` 凭据：
+
+- **第 1 级 — 站点与高层概览：** 站点标识、OSCAR 版本、部署模式、自动生成的 SVG 拓扑图、资产汇总及主机/存储/备份/UPS 健康状态。
+- **第 2 级 — 业务视图 / 通道口与通道分组：** 各视图下分配的 RPM、摄像头、WebRelay、OCR 策略与实时运行状态。
+- **第 3 级 — 完整网络、传感器与外设清单：** 所有已接入的 RPM、摄像头（脱敏流地址）、WebRelay、移动探测器（`RS-350` / `Kromek D5`）、Cargo UFF 共享目录以及 `ModuleRegistry` 通用模块自动发现。
+- **第 4 级 — 基础设施、存储、端口边界矩阵与操作员速查：** 主机硬件与 `/dev/shm`、`PARQUET_PRIMARY` + PostgreSQL 架构、USB 备份与 UPS、端口矩阵、按角色列出的账号列表（仅用户名与角色）及单页操作员速查。
+
+![统一管理控制台中的 4 级零密钥站点架构与网络参考](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/71-unified-admin-site-reference.png)
 
 ## 4. 配置 OSCAR 服务模块
 
@@ -1237,9 +1248,9 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 ## 12. 数据保留与存储行为
 
-OSCAR 4.4.7 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
+OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
 
-- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.4.7 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
+- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.5.0 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
 - **直写日日志文件（Direct daily-file journal）：** 每台 RPM 驱动均将原始门式报文同步写入崩溃可恢复的二进制日志，并在每个自然日结束后发布为不可变 CSV 与 SHA-256 清单。日日志文件实时流式写入日志，不在 PostgreSQL 或 Parquet 中三重存储，而**事件详情**与**通道视图**可无缝拼接当日活跃日志与已完成历史日 CSV（支持跨午夜窗口）。已封存日志段在校验发布后保留 30 天，并支持可选的备份确认门禁（`requireBackupBeforeSealedJournalDeletion`）。数据库保留策略绝不能替代该日日志。
 - **保留报警视频与 5 帧媒体：** 每段占用录像均严格绑定至其精确通道、摄像头、时间戳与录像代次；失败、非报警或残缺录像会被彻底清理，绝不误挂到其他事件。符合条件的报警视频片段异步转换为 5 张经校验的 JPEG（时序与压力默认参数见第 4.3 与 4.4 节），源 MP4 保留 24 小时回滚宽限期，30 天后裁剪辅助帧并继续保留中心关键帧（`frame-03.jpg`）。存储压力清理仅移除完整的符合条件媒体集，绝不删除日日志文件、报告、研判记录、法律保留或 Parquet 归档。
 - **预测性子系统健康、操作员与运行汇总（`<stateDir>/subsystem-health/`）：** 有界 `O(1)` 逐小时汇总、缓存的已结月运行分析摘要（`operational-analytics-cache.v1.json.gz`）、紧凑按月操作员评估汇总、维护服务标注及指标确认状态均以原子 JSON 文件和压缩按月 NDJSON 分片（`YYYY-MM.ndjson.gz`）持久化存储，交互式界面与报告请求零 SQL 索引增长、零数据库架构迁移、零 DuckDB 打开。
@@ -1394,7 +1405,7 @@ OSCAR 4.4.7 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 - [ ] Node ID 唯一且长期稳定。
 - [ ] Database ID、WebID 根 URL、统计间隔与 Auto Start 符合站点策略。
 - [ ] 启用清理前已逐项复核视频保留与存储压力保留参数。
-- [ ] 使用了全新的 OSCAR 4.4.7 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
+- [ ] 使用了全新的 OSCAR 4.5.0 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
 - [ ] 已记录备份模式：禁用模式不生成 OSCAR 托管备份；若启用 `single` 模式，其当前快照校验通过、外部加密密钥已独立托管，且隔离恢复演练已通过。
 - [ ] 抽检通道正常发布基于日志的每日 CSV 与清单；新保留事件正常显示 5 张 JPEG，历史遗留事件视频仍可播放。
 - [ ] Bucket Storage Service 与 OSCAR Service Module 均处于 Started 状态。
@@ -1436,7 +1447,7 @@ OSCAR 4.4.7 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
   - **Ubuntu Server 24.04 / 26.04 LTS：** `sudo bash oscar.sh sandbox start`（停止并彻底清除数据：`sudo bash oscar.sh sandbox stop`）。
   - **Windows 11 + WSL 2：** `.\oscar.bat sandbox start`（停止并彻底清除数据：`.\oscar.bat sandbox stop`）。
 - **完全隔离与内置模拟设备：** 沙盒复用已安装的 OSCAR 镜像运行于 `https://<host>:8444`，采用一次性数据卷、单向只读凭据/Passkey 复制（沙盒内修改绝不回写 `:443`）、启动前校验 `>= 3.5 GiB` 可用内存、以关闭冷归档的 `PARQUET_PRIMARY` 模式运行、`120 min`（2 小时）到期自动关闭并彻底清空，并为每份导出文件加盖 `TRAINING SANDBOX — NON-OPERATIONAL` 水印。
-- **23 门引导实验与结业证书：** 内置模拟 Rapiscan RPM、RS-350 背包、RTSP 集装箱摄像头与 `WebRelay-Quad` 继电器驱动 **23 门引导实验**（`8` 门操作员/观察员课程、`6` 门主管/分析师课程（含预测性子系统健康与批量维护分诊）及 `9` 门管理员课程——覆盖报警处置、`Code 9999`/`9998`、自定义仪表盘、EML/OCR/代理、WebRelay、移动探测器、USB 备份、系统更新发布渠道及分屏 `/sensorhub/admin`）。在自动关机倒计时结束前，可下载 1 页 PDF 结业记录。
+- **23 门引导实验与结业证书：** 内置模拟 Rapiscan RPM、RS-350 背包、RTSP 集装箱摄像头与 `WebRelay-Quad` 继电器驱动 **23 门引导实验**（`8` 门操作员/观察员课程、`6` 门主管/分析师课程（含预测性子系统健康与批量维护分诊）及 `9` 门管理员课程——覆盖报警处置、`Code 9999`/`9998`、自定义仪表盘、EML/OCR/代理、WebRelay、移动探测器、USB 备份、系统更新发布渠道及分屏 `/admin/`）。在自动关机倒计时结束前，可下载 1 页 PDF 结业记录。
 - **共享 `:8444` 会话在线提醒与多租户 OSCAR 学院（Multi-Tenant OSCAR Academy）：** 当多名学员同时打开共享 `:8444` 培训沙盒时，纯内存会话在线指示器（`POST /sensorhub/oscar/sandbox/presence`，零数据库/磁盘写入）会在注入报警或重置共享状态前提醒学员。针对专用多人教室或远程教学，管理员还可选部署 **Multi-Tenant OSCAR Academy**（`sudo bash oscar-academy.sh`），按需为每位学员动态分配相互隔离的临时沙盒。
 
 ![实操培训沙盒教练与操作员实验界面](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
@@ -1506,7 +1517,7 @@ OSCAR 4.4.7 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 | OSM 瓦片返回 403 或被拦截 | 切勿违反瓦片使用政策将生产流量直连志愿维护的 OSM 公共瓦片服务器。请使用部署批准的 OSM 提供商/代理，或在修复瓦片服务配置期间改选 Esri 底图。 |
 | CSV 文件被拒绝 | 逐项核对精确表头与列顺序、每组 6 列且编号连续递增的摄像头列、每行单元格数量一致、数值字段合法及纯未加引号空单元格；删除字段值中含有的逗号。 |
 | CSV 提示上传成功但某条通道缺失 | 检查是否与已加载通道存在相同 UniqueID、名称是否超过 12 个字符、设备子模块初始化是否报错，以及异步加载是否已经完成。 |
-| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.4.7 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
+| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.5.0 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
 | 限定运行视图为空或拒绝该视图键 | 确认对应通道的 **Operational View Keys** 包含完全一致的小写键名，执行应用与全局保存，必要时重启通道，并使用 `?view=<key>` 或 `/view/<key>` 访问。留空的通道永不匹配任何限定视图。 |
 | RPM 无法启动 | 检查主机网络可达性、精确 TCP 端口、防火墙规则、Aspect 地址扫描范围及设备在线状态。请查看子驱动模块的状态与报错，而非仅看父级通道。 |
 | 摄像头无法启动 | 检查 RTSP 连通性与凭据，确认主机未带 `rtsp://`、自定义端口只写了一次、Axis 编码或 Custom 路径正确，并从 OSCAR 宿主机测试生成的 RTSP 端点。 |
@@ -1574,4 +1585,4 @@ OSCAR 4.4.7 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 ---
 
-文档基线：OSCAR 4.4.7 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。
+文档基线：OSCAR 4.5.0 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。

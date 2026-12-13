@@ -106,6 +106,7 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
     private long subscriptionGeneration = 0;
     private ExecutorService threadPool = null;
     private volatile RpmRecoverySupervisor rpmRecovery = null;
+    private volatile boolean destroyed = false;
     private volatile boolean autoStartDispatchComplete;
     private final AtomicBoolean syncingEndpoints = new AtomicBoolean(false);
     /** Guards creating and stopping the occupancy helpers (EML auto-adjudication, WebID, OCR). */
@@ -257,6 +258,9 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
         // Init modules all modules except process module as it requires other modules to be started
         for (var module: getMembers().values()) {
+            if (destroyed) {
+                break;
+            }
             if (module != null && module instanceof AbstractSensorModule<?>) {
                 try {
                     var state = module.getCurrentState();
@@ -277,6 +281,13 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                     getLogger().error("Cannot initialize system component {}", MsgUtils.moduleString(module), e);
                 }
             }
+        }
+
+        if (destroyed) {
+            stopRpmRecovery();
+            cancelLaneEventSubscription();
+            shutdownThreadPool();
+            throw new SensorHubException("Lane module has been destroyed");
         }
 
         ensureLaneEventSubscription();
@@ -449,12 +460,18 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     @Override
     protected void beforeInit() throws SensorHubException {
+        if (destroyed) {
+            throw new SensorHubException("Lane module has been destroyed");
+        }
         removeOccupancyProcess();
         super.beforeInit();
     }
 
     @Override
     protected void beforeStart() throws SensorHubException {
+        if (destroyed) {
+            throw new SensorHubException("Lane module has been destroyed");
+        }
         // Restore executor and EventBus lifecycle subscription on stop -> start
         // transitions (which bypass doInit()) before child RPM/camera modules
         // start so OccupancyWrapper receives child STARTED transitions.
@@ -710,6 +727,7 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     @Override
     public void cleanup() throws SensorHubException {
+        destroyed = true;
         stopRpmRecovery();
         cancelLaneEventSubscription();
         shutdownThreadPool();
@@ -731,16 +749,21 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
         // Auto delete lane data if specified
         if (getConfiguration() != null && getConfiguration().autoDelete) {
-            IObsSystemDatabase db = getParentHub().getSystemDriverRegistry().getDatabase(getUniqueIdentifier());
-
             String laneUID = getUniqueIdentifier();
-            if(laneUID == null)
-                laneUID = createLaneUID(config.uniqueID);
-            if (db != null) {
-                // Remove lane if nothing else
-                List<String> removalList = new ArrayList<>(List.of(laneUID));
-                // Remove lane (and process) from database
-                deleteSystemsFromDatabase(removalList);
+            if (laneUID == null && config != null && config.uniqueID != null
+                    && !config.uniqueID.isBlank() && !AUTO_ID.equals(config.uniqueID)) {
+                laneUID = config.uniqueID.startsWith(URN_PREFIX)
+                        ? config.uniqueID
+                        : createLaneUID(config.uniqueID);
+            }
+            if (laneUID != null && hasParentHub() && getParentHub().getSystemDriverRegistry() != null) {
+                IObsSystemDatabase db = getParentHub().getSystemDriverRegistry().getDatabase(laneUID);
+                if (db != null) {
+                    // Remove lane if nothing else
+                    List<String> removalList = new ArrayList<>(List.of(laneUID));
+                    // Remove lane (and process) from database
+                    deleteSystemsFromDatabase(removalList);
+                }
             }
         }
 
@@ -814,10 +837,13 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     private synchronized void startRpmRecovery() {
         stopRpmRecovery();
+        if (destroyed) {
+            return;
+        }
         // RpmRecoverySupervisor.needsRecovery also skips push drivers (a phone that goes quiet
         // is offline, not failed), so a phone lane's RPM is never restarted by it
         rpmRecovery = new RpmRecoverySupervisor(() -> existingRPMModule,
-                () -> getCurrentState() == ModuleEvent.ModuleState.STARTED, getLogger());
+                () -> !destroyed && getCurrentState() == ModuleEvent.ModuleState.STARTED, getLogger());
         rpmRecovery.start(getName());
     }
 
