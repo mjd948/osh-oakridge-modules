@@ -1262,6 +1262,127 @@ public class BasicSessionAuthenticatorTest
         assertTrue("Reloaded store must preserve lastLoginAt", reloaded.getProfile("operator1").lastLoginAt > 0L);
     }
 
+    @Test
+    public void disablingUserClearsLiveRealmPasswordAndReenablingRestoresIt() throws Exception
+    {
+        Path storePath = tempFolder.newFile("oscar-disabled-user-lock.json").toPath();
+        Files.deleteIfExists(storePath);
+
+        InMemoryUserRegistry registry = new InMemoryUserRegistry();
+        registry.addAdmin("admin", "AdminSecretPass!42");
+        UserConfig opUser = new UserConfig();
+        opUser.userID = "op1";
+        opUser.name = "Operator One";
+        opUser.password = PasswordHasher.hashPassword("OperatorPass!1234");
+        opUser.roles.add("operator");
+        registry.put("op1", opUser);
+        String originalHash = registry.get("op1").getPassword();
+        assertNotNull(originalHash);
+        assertFalse(originalHash.isEmpty());
+
+        ISecurityManager secMgr = (ISecurityManager) Proxy.newProxyInstance(
+            ISecurityManager.class.getClassLoader(),
+            new Class<?>[] {ISecurityManager.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getUserRegistry" -> registry;
+                case "getUserInfo" -> registry.get(args[0]);
+                case "isAccessControlEnabled" -> true;
+                default -> null;
+            });
+
+        OscarIdentityStore store = new OscarIdentityStore(
+            null, secMgr, storePath, true, LoggerFactory.getLogger(BasicSessionAuthenticatorTest.class));
+
+        // Disable op1 -> live realm password must be cleared (blocking direct MQTT/Basic auth)
+        store.updateUser("admin", "op1", "Operator One", "operator", false, null);
+        assertEquals("", registry.get("op1").getPassword());
+        assertEquals(originalHash, store.getProfile("op1").disabledRealmPassword);
+
+        // Resetting password while disabled keeps live realm password cleared until re-enable
+        store.adminResetPassword("op1", "NewDisabledPass!99", false);
+        assertEquals("", registry.get("op1").getPassword());
+        String newStashedHash = store.getProfile("op1").disabledRealmPassword;
+        assertNotNull(newStashedHash);
+        assertFalse(newStashedHash.equals(originalHash));
+
+        // Re-enable op1 -> restores the updated hash to live realm
+        store.updateUser("admin", "op1", "Operator One", "operator", true, null);
+        assertEquals(newStashedHash, registry.get("op1").getPassword());
+        assertEquals(null, store.getProfile("op1").disabledRealmPassword);
+
+        // Operator fallback permissions deny spreadsheets read/list and sitemap writes
+        UserConfig opCfg = (UserConfig) registry.get("op1");
+        assertTrue(opCfg.deny.contains("bucketservice[*]/get/spreadsheets"));
+        assertTrue(opCfg.deny.contains("bucketservice[*]/list/spreadsheets"));
+        assertTrue(opCfg.deny.contains("bucketservice[*]/put/sitemap"));
+        assertTrue(opCfg.deny.contains("bucketservice[*]/create/sitemap"));
+    }
+
+    @Test
+    public void trustedTunnelUserSwitchRevokesPriorSessionCookie() throws Exception
+    {
+        Path storePath = tempFolder.newFile("oscar-tunnel-switch.json").toPath();
+        Files.deleteIfExists(storePath);
+
+        InMemoryUserRegistry registry = new InMemoryUserRegistry();
+        BasicSessionConfig cfg = new BasicSessionConfig();
+        cfg.persistSessions = true;
+        cfg.trustedTunnelSsoEnabled = true;
+        cfg.trustedTunnelSharedSecret = "0123456789abcdef0123456789abcdef";
+        cfg.trustedTunnelAutoProvisionViewer = true;
+
+        ISecurityManager secMgr = (ISecurityManager) Proxy.newProxyInstance(
+            ISecurityManager.class.getClassLoader(),
+            new Class<?>[] {ISecurityManager.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getUserRegistry" -> registry;
+                case "getUserInfo" -> registry.get(args[0]);
+                case "isAccessControlEnabled" -> true;
+                default -> null;
+            });
+
+        BasicSessionAuthenticator auth = new BasicSessionAuthenticator(
+            cfg, null, secMgr, storePath, LoggerFactory.getLogger(BasicSessionAuthenticatorTest.class));
+
+        // 1. Authenticate Alice via trusted tunnel headers -> gets session cookie
+        ResponseCapture aliceResp = new ResponseCapture();
+        Authentication aliceAuth = auth.validateRequest(
+            createRequest("GET", "/sensorhub/api/systems", Map.of(), null, Map.of(
+                "X-Oscar-Tunnel-Secret", cfg.trustedTunnelSharedSecret,
+                "X-Authentik-Username", "alice",
+                "X-Authentik-Groups", "oscar-operators")),
+            aliceResp.proxy(), true);
+        assertTrue(aliceAuth instanceof Authentication.User);
+        assertEquals("alice", ((Authentication.User) aliceAuth).getUserIdentity().getUserPrincipal().getName());
+        assertFalse(aliceResp.setCookies.isEmpty());
+        String aliceCookieVal = aliceResp.setCookies.get(0).split(";", 2)[0].split("=", 2)[1];
+
+        // 2. Shared console switches to Bob while Alice's cookie is still sent -> Alice's session must be revoked and Bob authenticated
+        ResponseCapture bobResp = new ResponseCapture();
+        HttpServletRequest bobReq = (HttpServletRequest) Proxy.newProxyInstance(
+            HttpServletRequest.class.getClassLoader(),
+            new Class<?>[] {HttpServletRequest.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "getMethod" -> "GET";
+                case "getRequestURI" -> "/sensorhub/api/systems";
+                case "getContextPath" -> "";
+                case "getServletPath" -> "/sensorhub/api/systems";
+                case "getCookies" -> new Cookie[] {new Cookie(cfg.cookieName, aliceCookieVal)};
+                case "getHeader" -> switch (String.valueOf(a[0])) {
+                    case "X-Oscar-Tunnel-Secret" -> cfg.trustedTunnelSharedSecret;
+                    case "X-Authentik-Username" -> "bob";
+                    case "X-Authentik-Groups" -> "oscar-viewers";
+                    default -> null;
+                };
+                default -> null;
+            });
+        Authentication bobAuth = auth.validateRequest(bobReq, bobResp.proxy(), true);
+        assertTrue(bobAuth instanceof Authentication.User);
+        assertEquals("bob", ((Authentication.User) bobAuth).getUserIdentity().getUserPrincipal().getName());
+        assertEquals("Alice's previous session must be revoked",
+            null, auth.getIdentityStore().validateAndTouchSession(aliceCookieVal, 0L, 0L));
+    }
+
 
     private static BasicSessionAuthenticator createAuthenticator(Path storePath, InMemoryUserRegistry registry)
     {

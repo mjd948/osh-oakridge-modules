@@ -73,6 +73,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
 
     public static final String BUCKET = MobileEventLedger.BUCKET;
     static final int MAX_LIVE_BYTES = 512 * 1024;
+    static final int MAX_EVENT_JSON_BYTES = 64 * 1024;
     static final long MAX_PART_BYTES = 8L * 1024 * 1024;
     private static final int LOCK_STRIPES = 64;
     private static final int WEBID_QUEUE = 32;
@@ -161,6 +162,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
 
     @Override
     public void doPost(RequestContext ctx) throws IOException, SecurityException {
+        rejectCrossSiteBrowserPost(ctx.getRequest());
         BucketSecurity sec = ctx.getSecurityHandler();
         sec.checkPermission(sec.getBucketPermission(BUCKET).create);
         Route route = route(ctx);
@@ -181,6 +183,11 @@ public class MobileIngestHandler extends DefaultObjectHandler {
     @Override
     public void doPut(RequestContext ctx) throws IOException, SecurityException {
         throw ServiceErrors.unsupportedOperation("Phone uploads use POST");
+    }
+
+    @Override
+    public void doDelete(RequestContext ctx) throws IOException, SecurityException {
+        throw ServiceErrors.unsupportedOperation("Deleting phone uploads is not supported");
     }
 
     private void handleLive(RequestContext ctx, PhonePushSensor phone) throws IOException {
@@ -229,11 +236,20 @@ public class MobileIngestHandler extends DefaultObjectHandler {
         byte[] n42 = null;
         try (var parsed = MultipartRequestParser.parse(req, MAX_PART_BYTES, false)) {
             eventJson = parsed.formFields().get("event");
+            if (eventJson != null && eventJson.getBytes(StandardCharsets.UTF_8).length > MAX_EVENT_JSON_BYTES) {
+                sendError(ctx, 413, "The 'event' field may be at most " + (MAX_EVENT_JSON_BYTES / 1024) + " KiB");
+                return;
+            }
             for (var file : parsed.files()) {
                 String field = file.fieldName() != null ? file.fieldName() : "";
                 if ("event".equals(field) && eventJson == null) {
                     try (InputStream in = file.inputStream()) {
-                        eventJson = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                        byte[] eventBytes = readAtMost(in, MAX_EVENT_JSON_BYTES);
+                        if (eventBytes == null) {
+                            sendError(ctx, 413, "The 'event' field may be at most " + (MAX_EVENT_JSON_BYTES / 1024) + " KiB");
+                            return;
+                        }
+                        eventJson = new String(eventBytes, StandardCharsets.UTF_8);
                     }
                 } else if ("foreground".equals(field) && n42 == null) {
                     try (InputStream in = file.inputStream()) {
@@ -311,8 +327,10 @@ public class MobileIngestHandler extends DefaultObjectHandler {
                 entry.n42 = "none";
                 entry.webId = "off";
             } else if (entry.n42 == null || "failed".equals(entry.n42)) {
-                boolean webId = phone.getConfiguration().autoWebId || evt.webIdEnabled();
-                if (webId && queueWebId(phone, laneKey, evt, n42, entry.occupancyObsId, laneUid)) {
+                // External Web-ID transmission is strictly administrator-controlled on the lane
+                // (never overridden by an untrusted client payload on air-gapped or restricted sites).
+                boolean webId = phone.getConfiguration().autoWebId;
+                if (webId && queueWebId(phone, laneKey, evt, entry.occupancyObsId, laneUid)) {
                     entry.n42 = "queued";
                     entry.webId = "queued";
                 } else {
@@ -355,47 +373,73 @@ public class MobileIngestHandler extends DefaultObjectHandler {
             logger.warn("Phone lane {} has no n42Report output; spectrum of {} not attached", laneUid, eventId);
             return false;
         }
-        DataBlock before = output.getLatestRecord();
-        webIdAnalyzer.publishLocalN42Report(n42Context(eventId, n42, occupancyObsId, laneUid, null, false));
-        DataBlock after = output.getLatestRecord();
-        try {
-            return after != null && after != before && occupancyObsId.equals(after.getStringValue(2));
-        } catch (RuntimeException e) {
-            return false;
+        synchronized (output) {
+            DataBlock before = output.getLatestRecord();
+            webIdAnalyzer.publishLocalN42Report(n42Context(eventId, n42, occupancyObsId, laneUid, null, false));
+            DataBlock after = output.getLatestRecord();
+            try {
+                return after != null && after != before && occupancyObsId.equals(after.getStringValue(2));
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
     }
 
-    /** Web-ID runs off the request thread; {@code processWebIdRequest} also publishes the N42. */
-    private boolean queueWebId(PhonePushSensor phone, String laneKey, PhoneEvent evt, byte[] n42,
+    /**
+     * Web-ID runs off the request thread; {@code processWebIdRequest} also publishes the N42.
+     * Raw N42 bytes are read back from the ledger on the worker thread so queued jobs never pin
+     * multi-MiB arrays in heap during a Web-ID outage.
+     */
+    private boolean queueWebId(PhonePushSensor phone, String laneKey, PhoneEvent evt,
                                String occupancyObsId, String laneUid) {
         String drf = phone.getConfiguration().webIdDrf;
         if (drf == null || drf.isBlank())
             drf = evt.webIdDrf();
-        WebIdRequestContext webIdCtx = n42Context(evt.eventId(), n42, occupancyObsId, laneUid, drf, true);
+        final String effectiveDrf = drf;
+        final String eventId = evt.eventId();
         try {
-            webIdExecutor.execute(() -> runWebId(laneKey, evt.eventId(), webIdCtx));
+            webIdExecutor.execute(() -> runWebId(phone, laneKey, eventId, occupancyObsId, laneUid, effectiveDrf));
             return true;
         } catch (RejectedExecutionException e) {
-            logger.warn("Web-ID queue full; spectrum of phone event {} attached without identification", evt.eventId());
+            logger.warn("Web-ID queue full; spectrum of phone event {} attached without identification", eventId);
             return false;
         }
     }
 
-    private void runWebId(String laneKey, String eventId, WebIdRequestContext webIdCtx) {
+    private void runWebId(PhonePushSensor phone, String laneKey, String eventId,
+                          String occupancyObsId, String laneUid, String drf) {
         String result;
         String error = null;
-        try {
-            var analysis = webIdAnalyzer.processWebIdRequest(webIdCtx);
-            if (analysis != null && !analysis.hasError()) {
-                result = "done";
-            } else {
-                result = "failed";
-                error = analysis != null ? analysis.getErrorMessage() : "Web-ID unavailable";
-            }
-        } catch (RuntimeException e) {
-            logger.error("Web-ID of phone event {} failed", eventId, e);
+        boolean attached = false;
+        byte[] n42 = ledger.getN42(laneKey, eventId).orElse(null);
+        if (n42 == null) {
             result = "failed";
-            error = e.getMessage();
+            error = "Stored N42 file unavailable";
+        } else {
+            WebIdRequestContext webIdCtx = n42Context(eventId, n42, occupancyObsId, laneUid, drf, true);
+            N42Output<?> output = laneN42Output(phone);
+            DataBlock before = output != null ? output.getLatestRecord() : null;
+            try {
+                var analysis = webIdAnalyzer.processWebIdRequest(webIdCtx);
+                if (analysis != null && !analysis.hasError()) {
+                    result = "done";
+                } else {
+                    result = "failed";
+                    error = analysis != null ? analysis.getErrorMessage() : "Web-ID unavailable";
+                }
+            } catch (RuntimeException e) {
+                logger.error("Web-ID of phone event {} failed", eventId, e);
+                result = "failed";
+                error = e.getMessage();
+            }
+            if (output != null) {
+                try {
+                    DataBlock after = output.getLatestRecord();
+                    attached = after != null && after != before && occupancyObsId.equals(after.getStringValue(2));
+                } catch (RuntimeException ignored) {
+                    attached = false;
+                }
+            }
         }
         synchronized (lockFor(laneKey, eventId)) {
             var entry = ledger.get(laneKey, eventId).orElse(null);
@@ -403,7 +447,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
                 return;
             entry.webId = result;
             entry.webIdError = error;
-            entry.n42 = "attached";
+            entry.n42 = attached ? "attached" : "failed";
             entry.updatedAt = Instant.now().toString();
             try {
                 ledger.put(entry);
@@ -448,11 +492,40 @@ public class MobileIngestHandler extends DefaultObjectHandler {
         return new Route(laneKey, action, eventId);
     }
 
+    /**
+     * Defense-in-depth against browser CSRF if a site ever relaxes cookie SameSite policy.
+     * Native clients (OSCAR-MIKE Android app, phone_mock.py) send neither Sec-Fetch-Site nor
+     * Origin and pass straight through.
+     */
+    private static void rejectCrossSiteBrowserPost(HttpServletRequest req) throws IOException {
+        if (req == null)
+            return;
+        String fetchSite = req.getHeader("Sec-Fetch-Site");
+        if (fetchSite != null && "cross-site".equalsIgnoreCase(fetchSite.trim()))
+            throw ServiceErrors.forbidden("Cross-site browser requests are not allowed");
+        String origin = req.getHeader("Origin");
+        if (origin != null && !origin.isBlank()) {
+            String host = req.getHeader("Host");
+            if (host == null || host.isBlank()) {
+                host = req.getServerName()
+                        + ((req.getServerPort() > 0 && req.getServerPort() != 80 && req.getServerPort() != 443)
+                                ? ":" + req.getServerPort() : "");
+            }
+            String proto = req.getHeader("X-Forwarded-Proto");
+            String scheme = (proto != null && !proto.isBlank()) ? proto.split(",")[0].trim() : req.getScheme();
+            String expected = scheme + "://" + host.trim();
+            if (!expected.equalsIgnoreCase(origin.trim()))
+                throw ServiceErrors.forbidden("Cross-origin browser requests are not allowed");
+        }
+    }
+
     private PhonePushSensor authorizedPhone(RequestContext ctx, String laneKey) throws IOException {
         PhonePushSensor phone = findPhone(laneKey);
         if (phone == null)
             throw ServiceErrors.notFound("phone lane " + laneKey);
         String user = ctx.getRequest().getRemoteUser();
+        if (user != null && user.startsWith("svc-fed-"))
+            throw ServiceErrors.forbidden("Federation service accounts cannot post to phone lane " + laneKey);
         if (!phone.allowsUser(user))
             throw ServiceErrors.forbidden("phone lane " + laneKey);
         return phone;

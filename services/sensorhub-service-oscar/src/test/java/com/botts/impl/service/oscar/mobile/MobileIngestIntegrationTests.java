@@ -334,6 +334,44 @@ public class MobileIngestIntegrationTests {
         assertEquals(200, send(OTHER_USER, "GET", "/mobile/spare-phone", null, null).statusCode());
     }
 
+    @Test
+    public void hardenedBoundsRejectDeleteClientWebIdOverrideOversizedAndNestedEventAndCrossSitePost() throws Exception {
+        // DELETE on mobile bucket uploads must be rejected (405) even for admin
+        HttpResponse<String> del = client.send(HttpRequest.newBuilder(URI.create(bucketsUrl + "/mobile/mike-phone/events/foo.json"))
+                .header("Authorization", basic("admin"))
+                .DELETE().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(405, del.statusCode());
+
+        // Client webId.enabled=true must NOT override lane autoWebId=false
+        String eventId = "20261126T160000Z-0c01";
+        String clientWebIdJson = eventJson(eventId, "612.0").replace("\"enabled\":false", "\"enabled\":true");
+        HttpResponse<String> reply = postEvent(PHONE_USER, "mike-phone", clientWebIdJson, eventId, fixture());
+        assertEquals(reply.body(), 201, reply.statusCode());
+        assertEquals("off", json(reply).get("webId").getAsString());
+        assertEquals("attached", json(reply).get("n42").getAsString());
+
+        // Oversized event JSON (> 64 KiB) rejected with 413
+        String bigPad = "x".repeat(70 * 1024);
+        String bigJson = "{\"v\":1,\"eventId\":\"20261126T160500Z-0c02\",\"startTime\":\"2026-11-26T16:05:00Z\",\"endTime\":\"2026-11-26T16:05:10Z\",\"alarmKind\":\"GAMMA\",\"pad\":\"" + bigPad + "\"}";
+        HttpResponse<String> tooBig = postEvent(PHONE_USER, "mike-phone", bigJson, null, null);
+        assertEquals(413, tooBig.statusCode());
+
+        // Deeply nested event JSON (> 16 levels) rejected with 400
+        String nested = "{\"a\":".repeat(20) + "1" + "}".repeat(20);
+        String deepJson = "{\"v\":1,\"eventId\":\"20261126T160600Z-0c03\",\"startTime\":\"2026-11-26T16:06:00Z\",\"endTime\":\"2026-11-26T16:06:10Z\",\"alarmKind\":\"GAMMA\",\"extra\":" + nested + "}";
+        HttpResponse<String> tooDeep = postEvent(PHONE_USER, "mike-phone", deepJson, null, null);
+        assertEquals(400, tooDeep.statusCode());
+
+        // Cross-site browser POST rejected with 403
+        byte[] live = liveBody(Instant.now().minusSeconds(1)).getBytes(StandardCharsets.UTF_8);
+        HttpResponse<String> crossSite = client.send(HttpRequest.newBuilder(URI.create(bucketsUrl + "/mobile/mike-phone/live"))
+                .header("Authorization", basic(PHONE_USER))
+                .header("Content-Type", "application/json")
+                .header("Sec-Fetch-Site", "cross-site")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(live)).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, crossSite.statusCode());
+    }
+
     // ----------------------------------------------------------------- helpers
 
     private MobileDetectorSystem startPhoneLane(String uniqueId, String name, String allowedUser, boolean autoWebId) throws Exception {

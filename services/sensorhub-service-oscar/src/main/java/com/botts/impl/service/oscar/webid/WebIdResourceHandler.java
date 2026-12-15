@@ -5,6 +5,7 @@ import com.botts.impl.service.bucket.handler.DefaultObjectHandler;
 import com.botts.impl.service.bucket.util.InvalidRequestException;
 import com.botts.impl.service.bucket.util.MultipartRequestParser;
 import com.botts.impl.service.bucket.util.RequestContext;
+import com.botts.impl.service.bucket.util.ServiceErrors;
 import com.botts.impl.service.bucket.util.UploadPolicy;
 import com.google.gson.JsonArray;
 import org.sensorhub.api.ISensorHub;
@@ -19,7 +20,9 @@ import org.slf4j.LoggerFactory;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,6 +34,7 @@ import java.util.regex.Pattern;
 public class WebIdResourceHandler extends DefaultObjectHandler {
 
     private static final Logger logger = LoggerFactory.getLogger(WebIdResourceHandler.class);
+    static final int MAX_SPECTROSCOPY_UPLOAD_BYTES = 32 * 1024 * 1024;
     private static final Pattern SPECTROSCOPIC_OBJECT_PATTERN =
             Pattern.compile("(?i).*\\.(n42|spe|spc|chn|pcf|cnf|tka|mca|xml)");
 
@@ -243,7 +247,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         return metadata;
     }
 
-    private ParsedUpload parseUpload(RequestContext ctx) throws InvalidRequestException {
+    private ParsedUpload parseUpload(RequestContext ctx) throws IOException {
         var webIdRequestBuilder = WebIdRequestContext.builder();
         boolean isMultipartRequest = ctx.isMultipartRequest();
         String bucketName = ctx.getBucketName();
@@ -259,6 +263,16 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 .directory("")
                 .synthesizeBackground(Boolean.parseBoolean(ctx.getRequest().getParameter("synthesizeBackground")));
 
+        long declaredLen = -1L;
+        try {
+            declaredLen = ctx.getRequest().getContentLengthLong();
+        } catch (RuntimeException ignored) {
+        }
+        if (declaredLen > MAX_SPECTROSCOPY_UPLOAD_BYTES) {
+            throw ServiceErrors.payloadTooLarge(
+                    "Spectroscopy upload exceeds maximum allowed size of 32 MiB");
+        }
+
         String fgContentType = null;
         String bgContentType = null;
         boolean hasForeground = false;
@@ -266,7 +280,8 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         List<ExtraAttachment> extras = new ArrayList<>();
 
         if (isMultipartRequest) {
-            try (var parseResult = MultipartRequestParser.parse(ctx.getRequest(), UploadPolicy.DEFAULT_MAX_FILE_SIZE_BYTES)) {
+            int remainingBytes = MAX_SPECTROSCOPY_UPLOAD_BYTES;
+            try (var parseResult = MultipartRequestParser.parse(ctx.getRequest(), MAX_SPECTROSCOPY_UPLOAD_BYTES)) {
                 for (var file : parseResult.files()) {
                     String fileName = file.fileName();
                     if ((fileName == null || fileName.isBlank()) && ctx.hasObjectKey() && !hasForeground) {
@@ -275,8 +290,9 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                     String fieldName = file.fieldName() != null ? file.fieldName() : "";
                     byte[] bytes;
                     try (var fileStream = file.inputStream()) {
-                        bytes = fileStream.readAllBytes();
+                        bytes = readBoundedUploadBytes(fileStream, remainingBytes);
                     }
+                    remainingBytes -= bytes.length;
 
                     if ("background".equalsIgnoreCase(fieldName) && !hasBackground) {
                         webIdRequestBuilder.backgroundFile(fileName, bytes);
@@ -296,19 +312,42 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 throw e;
             } catch (IOException e) {
                 logger.error("Unable to parse multipart data", e);
+                throw e;
             }
         } else {
             try (var contextInputStream = ctx.getRequest().getInputStream()) {
                 String foregroundFileName = ctx.hasObjectKey() ? ctx.getObjectKey() : "";
-                byte[] foregroundData = contextInputStream.readAllBytes();
+                byte[] foregroundData = readBoundedUploadBytes(contextInputStream, MAX_SPECTROSCOPY_UPLOAD_BYTES);
                 webIdRequestBuilder.foregroundFile(foregroundFileName, foregroundData);
                 fgContentType = ctx.getRequest().getContentType();
+            } catch (InvalidRequestException e) {
+                throw e;
             } catch (IOException e) {
                 logger.error("Unable to retrieve request context input stream", e);
+                throw e;
             }
         }
 
         return new ParsedUpload(webIdRequestBuilder.build(), fgContentType, bgContentType, extras);
+    }
+
+    public static byte[] readBoundedUploadBytes(InputStream in, int maxBytes) throws IOException {
+        if (in == null) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(Math.max(maxBytes, 0), 8192));
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            if (n > maxBytes - total) {
+                throw ServiceErrors.payloadTooLarge(
+                        "Spectroscopy upload exceeds maximum allowed size of 32 MiB");
+            }
+            out.write(buf, 0, n);
+            total += n;
+        }
+        return out.toByteArray();
     }
 
     @Override

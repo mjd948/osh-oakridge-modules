@@ -10,7 +10,9 @@ import com.google.gson.GsonBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.util.Locale;
 
@@ -126,10 +128,37 @@ public final class SiteReferenceCli {
 
             if (outputPath != null) {
                 Path abs = outputPath.toAbsolutePath().normalize();
-                if (abs.getParent() != null) {
-                    Files.createDirectories(abs.getParent());
+                if (Files.isSymbolicLink(abs)) {
+                    System.err.println("Refusing to write site reference to symbolic link: " + abs);
+                    return 2;
                 }
-                Files.writeString(abs, rendered, StandardCharsets.UTF_8);
+                if (Files.exists(abs, LinkOption.NOFOLLOW_LINKS)
+                        && !Files.isRegularFile(abs, LinkOption.NOFOLLOW_LINKS)) {
+                    System.err.println("Refusing to write site reference to non-regular file: " + abs);
+                    return 2;
+                }
+                Path parent = abs.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Path realParent = parent != null ? parent.toRealPath() : Path.of(".").toRealPath();
+                Path target = realParent.resolve(abs.getFileName());
+                if (Files.isSymbolicLink(target)) {
+                    System.err.println("Refusing to write site reference to symbolic link: " + abs);
+                    return 2;
+                }
+                Path tmp = Files.createTempFile(realParent, ".oscar-siteref-", ".tmp");
+                try {
+                    Files.writeString(tmp, rendered, StandardCharsets.UTF_8);
+                    try {
+                        Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (Exception writeEx) {
+                    Files.deleteIfExists(tmp);
+                    throw writeEx;
+                }
             } else {
                 System.out.print(rendered);
             }

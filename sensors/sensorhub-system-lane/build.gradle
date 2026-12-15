@@ -4,7 +4,7 @@ version = '2.1.0'
 
 dependencies {
     implementation 'org.sensorhub:sensorhub-core:' + oshCoreVersion
-    implementation 'org.sensorhub:sensorhub-datastore-h2:' + oshCoreVersion
+    testImplementation 'org.sensorhub:sensorhub-datastore-h2:' + oshCoreVersion
     implementation project(':sensorhub-utils-rad')
     implementation project(':sensorhub-driver-aspect')
     implementation project(':sensorhub-driver-rapiscan')

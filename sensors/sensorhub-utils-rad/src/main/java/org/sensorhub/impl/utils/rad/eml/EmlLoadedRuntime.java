@@ -1119,28 +1119,25 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             verifyJarExtensionPolicy(List.of(stagedFile), fileName, sha256Hex(stagedFile));
             return;
         }
-        if (lower.endsWith(".zip")) {
-            String zipSha = sha256Hex(stagedFile);
+        if (lower.endsWith(".zip") || lower.endsWith(".tar")
+                || lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
+            String archiveSha = sha256Hex(stagedFile);
             boolean containsExecutableBytecode = false;
-            try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(stagedFile.toFile(), StandardCharsets.UTF_8)) {
-                var entries = zf.entries();
-                while (entries.hasMoreElements()) {
-                    var entry = entries.nextElement();
-                    validateSafeArchiveEntryName(entry.getName(), fileName);
-                    String entryLower = entry.getName().toLowerCase(Locale.ROOT);
-                    if (!entry.isDirectory() && (entryLower.endsWith(".jar") || entryLower.endsWith(".class"))) {
-                        containsExecutableBytecode = true;
-                    }
+            for (String entryName : EmlArchiveExtractor.listArchiveEntryNames(stagedFile, fileName)) {
+                validateSafeArchiveEntryName(entryName, fileName);
+                String entryLower = entryName.toLowerCase(Locale.ROOT);
+                if (entryLower.endsWith(".jar") || entryLower.endsWith(".class")) {
+                    containsExecutableBytecode = true;
                 }
             }
             if (!containsExecutableBytecode) {
                 return;
             }
             Set<String> allowedDigests = configuredAllowedExtensionSha256();
-            boolean allowlisted = allowedDigests.contains(zipSha);
+            boolean allowlisted = allowedDigests.contains(archiveSha);
             if (!allowedDigests.isEmpty() && !allowlisted) {
                 throw new SecurityException("Runtime extension archive '" + fileName
-                        + "' containing JVM bytecode (sha256=" + zipSha
+                        + "' containing JVM bytecode (sha256=" + archiveSha
                         + ") is not in " + ENV_ALLOWED_EXTENSION_SHA256 + " allowlist.");
             }
             if (isUnsignedJarExtensionsDisabled() && !allowlisted) {
@@ -1148,8 +1145,8 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                         + "' containing JVM bytecode is rejected because "
                         + ENV_DISABLE_UNSIGNED_JARS + "=true.");
             }
-            logger.warn("[SECURITY AUDIT] Accepting runtime extension archive '{}' containing JVM bytecode (sha256={}).",
-                    fileName, zipSha);
+            logger.warn("Accepting runtime extension archive '{}' containing JVM bytecode (sha256={}).",
+                    fileName, archiveSha);
         }
     }
 

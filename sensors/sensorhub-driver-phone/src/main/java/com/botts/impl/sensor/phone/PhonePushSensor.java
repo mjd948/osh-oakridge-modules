@@ -147,6 +147,11 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         }
         connectionStatusOutput.publish(false, clock.getAsLong());
 
+        ScheduledExecutorService prev = watchdog;
+        watchdog = null;
+        if (prev != null)
+            prev.shutdownNow();
+
         String laneKey = laneKey();
         watchdog = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread t = new Thread(task, "phone-watchdog-" + laneKey);
@@ -215,7 +220,7 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
                     dropped++;
                     continue;
                 }
-                publishSample(s, t);
+                publishSample(s, t, horizon);
                 lastAcceptedMillis = t;
                 accepted++;
             }
@@ -223,15 +228,18 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         }
     }
 
-    private void publishSample(PhoneLiveBatch.Sample s, long t) {
+    private void publishSample(PhoneLiveBatch.Sample s, long t, long horizon) {
         if (s.gammaCps() != null)
             gammaOutput.publish(s);
         if (s.neutronCps() != null)
             neutronOutput.publish(s);
         var fix = s.fix();
-        if (fix != null && fix.time().toEpochMilli() > lastFixMillis) {
-            locationOutput.publish(fix);
-            lastFixMillis = fix.time().toEpochMilli();
+        if (fix != null) {
+            long fixMs = fix.time().toEpochMilli();
+            if (fixMs > lastFixMillis && fixMs <= horizon && fixMs >= t - 86_400_000L) {
+                locationOutput.publish(fix);
+                lastFixMillis = fixMs;
+            }
         }
         if (s.alarmActive() && !alarming)
             alarmStartMillis = t;
@@ -326,7 +334,8 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
                 .occupancyCount(count)
                 .startTime(evt.startEpochSeconds())
                 .endTime(evt.endEpochSeconds())
-                .neutronBackground(evt.neutronBackgroundCps() != null ? evt.neutronBackgroundCps() : 0.0)
+                .neutronBackground(evt.neutronBackgroundCps() != null && evt.neutronBackgroundCps() > 0.0
+                        ? evt.neutronBackgroundCps() : 0.0)
                 // one of the two must be set, or the event never reaches the alarm table
                 .gammaAlarm(evt.gammaAlarm())
                 .neutronAlarm(evt.neutronAlarm())

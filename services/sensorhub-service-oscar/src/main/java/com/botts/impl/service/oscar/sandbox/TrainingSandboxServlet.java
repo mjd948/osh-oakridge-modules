@@ -5,6 +5,7 @@
 package com.botts.impl.service.oscar.sandbox;
 
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -135,6 +136,18 @@ public final class TrainingSandboxServlet extends HttpServlet {
                 }
                 JsonObject result = manager.getHostControlBridge().submitAction(body, username, isAdmin);
                 result.addProperty("canStopOrReset", isAdmin);
+                String clientIp = req.getHeader("X-Forwarded-For");
+                if (clientIp == null || clientIp.isBlank()) {
+                    clientIp = req.getRemoteAddr();
+                } else if (clientIp.contains(",")) {
+                    clientIp = clientIp.substring(0, clientIp.indexOf(',')).trim();
+                }
+                String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
+                OscarSettingsAuditLog.defaultLog().recordSimple(
+                        username, authMode, clientIp, "sandbox", "host_" + action, "TrainingSandbox",
+                        "oscar-sandbox", "Training Sandbox (:8444)", HttpServletResponse.SC_OK,
+                        "Training Sandbox host action '" + action + "'"
+                );
                 sendJson(resp, HttpServletResponse.SC_OK, result);
             } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
                 sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());

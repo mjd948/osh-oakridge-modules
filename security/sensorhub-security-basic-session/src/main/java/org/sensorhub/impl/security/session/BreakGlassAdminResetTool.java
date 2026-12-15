@@ -216,6 +216,18 @@ public final class BreakGlassAdminResetTool {
         String nowIso = Instant.now().toString();
         String reqId = UUID.randomUUID().toString();
         appendAuditRecord(moduleData.resolve(AUDIT_LOG_FILENAME), reqId, username, hostActor, revoked, "offline", nowIso);
+        new OscarSettingsAuditLog(moduleData.resolve(OscarSettingsAuditLog.AUDIT_FILENAME)).recordSimple(
+                hostActor != null && !hostActor.isBlank() ? hostActor : "break-glass-cli",
+                "cli-break-glass",
+                "localhost",
+                "security",
+                "break_glass_password_reset",
+                "UserAccount",
+                username,
+                username,
+                200,
+                "Offline break-glass password reset for " + username + " (revokedSessions=" + revoked + ")"
+        );
         return new ResetReceipt(reqId, username, revoked, "offline", nowIso);
     }
 

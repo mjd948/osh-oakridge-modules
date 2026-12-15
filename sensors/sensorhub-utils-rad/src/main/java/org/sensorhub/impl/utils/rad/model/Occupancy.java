@@ -13,6 +13,9 @@ import java.util.OptionalInt;
 
 public class Occupancy {
 
+    public static final int MAX_ADJUDICATED_IDS = 1_000;
+    private static final int MAX_DESERIALIZED_ARRAY_ELEMENTS = 10_000;
+
     private double samplingTime;
     private int occupancyCount;
     private double startTime;
@@ -158,7 +161,27 @@ public class Occupancy {
     }
 
     public void addAdjudicatedId(String adjudicatedId) {
-        mutableAdjudicatedIds().add(adjudicatedId);
+        if (adjudicatedId == null || adjudicatedId.isBlank()) {
+            return;
+        }
+        List<String> ids = mutableAdjudicatedIds();
+        if (ids.contains(adjudicatedId)) {
+            return;
+        }
+        while (ids.size() >= MAX_ADJUDICATED_IDS) {
+            int evictIdx = -1;
+            for (int i = 0; i < ids.size(); i++) {
+                if (!Adjudication.isSyntheticMarker(ids.get(i))) {
+                    evictIdx = i;
+                    break;
+                }
+            }
+            if (evictIdx < 0) {
+                evictIdx = 0;
+            }
+            ids.remove(evictIdx);
+        }
+        ids.add(adjudicatedId);
     }
 
     public boolean hasAdjudicationCodeMarker() {
@@ -285,22 +308,33 @@ public class Occupancy {
         var maxGammaCount = dataBlock.getIntValue(index++);
         var maxNeutronCount = dataBlock.getIntValue(index++);
         var cmdIdsCount = dataBlock.getIntValue(index++);
+        if (cmdIdsCount < 0 || cmdIdsCount > MAX_DESERIALIZED_ARRAY_ELEMENTS) {
+            throw new IllegalArgumentException("adjudicatedIds count out of bounds: " + cmdIdsCount);
+        }
 
-        List<String> cmdIds = new ArrayList<>();
+        List<String> cmdIds = new ArrayList<>(Math.min(cmdIdsCount, 64));
         for (int i = 0; i < cmdIdsCount; i++)
             cmdIds.add(dataBlock.getStringValue(index++));
 
         var videoPathCount = dataBlock.getIntValue(index++);
+        if (videoPathCount < 0 || videoPathCount > MAX_DESERIALIZED_ARRAY_ELEMENTS) {
+            throw new IllegalArgumentException("videoPaths count out of bounds: " + videoPathCount);
+        }
 
-        List<String> videoPaths = new ArrayList<>();
+        List<String> videoPaths = new ArrayList<>(Math.min(videoPathCount, 16));
         for (int i = 0; i < videoPathCount; i++)
             videoPaths.add(dataBlock.getStringValue(index++));
 
         List<String> webIdObsIds = new ArrayList<>();
         try {
             var webIdObsIdsCount = dataBlock.getIntValue(index++);
+            if (webIdObsIdsCount < 0 || webIdObsIdsCount > MAX_DESERIALIZED_ARRAY_ELEMENTS) {
+                throw new IllegalArgumentException("webIdObsIds count out of bounds: " + webIdObsIdsCount);
+            }
             for (int i = 0; i < webIdObsIdsCount; i++)
                 webIdObsIds.add(dataBlock.getStringValue(index++));
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception ignored) {
             // backwards compatibility: old observations may not have webIdObsIds fields
         }

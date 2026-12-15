@@ -21,6 +21,7 @@ import org.vast.util.TimeExtent;
 
 import java.time.Instant;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -76,6 +77,18 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
 
     private static final int OBSERVATION_LOCK_STRIPES = 64;
     private static final Object[] OBSERVATION_LOCKS = createObservationLocks();
+    private static final int MAX_TRACKED_OBSERVATION_TIMESTAMPS = 100_000;
+    private static final Map<BigId, Instant> LAST_ADJUDICATION_TIME_BY_OBS =
+            Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<BigId, Instant> eldest) {
+                    return size() > MAX_TRACKED_OBSERVATION_TIMESTAMPS;
+                }
+            });
+    static final String GENERIC_OBSERVATION_ERROR =
+            "Unable to adjudicate the specified occupancy observation.";
+    static final String GENERIC_COMMAND_FAILURE_ERROR =
+            "Failed to process adjudication command.";
     private static final ExecutorService ADJUDICATION_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
     private static final DataComponent SHARED_RESULT_STRUCTURE = createResultStructure();
@@ -376,9 +389,16 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
 
             // Validate obs ID is valid
             IdEncoder obsIdEncoder = hub.getIdEncoders().getObsIdEncoder();
-            BigId decodedObsId = obsIdEncoder.decodeID(occupancyObsId);
+            BigId decodedObsId;
+            try {
+                decodedObsId = obsIdEncoder.decodeID(occupancyObsId);
+            } catch (Exception e) {
+                log.debug("Failed to decode occupancy observation ID '{}': {}", occupancyObsId, e.getMessage());
+                return CommandStatus.failed(command.getID(), GENERIC_OBSERVATION_ERROR);
+            }
             if (decodedObsId == null) {
-                return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is invalid.");
+                log.debug("Occupancy observation ID '{}' decoded to null", occupancyObsId);
+                return CommandStatus.failed(command.getID(), GENERIC_OBSERVATION_ERROR);
             }
 
             if (adj.getSecondaryInspectionStatus() == null) {
@@ -391,6 +411,8 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
             }
 
             AdjudicationAuditEvent auditEvent;
+            // Use server receipt timestamp rather than client-supplied issueTime for recency ordering.
+            Instant commandRecencyTime = effectiveStart;
 
             // Append this immutable adjudication command ID to the occupancy's adjudication list.
             // Lock per observation stripe so distinct alarms adjudicate concurrently (enabling
@@ -399,18 +421,21 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
             synchronized (observationLockFor(decodedObsId)) {
                 var obs = readObsStore.get(decodedObsId);
                 if (obs == null) {
-                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID was not found in the database.");
+                    log.debug("Occupancy observation {} not found in observation store", decodedObsId);
+                    return CommandStatus.failed(command.getID(), GENERIC_OBSERVATION_ERROR);
                 }
 
                 var ds = readObsStore.getDataStreams().get(new DataStreamKey(obs.getDataStreamID()));
                 if (ds == null) {
-                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+                    log.debug("Observation {} datastream {} not found", decodedObsId, obs.getDataStreamID());
+                    return CommandStatus.failed(command.getID(), GENERIC_OBSERVATION_ERROR);
                 }
 
                 var dsDef = ds.getRecordStructure().getDefinition();
                 var expectedDef = RADHelper.getRadUri("Occupancy");
                 if (!Objects.equals(expectedDef, dsDef)) {
-                    return CommandStatus.failed(command.getID(), "The provided occupancy observation ID is not part of an RPM");
+                    log.debug("Observation {} datastream definition {} is not an Occupancy stream", decodedObsId, dsDef);
+                    return CommandStatus.failed(command.getID(), GENERIC_OBSERVATION_ERROR);
                 }
 
                 var commandId = hub.getIdEncoders().getCommandIdEncoder().encodeID(command.getID());
@@ -436,11 +461,24 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                 Instant occupancyEndTime = epochSecondsToInstant(occupancy.getEndTime(), fallbackOccTime);
                 boolean hasGammaAlarm = occupancy.hasGammaAlarm();
                 boolean hasNeutronAlarm = occupancy.hasNeutronAlarm();
+                if (hasNeutronAlarm && (adj.getAdjudicationCode() == Adjudication.EML_NON_THREAT_CODE
+                        || adj.getAdjudicationCode() == Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE)) {
+                    return CommandStatus.failed(command.getID(),
+                            "Neutron alarms cannot be auto-adjudicated with gamma-only or EML non-threat codes.");
+                }
 
                 if (!occupancy.getAdjudicatedIds().contains(commandId)) {
                     occupancy.addAdjudicatedId(commandId);
                 }
-                occupancy.recordAdjudicationCode(adj.getAdjudicationCode());
+                Instant lastRecordedTime = LAST_ADJUDICATION_TIME_BY_OBS.get(decodedObsId);
+                if (lastRecordedTime == null || !commandRecencyTime.isBefore(lastRecordedTime)) {
+                    occupancy.recordAdjudicationCode(adj.getAdjudicationCode());
+                    LAST_ADJUDICATION_TIME_BY_OBS.put(decodedObsId, commandRecencyTime);
+                } else {
+                    log.debug(
+                            "Preserving newer adjudication disposition on observation {} (incoming issueTime={} < latest={})",
+                            decodedObsId, commandRecencyTime, lastRecordedTime);
+                }
                 DataBlock newOccupancyResult = OccupancyExtended.writeOccupancy(occupancyRecord, occupancy);
                 obs.getResult().setUnderlyingObject(newOccupancyResult.getUnderlyingObject());
                 obs.getResult().updateAtomCount();
@@ -494,7 +532,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                     .build();
         } catch (Exception e) {
             log.error("Adjudication command failed", e);
-            return CommandStatus.failed(command.getID(), "Failed to accept command: " + e.getMessage());
+            return CommandStatus.failed(command.getID(), GENERIC_COMMAND_FAILURE_ERROR);
         }
     }
 
@@ -553,7 +591,11 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         dataBlock.setStringValue(index++, adjudication.getFeedback());
         dataBlock.setIntValue(index++, adjudication.getAdjudicationCode());
 
-        int isotopeCount = adjudication.getIsotopes().size();
+        List<String> isotopes = adjudication.getIsotopes() != null ? adjudication.getIsotopes() : List.of();
+        int isotopeCount = isotopes.size();
+        if (isotopeCount > Adjudication.MAX_ISOTOPES) {
+            throw new IllegalArgumentException("Isotope count exceeds maximum allowed (" + Adjudication.MAX_ISOTOPES + ")");
+        }
         dataBlock.setIntValue(index++, isotopeCount);
 
         var isotopesArray = ((DataArrayImpl) resultCopy.getComponent("isotopes"));
@@ -561,11 +603,15 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         dataBlock.updateAtomCount();
 
         for (int i = 0; i < isotopeCount; i++)
-            dataBlock.setStringValue(index++, adjudication.getIsotopes().get(i));
+            dataBlock.setStringValue(index++, isotopes.get(i));
 
         dataBlock.setStringValue(index++, adjudication.getSecondaryInspectionStatus().toString());
 
-        int filePathCount = adjudication.getFilePaths().size();
+        List<String> filePaths = adjudication.getFilePaths() != null ? adjudication.getFilePaths() : List.of();
+        int filePathCount = filePaths.size();
+        if (filePathCount > Adjudication.MAX_FILE_PATHS) {
+            throw new IllegalArgumentException("File path count exceeds maximum allowed (" + Adjudication.MAX_FILE_PATHS + ")");
+        }
         dataBlock.setIntValue(index++, filePathCount);
 
         var filePathsArray = ((DataArrayImpl) resultCopy.getComponent("filePaths"));
@@ -573,7 +619,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
         dataBlock.updateAtomCount();
 
         for (int i = 0; i < filePathCount; i++)
-            dataBlock.setStringValue(index++, adjudication.getFilePaths().get(i));
+            dataBlock.setStringValue(index++, filePaths.get(i));
 
         dataBlock.setStringValue(index++, adjudication.getOccupancyObsId());
         dataBlock.setStringValue(index, adjudication.getVehicleId());

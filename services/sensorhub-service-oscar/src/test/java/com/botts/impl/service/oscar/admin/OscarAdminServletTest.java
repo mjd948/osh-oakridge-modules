@@ -28,6 +28,7 @@ import org.sensorhub.api.security.IUserInfo;
 import org.sensorhub.impl.module.AbstractModule;
 import org.sensorhub.impl.module.ModuleRegistry;
 import org.sensorhub.impl.security.BasicSecurityRealmConfig;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -329,12 +330,30 @@ public class OscarAdminServletTest {
                     new SiteReferenceCollector.CollectorPaths(
                             dir, dir, dir, dir.resolve("h.json"), dir.resolve("u.json"),
                             dir.resolve("c.pem"), dir.resolve("uff.json")));
-            this.servlet = new OscarAdminServlet(hub, new AdminModuleService(hub, LOG), collector, LOG);
+            OscarSettingsAuditLog auditLog = new OscarSettingsAuditLog(
+                    dir.resolve(".moduledata").resolve(OscarSettingsAuditLog.AUDIT_FILENAME),
+                    64 * 1024L, 4, FIXED_CLOCK);
+            this.servlet = new OscarAdminServlet(hub, new AdminModuleService(hub, LOG), collector, auditLog, LOG, FIXED_CLOCK);
+            this.auditLog = auditLog;
         }
+
+        final OscarSettingsAuditLog auditLog;
 
         MockResponse get(String path, String user, Map<String, String> query) throws IOException {
             MockResponse resp = new MockResponse();
             servlet.doGet(mockRequest("GET", path, user, query, Map.of(), null), resp.asServletResponse());
+            return resp;
+        }
+
+        MockResponse post(String path, String user, Map<String, String> headers, byte[] body) throws IOException {
+            MockResponse resp = new MockResponse();
+            servlet.doPost(mockRequest("POST", path, user, Map.of(), headers, body), resp.asServletResponse());
+            return resp;
+        }
+
+        MockResponse put(String path, String user, Map<String, String> headers, byte[] body) throws IOException {
+            MockResponse resp = new MockResponse();
+            servlet.doPut(mockRequest("PUT", path, user, Map.of(), headers, body), resp.asServletResponse());
             return resp;
         }
 
@@ -343,6 +362,32 @@ public class OscarAdminServletTest {
             servlet.doDelete(mockRequest("DELETE", path, user, Map.of(), headers, null), resp.asServletResponse());
             return resp;
         }
+    }
+
+    @Test
+    public void auditLogEndpointIsAdminReadOnlyAndAppendOnly() throws Exception {
+        TestHarness f = new TestHarness();
+        f.auditLog.recordSimple("admin", "session", "192.0.2.10", "lane", "update", "LaneConfig",
+                "lane-1", "Lane1", 200, "Updated Lane1");
+
+        assertEquals(401, f.get("/audit-log", null, Map.of()).status);
+        assertEquals(403, f.get("/audit-log", "operator1", Map.of()).status);
+        assertEquals(403, f.get("/audit-log", "svc-fed-hq", Map.of()).status);
+
+        MockResponse okJson = f.get("/audit-log", "admin", Map.of("category", "lane"));
+        assertEquals(200, okJson.status);
+        JsonObject parsed = JsonParser.parseString(okJson.bodyString()).getAsJsonObject();
+        assertEquals(1, parsed.get("totalMatched").getAsInt());
+        assertTrue(parsed.get("appendOnly").getAsBoolean());
+
+        MockResponse okCsv = f.get("/audit-log", "admin", Map.of("format", "csv", "download", "true"));
+        assertEquals(200, okCsv.status);
+        assertTrue(okCsv.bodyString().contains("Updated Lane1"));
+
+        Map<String, String> csrf = Map.of("X-Requested-With", "XMLHttpRequest");
+        assertEquals(405, f.post("/audit-log", "admin", csrf, new byte[0]).status);
+        assertEquals(405, f.put("/audit-log", "admin", csrf, new byte[0]).status);
+        assertEquals(405, f.delete("/audit-log", "admin", csrf).status);
     }
 
     private static IUserInfo makeUserInfo(String id, List<String> roles) {

@@ -89,7 +89,9 @@ public final class AdminConfigSchemaReflector {
             "storageMode",
             "deleteHotAfterArchive",
             "requireParityReceipt",
-            "duckDbMaximumConcurrentSessions"
+            "duckDbMaximumConcurrentSessions",
+            "rootDirectory",
+            "duckDbTemporaryDirectory"
     );
 
     private static final Set<String> ALWAYS_HIDDEN_INTERNAL_FIELDS = Set.of(
@@ -100,11 +102,19 @@ public final class AdminConfigSchemaReflector {
         if (declaring == null || fieldName == null) {
             return false;
         }
+        String declaringName = declaring.getName();
         if (OSCARServiceConfig.class.isAssignableFrom(declaring)
                 && "delegateObservationLifecycleToDatabase".equals(fieldName)) {
             return true;
         }
-        return "org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig".equals(declaring.getName())
+        if ("com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig".equals(declaringName)
+                && "storagePath".equals(fieldName)) {
+            return true;
+        }
+        if (AdminModuleService.isLockedInfrastructureField(declaringName, fieldName)) {
+            return true;
+        }
+        return "org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig".equals(declaringName)
                 && TIERED_ARCHIVE_INVARIANT_FIELDS.contains(fieldName);
     }
 

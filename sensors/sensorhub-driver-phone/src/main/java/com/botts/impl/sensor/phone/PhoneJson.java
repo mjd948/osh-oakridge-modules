@@ -22,6 +22,10 @@ import java.time.format.DateTimeParseException;
 /** Lenient readers for the phone's JSON: a missing or null member reads as absent. */
 final class PhoneJson {
 
+    /** Calendar bounds preventing bogus timestamps from poisoning Parquet partitions or PostgreSQL TIMESTAMPTZ. */
+    static final Instant MIN_VALID_INSTANT = Instant.parse("2000-01-01T00:00:00Z");
+    static final Instant MAX_VALID_INSTANT = Instant.parse("2100-01-01T00:00:00Z");
+
     private PhoneJson() {
     }
 
@@ -35,6 +39,13 @@ final class PhoneJson {
         if (e == null || e.isJsonNull() || !e.isJsonPrimitive())
             return null;
         return e.getAsString();
+    }
+
+    static String strBounded(JsonObject o, String key, int maxLen) {
+        String s = str(o, key);
+        if (s == null)
+            return null;
+        return s.length() <= maxLen ? s : s.substring(0, maxLen);
     }
 
     static Double dbl(JsonObject o, String key) {
@@ -78,17 +89,22 @@ final class PhoneJson {
         if (!e.isJsonPrimitive())
             throw new IllegalArgumentException("'" + key + "' is not a time");
         JsonPrimitive p = e.getAsJsonPrimitive();
+        Instant result;
         if (p.isNumber()) {
             double s = p.getAsDouble();
-            if (!Double.isFinite(s))
-                throw new IllegalArgumentException("'" + key + "' is not a time");
-            return Instant.ofEpochMilli(Math.round(s * 1000.0));
+            if (!Double.isFinite(s) || s < 0.0 || s > 4_102_444_800.0)
+                throw new IllegalArgumentException("'" + key + "' is out of valid range");
+            result = Instant.ofEpochMilli(Math.round(s * 1000.0));
+        } else {
+            try {
+                result = Instant.parse(p.getAsString().trim());
+            } catch (DateTimeParseException ex) {
+                throw new IllegalArgumentException("'" + key + "' is not an ISO-8601 time: " + p.getAsString());
+            }
         }
-        try {
-            return Instant.parse(p.getAsString().trim());
-        } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("'" + key + "' is not an ISO-8601 time: " + p.getAsString());
-        }
+        if (result.isBefore(MIN_VALID_INSTANT) || result.isAfter(MAX_VALID_INSTANT))
+            throw new IllegalArgumentException("'" + key + "' is outside valid range (2000-2100)");
+        return result;
     }
 
     static double epochSeconds(Instant t) {

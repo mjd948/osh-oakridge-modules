@@ -50,6 +50,16 @@ public class NeutronOutput extends AbstractSensorOutput<RapiscanSensor> {
     }
 
     public void onNewMessage(String[] csvString, long timeStamp, String alarmState){
+        if (csvString == null || csvString.length < 5) {
+            return;
+        }
+        int c1 = Integer.parseInt(csvString[1].trim());
+        int c2 = Integer.parseInt(csvString[2].trim());
+        int c3 = Integer.parseInt(csvString[3].trim());
+        int c4 = Integer.parseInt(csvString[4].trim());
+        if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) {
+            throw new IllegalArgumentException("Negative neutron channel count is not allowed");
+        }
 
         DataBlock dataBlock;
         if (latestRecord == null) {
@@ -61,16 +71,12 @@ public class NeutronOutput extends AbstractSensorOutput<RapiscanSensor> {
             dataBlock = latestRecord.renew();
         }
 
-        int index =0;
+        int index = 0;
+        long gross = (long) c1 + c2 + c3 + c4;
 
-        int c1 = Integer.parseInt(csvString[1]);
-        int c2 = Integer.parseInt(csvString[2]);
-        int c3 = Integer.parseInt(csvString[3]);
-        int c4 = Integer.parseInt(csvString[4]);
-
-        dataBlock.setLongValue(index++,timeStamp/1000);
+        dataBlock.setLongValue(index++, timeStamp/1000);
         dataBlock.setStringValue(index++, alarmState);
-        dataBlock.setIntValue(index++, c1 + c2 + c3 + c4);
+        dataBlock.setIntValue(index++, (int) Math.min(gross, Integer.MAX_VALUE));
         dataBlock.setIntValue(index++, c1);
         dataBlock.setIntValue(index++, c2);
         dataBlock.setIntValue(index++, c3);

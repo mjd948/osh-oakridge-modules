@@ -369,6 +369,11 @@ public final class AdminLaneAndServiceFacade {
         }
 
         OSCARServiceModule oscar = findOscarService();
+        SpreadsheetHandler.validateRetentionPolicy(
+                dryParser.getRetentionPolicyConfig(),
+                oscar != null ? oscar.getConfiguration() : null,
+                SpreadsheetHandler.hasActiveTieredArchive(registry)
+        );
         SpreadsheetParser.RetentionPolicyConfig currentRetention = new SpreadsheetParser.RetentionPolicyConfig();
         if (oscar != null && oscar.getConfiguration() != null) {
             currentRetention.readFromOscarConfig(oscar.getConfiguration());
@@ -399,16 +404,8 @@ public final class AdminLaneAndServiceFacade {
         if (!safeName.toLowerCase(Locale.ROOT).endsWith(".csv")) {
             safeName = safeName + ".csv";
         }
-        try (OutputStream out = handler.handleUpload(safeName)) {
-            out.write(csvContent.getBytes(StandardCharsets.UTF_8));
-        } catch (DataStoreException e) {
-            throw new IOException("Unable to store uploaded CSV spreadsheet: " + e.getMessage(), e);
-        }
-
-        boolean ok = handler.handleFile(safeName);
-        if (!ok) {
-            throw new IllegalArgumentException("Failed to import uploaded CSV spreadsheet");
-        }
+        // Parse and apply strictly in memory without persisting raw credential-bearing CSVs into the buckets store.
+        handler.importCsvContent(csvContent);
         moduleService.requireRegistry().saveModulesConfiguration();
 
         Map<String, Object> res = new LinkedHashMap<>(preview);
@@ -546,8 +543,8 @@ public final class AdminLaneAndServiceFacade {
         if (!handler.isValidFileType(safeName, "")) {
             throw new IllegalArgumentException("Only .png, .jpg, and .jpeg site diagram images are supported");
         }
-        if (!hasValidImageMagicBytes(imageBytes)) {
-            throw new IllegalArgumentException("Uploaded file is not a valid PNG or JPEG image");
+        if (!hasMatchingImageMagicBytes(safeName, imageBytes)) {
+            throw new IllegalArgumentException("Uploaded file content does not match its PNG or JPEG filename extension");
         }
 
         OSCARServiceConfig cfg = oscar.getConfiguration();
@@ -616,7 +613,8 @@ public final class AdminLaneAndServiceFacade {
         Map<String, Object> rpmSummary = new LinkedHashMap<>();
         rpmSummary.put("type", describeRpmType(rpmCfg));
         rpmSummary.put("configClass", rpmCfg != null ? rpmCfg.getClass().getName() : "");
-        rpmSummary.put("remoteHost", rpmCfg != null ? safeString(rpmCfg.remoteHost) : "");
+        rpmSummary.put("remoteHost", rpmCfg != null
+                ? SupportBundleRedactor.stripUriUserinfo(safeString(rpmCfg.remoteHost)).url() : "");
         rpmSummary.put("remotePort", rpmCfg != null ? rpmCfg.remotePort : null);
         if (rpmCfg instanceof RapiscanRPMConfig rap && rap.emlConfig != null) {
             rpmSummary.put("emlEnabled", rap.emlConfig.emlEnabled);
@@ -640,7 +638,7 @@ public final class AdminLaneAndServiceFacade {
                 cam.put("index", idx++);
                 cam.put("type", describeCameraType(camCfg));
                 cam.put("configClass", camCfg.getClass().getName());
-                cam.put("remoteHost", safeString(camCfg.remoteHost));
+                cam.put("remoteHost", SupportBundleRedactor.stripUriUserinfo(safeString(camCfg.remoteHost)).url());
                 cam.put("streamPath", extractCameraStreamPath(camCfg));
                 cam.put("lowBitrateStreamPath", SupportBundleRedactor.stripUriUserinfo(camCfg.lowBitrateStreamPath).url());
                 cam.put("bufferSize", camCfg.bufferSize);
@@ -675,7 +673,8 @@ public final class AdminLaneAndServiceFacade {
         Map<String, Object> detMap = new LinkedHashMap<>();
         detMap.put("type", describeRpmType(det));
         detMap.put("configClass", det != null ? det.getClass().getName() : "");
-        detMap.put("remoteHost", det != null ? safeString(det.remoteHost) : "");
+        detMap.put("remoteHost", det != null
+                ? SupportBundleRedactor.stripUriUserinfo(safeString(det.remoteHost)).url() : "");
         detMap.put("remotePort", det != null ? det.remotePort : null);
         if (det instanceof PhoneRPMConfig && cfg.uniqueID != null) {
             // What to type into OSCAR-MIKE: the lane key, and the upload address it makes.
@@ -727,10 +726,12 @@ public final class AdminLaneAndServiceFacade {
         boolean enabled = cfg != null && cfg.enabled;
         out.put("enabled", enabled);
         out.put("mode", cfg != null && cfg.mode != null ? cfg.mode.name() : "AUTO");
-        out.put("primaryHost", cfg != null ? safeString(cfg.primaryHost) : "");
+        out.put("primaryHost", cfg != null
+                ? SupportBundleRedactor.stripUriUserinfo(safeString(cfg.primaryHost)).url() : "");
         out.put("primaryPort", cfg != null ? cfg.primaryPort : WebRelayConfig.DEFAULT_PORT);
         out.put("ancillaryEnabled", cfg != null && cfg.ancillaryEnabled);
-        out.put("ancillaryHost", cfg != null ? safeString(cfg.ancillaryHost) : "");
+        out.put("ancillaryHost", cfg != null
+                ? SupportBundleRedactor.stripUriUserinfo(safeString(cfg.ancillaryHost)).url() : "");
         out.put("ancillaryPort", cfg != null ? cfg.ancillaryPort : WebRelayConfig.DEFAULT_PORT);
         out.put("hasPassword", cfg != null && cfg.password != null && !cfg.password.isEmpty());
         out.put("alarmPulseSeconds", cfg != null ? cfg.alarmPulseSeconds : WebRelayConfig.DEFAULT_ALARM_PULSE_SECONDS);
@@ -804,12 +805,11 @@ public final class AdminLaneAndServiceFacade {
                             "Mobile Detector supports RS-350, Kromek D5 or OSCAR-MIKE phone detectors only");
                 }
                 // A phone dials in, so drop the inherited endpoint fields it does not use.
-                try {
-                    MobileDetectorSystem.unusedDetectorFields(Class.forName(cls))
-                            .forEach(detEl.getAsJsonObject()::remove);
-                } catch (ClassNotFoundException ignored) {
-                    // isSupportedDetectorConfig already matched a loaded class
-                }
+                MobileDetectorSystem.SUPPORTED_DETECTOR_CONFIGS.stream()
+                        .filter(c -> c.getName().equals(cls))
+                        .findFirst()
+                        .ifPresent(c -> MobileDetectorSystem.unusedDetectorFields(c)
+                                .forEach(detEl.getAsJsonObject()::remove));
             }
         }
     }
@@ -915,8 +915,8 @@ public final class AdminLaneAndServiceFacade {
         return diffs;
     }
 
-    private static boolean hasValidImageMagicBytes(byte[] bytes) {
-        if (bytes.length < 8) {
+    private static boolean hasMatchingImageMagicBytes(String filename, byte[] bytes) {
+        if (bytes == null || bytes.length < 8 || filename == null) {
             return false;
         }
         // PNG signature: 89 50 4E 47 0D 0A 1A 0A
@@ -932,7 +932,14 @@ public final class AdminLaneAndServiceFacade {
         boolean isJpeg = (bytes[0] & 0xFF) == 0xFF
                 && (bytes[1] & 0xFF) == 0xD8
                 && (bytes[2] & 0xFF) == 0xFF;
-        return isPng || isJpeg;
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) {
+            return isPng;
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return isJpeg;
+        }
+        return false;
     }
 
     private static String sanitizeFilename(String raw, String fallback) {

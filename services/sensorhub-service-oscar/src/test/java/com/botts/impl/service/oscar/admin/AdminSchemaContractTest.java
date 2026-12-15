@@ -5,7 +5,6 @@
 package com.botts.impl.service.oscar.admin;
 
 import com.botts.impl.process.d5.occupancy.D5OccupancyProcessConfig;
-import com.botts.impl.process.occupancy.OccupancyProcessConfig;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessConfig;
 import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.ds100.DS100Config;
@@ -110,7 +109,6 @@ public class AdminSchemaContractTest {
             WAPIRZ1Config.class,
             ZSE18Config.class,
             ZW100Config.class,
-            OccupancyProcessConfig.class,
             Rs350OccupancyProcessConfig.class,
             D5OccupancyProcessConfig.class,
             ZwaveCommServiceConfig.class,

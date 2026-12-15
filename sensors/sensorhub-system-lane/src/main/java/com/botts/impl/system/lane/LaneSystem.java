@@ -75,7 +75,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Extended functionality of the SensorSystem class unique for Open Source Central Alarm (OSCAR)
+ * Extended functionality of the SensorSystem class unique for Open Source Central Alarm and Response (OSCAR)
  *
  * @author Alex Almanza
  * @author Kyle Fitzpatrick

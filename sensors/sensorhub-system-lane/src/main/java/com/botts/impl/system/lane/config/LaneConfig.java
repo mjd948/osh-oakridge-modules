@@ -48,6 +48,6 @@ public class LaneConfig extends SensorSystemConfig {
     @DisplayInfo(label = "WebRelay Lights & Sound", desc = "Optional ControlByWeb WebRelay-Quad physical RPM lights and sounder control. Disabled by default.")
     public WebRelayConfig webRelayConfig = new WebRelayConfig();
 
-    @DisplayInfo(label = "Delete Data on Lane Removal", desc = "Select this to automatically delete all records of this lane when the lane is deleted.")
-    public boolean autoDelete = true;
+    @DisplayInfo(label = "Delete Data on Lane Removal", desc = "Disabled by default so retiring a lane removes it from live maps and health views while preserving all historical Event Log, alarm, N42, and report records. Enable only if you intentionally want historical records purged upon deletion.")
+    public boolean autoDelete = false;
 }

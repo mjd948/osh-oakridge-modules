@@ -115,6 +115,33 @@ public class PhoneUploadAccountTest
     }
 
 
+    @Test
+    public void phoneAccountBlocksInvitesSelfPasswordChangeAndRevokesSessionsOnRoleSwitch() throws Exception
+    {
+        Registry registry = new Registry();
+        UserConfig admin = new UserConfig();
+        admin.userID = "admin";
+        admin.roles.add("admin");
+        registry.put("admin", admin);
+        OscarIdentityStore store = newStore(registry);
+
+        store.createUser("phone4", "Phone 4", "mobile-ingest", List.of(), PASSWORD, false);
+        assertThrows(IllegalArgumentException.class, () -> store.issueEnrollmentInvite("phone4", 24, "admin"));
+        assertThrows(SecurityException.class, () -> store.changeOwnPassword("phone4", PASSWORD, "NewLongPassword!2026", null));
+
+        // Switching an operator to mobile-ingest revokes active sessions and enrollment invites
+        store.createUser("op2", "Op 2", "operator", List.of("east-gate"), PASSWORD, false);
+        var invite = store.issueEnrollmentInvite("op2", 24, "admin");
+        String sessionToken = store.createSession(null, "op2", false);
+        assertNotNull(store.peekValidEnrollmentInvite(invite.rawToken()));
+        assertNotNull(store.validateAndTouchSession(sessionToken, 3_600_000L, 86_400_000L));
+
+        store.updateUser("admin", "op2", null, "mobile-ingest", null, null);
+        assertEquals(null, store.peekValidEnrollmentInvite(invite.rawToken()));
+        assertEquals(null, store.validateAndTouchSession(sessionToken, 3_600_000L, 86_400_000L));
+    }
+
+
     private OscarIdentityStore newStore(Registry registry) throws Exception
     {
         Path storePath = tempFolder.newFile().toPath();

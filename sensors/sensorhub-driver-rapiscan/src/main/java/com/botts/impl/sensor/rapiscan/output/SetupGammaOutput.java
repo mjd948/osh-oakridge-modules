@@ -99,6 +99,9 @@ public class SetupGammaOutput extends AbstractSensorOutput<RapiscanSensor> {
         int parsedIntervals = Integer.parseInt(setup1[3].trim());
         int parsedHoldin = Integer.parseInt(setup1[4].trim());
         double parsedNsigma = Double.parseDouble(setup1[5].trim());
+        if (!Double.isFinite(parsedNsigma) || parsedNsigma < 0.0 || parsedNsigma > 1000.0) {
+            throw new IllegalArgumentException("Out-of-range nSigma value in SG1 frame: " + setup1[5]);
+        }
 
         String detectors = setup2[1].trim();
         double controlLowDiscrim = Double.parseDouble(setup2[2].trim());

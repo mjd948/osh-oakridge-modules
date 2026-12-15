@@ -36,6 +36,8 @@ import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.Dia
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.ServiceAnnotation;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.ServiceCategory;
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
+import com.botts.impl.system.lane.LaneSystem;
+import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -195,6 +197,18 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             return;
         }
         String sub = normalizeSubpath(req);
+
+        // /active-lanes allows interactive OSCAR users AND svc-fed-* federation accounts so
+        // /map and active operational panels hide retired/deleted lanes while historical Event Log
+        // and Reports retain full historical records.
+        if ("/active-lanes".equals(sub)) {
+            if (!OscarServletSecurity.hasAnyRole(hub, req, user, OscarServletSecurity.ROLES_ANY_OSCAR_USER)) {
+                sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user or federation role required");
+                return;
+            }
+            sendJson(resp, HttpServletResponse.SC_OK, buildActiveLanesPayload());
+            return;
+        }
 
         // /national-summary explicitly allows federation svc-fed-* read tokens alongside interactive users.
         if ("/national-summary".equals(sub)) {
@@ -781,6 +795,50 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             }
             sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Unable to persist diagnostics update");
         }
+    }
+
+    private Map<String, Object> buildActiveLanesPayload() {
+        Set<String> activeUids = new LinkedHashSet<>();
+        Set<String> activeNames = new LinkedHashSet<>();
+        boolean available = false;
+        if (hub != null && hub.getModuleRegistry() != null) {
+            available = true;
+            var loaded = hub.getModuleRegistry().getLoadedModules();
+            if (loaded != null) {
+                for (var mod : loaded) {
+                    if (mod instanceof LaneSystem lane) {
+                        String uid = lane.getUniqueIdentifier();
+                        if ((uid == null || uid.isBlank()) && lane.getConfiguration() != null) {
+                            uid = LaneSystem.resolveConfiguredUniqueIdentifier(lane.getConfiguration());
+                        }
+                        if (uid != null && !uid.isBlank()) {
+                            activeUids.add(uid);
+                        }
+                        String name = lane.getName();
+                        if (name != null && !name.isBlank()) {
+                            activeNames.add(name);
+                        }
+                    } else if (mod instanceof MobileDetectorSystem mobile) {
+                        String uid = mobile.getUniqueIdentifier();
+                        if ((uid == null || uid.isBlank()) && mobile.getConfiguration() != null) {
+                            uid = LaneSystem.resolveConfiguredUniqueIdentifier(mobile.getConfiguration());
+                        }
+                        if (uid != null && !uid.isBlank()) {
+                            activeUids.add(uid);
+                        }
+                        String name = mobile.getName();
+                        if (name != null && !name.isBlank()) {
+                            activeNames.add(name);
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("available", available);
+        payload.put("activeLaneUids", new ArrayList<>(activeUids));
+        payload.put("activeLaneNames", new ArrayList<>(activeNames));
+        return payload;
     }
 
     private static String normalizeSubpath(HttpServletRequest req) {

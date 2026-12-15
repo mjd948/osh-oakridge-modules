@@ -5,7 +5,6 @@
 package com.botts.impl.service.oscar.admin;
 
 import com.botts.impl.process.d5.occupancy.D5OccupancyProcessConfig;
-import com.botts.impl.process.occupancy.OccupancyProcessConfig;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessConfig;
 import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProviderConfig;
@@ -133,7 +132,6 @@ public class ModuleI18nParityTest {
             "/com/botts/impl/service/dailyfile/i18n/ConfigMessages",
             "/org/sensorhub/impl/security/session/i18n/ConfigMessages",
             "/org/sensorhub/impl/utils/rad/dailyfile/i18n/ConfigMessages",
-            "/com/botts/impl/process/occupancy/i18n/ConfigMessages",
             "/com/botts/impl/process/rs350/occupancy/i18n/ConfigMessages",
             "/com/botts/impl/process/d5/occupancy/i18n/ConfigMessages",
             "/com/botts/impl/service/oscar/admin/siteref/i18n/SiteReferenceMessages");
@@ -145,6 +143,7 @@ public class ModuleI18nParityTest {
             FFMPEGConfig.class,
             D3sConfig.class,
             D5Config.class,
+            PhonePushConfig.class,
             ProximityConfig.class,
             RapiscanConfig.class,
             RS350Config.class,
@@ -159,7 +158,6 @@ public class ModuleI18nParityTest {
             BucketServiceConfig.class,
             DailyFileJournalServiceConfig.class,
             BasicSessionConfig.class,
-            OccupancyProcessConfig.class,
             Rs350OccupancyProcessConfig.class,
             D5OccupancyProcessConfig.class,
             ZwaveCommServiceConfig.class);
@@ -172,6 +170,7 @@ public class ModuleI18nParityTest {
             FFMPEGConfig.class,
             D3sConfig.class,
             D5Config.class,
+            PhonePushConfig.class,
             ProximityConfig.class,
             RapiscanConfig.class,
             RS350Config.class,
@@ -185,11 +184,9 @@ public class ModuleI18nParityTest {
             BucketServiceConfig.class,
             DailyFileJournalServiceConfig.class,
             BasicSessionConfig.class,
-            OccupancyProcessConfig.class,
             Rs350OccupancyProcessConfig.class,
             D5OccupancyProcessConfig.class,
             MobileDetectorConfig.class,
-            PhonePushConfig.class,
             ZwaveCommServiceConfig.class);
 
     private static final List<Class<?>> FORM_CONFIGS = Arrays.asList(
@@ -263,7 +260,6 @@ public class ModuleI18nParityTest {
             DailyFileJournalServiceConfig.class,
             DailyFileJournalClientConfig.class,
             BasicSessionConfig.class,
-            OccupancyProcessConfig.class,
             Rs350OccupancyProcessConfig.class,
             D5OccupancyProcessConfig.class,
             MobileDetectorConfig.class,

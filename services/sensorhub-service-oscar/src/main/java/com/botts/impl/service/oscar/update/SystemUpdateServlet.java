@@ -5,6 +5,7 @@
 package com.botts.impl.service.oscar.update;
 
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -121,7 +122,11 @@ public final class SystemUpdateServlet extends HttpServlet {
                 case "/channel" -> {
                     JsonObject body = parseJsonBody(req);
                     String requestedChannel = optStr(body, "channel");
+                    String previousChannel = bridge.getReleaseChannel();
                     String savedChannel = bridge.setReleaseChannel(requestedChannel, username);
+                    auditUpdate(req, username, "set_channel", savedChannel,
+                            java.util.List.of(new OscarSettingsAuditLog.FieldChange("channel", previousChannel, savedChannel)),
+                            "Updated system update release channel to '" + savedChannel + "'");
                     String cur = bridge.resolveCurrentVersion();
                     JsonObject cached = checker.getCachedReleaseIfFresh(cur, savedChannel);
                     sendJson(resp, HttpServletResponse.SC_OK, bridge.readStatus(cached));
@@ -153,6 +158,8 @@ public final class SystemUpdateServlet extends HttpServlet {
 
                     JsonObject queued = bridge.queueGitHubUpgrade(
                             targetVersion, expectedSha256, createBackupFirst, waitForBackupSeconds, username);
+                    auditUpdate(req, username, "apply_upgrade", targetVersion, java.util.List.of(),
+                            "Queued GitHub system upgrade to v" + targetVersion + " (backupFirst=" + createBackupFirst + ")");
                     JsonObject cached = checker.getCachedReleaseIfFresh(bridge.resolveCurrentVersion(), channel);
                     if (cached != null) {
                         queued.add("latestRelease", cached);
@@ -186,10 +193,15 @@ public final class SystemUpdateServlet extends HttpServlet {
                             applyNow,
                             waitForBackupSeconds,
                             username);
+                    auditUpdate(req, username, "upload_bundle", rawFileName != null ? rawFileName : "bundle.zip",
+                            java.util.List.of(),
+                            "Staged offline upgrade bundle '" + rawFileName + "' (applyNow=" + applyNow + ")");
                     sendJson(resp, HttpServletResponse.SC_OK, result);
                 }
                 case "/cancel-wait" -> {
                     JsonObject cancelResult = bridge.requestCancelWait(username);
+                    auditUpdate(req, username, "cancel_wait", "upgrade-wait", java.util.List.of(),
+                            "Requested cancellation of queued backup-wait upgrade");
                     sendJson(resp, HttpServletResponse.SC_OK, cancelResult);
                 }
                 default -> sendJsonError(
@@ -253,6 +265,27 @@ public final class SystemUpdateServlet extends HttpServlet {
 
     private static JsonObject parseJsonBody(HttpServletRequest req) throws IOException {
         return OscarServletSecurity.readBoundedJsonObject(req);
+    }
+
+    private static void auditUpdate(
+            HttpServletRequest req,
+            String username,
+            String action,
+            String targetId,
+            java.util.List<OscarSettingsAuditLog.FieldChange> changes,
+            String summary
+    ) {
+        String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
+        String clientIp = req.getHeader("X-Forwarded-For");
+        if (clientIp == null || clientIp.isBlank()) {
+            clientIp = req.getRemoteAddr();
+        } else if (clientIp.contains(",")) {
+            clientIp = clientIp.substring(0, clientIp.indexOf(',')).trim();
+        }
+        OscarSettingsAuditLog.defaultLog().record(
+                username, authMode, clientIp, "update", action, "SystemUpdate",
+                targetId, targetId, "success", HttpServletResponse.SC_OK, changes, summary
+        );
     }
 
     private static String normalizeSubpath(HttpServletRequest req) {

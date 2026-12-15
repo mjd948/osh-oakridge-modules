@@ -20,11 +20,14 @@ import com.botts.impl.system.lane.helpers.webrelay.LaneWebRelayController;
 import com.botts.impl.system.lane.helpers.webrelay.LaneWebRelayController.ControllerStatusSnapshot;
 import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
+import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.CommandResult;
 import org.sensorhub.api.command.CommandStatus;
 import org.sensorhub.api.command.ICommandData;
 import org.sensorhub.api.command.ICommandStatus;
 import org.sensorhub.api.command.IStreamingControlInterfaceWithResult;
+import org.sensorhub.api.security.ISecurityManager;
+import org.sensorhub.api.security.IUserInfo;
 import org.sensorhub.impl.sensor.AbstractSensorControl;
 import org.sensorhub.impl.utils.rad.RADHelper;
 import org.vast.util.TimeExtent;
@@ -119,6 +122,11 @@ public class LaneRelayControl extends AbstractSensorControl<LaneSystem> implemen
     @Override
     public CompletableFuture<ICommandStatus> submitCommand(ICommandData command) {
         Instant start = Instant.now();
+        if (!isAuthorizedAdmin(command)) {
+            return CompletableFuture.completedFuture(
+                    CommandStatus.failed(command != null ? command.getID() : null,
+                            "Administrator role required to control physical lane relays."));
+        }
         DataBlock params = command.getParams();
         return CompletableFuture.supplyAsync(() -> {
             try {
@@ -173,5 +181,53 @@ public class LaneRelayControl extends AbstractSensorControl<LaneSystem> implemen
                 return CommandStatus.failed(command.getID(), ex.getMessage());
             }
         });
+    }
+
+    private boolean isAuthorizedAdmin(ICommandData command) {
+        LaneSystem parent = getParentProducer();
+        if (parent == null || !parent.hasParentHub()) {
+            return true;
+        }
+        ISensorHub hub;
+        try {
+            hub = parent.getParentHub();
+        } catch (NullPointerException | IllegalStateException ignored) {
+            return true;
+        }
+        ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
+        if (sm == null) {
+            return true;
+        }
+        String sender = command != null ? command.getSenderID() : null;
+        if (sender == null || sender.isBlank()) {
+            try {
+                return !sm.isAccessControlEnabled();
+            } catch (RuntimeException ignored) {
+                return true;
+            }
+        }
+        String normalizedSender = sender.trim().toLowerCase(Locale.ROOT);
+        if (normalizedSender.startsWith("svc-fed-")) {
+            return false;
+        }
+        IUserInfo info;
+        try {
+            info = sm.getUserInfo(sender);
+        } catch (IllegalStateException noUserRegistry) {
+            return true;
+        }
+        if (info == null || info.getRoles() == null) {
+            return false;
+        }
+        for (String role : info.getRoles()) {
+            if (role == null) {
+                continue;
+            }
+            String norm = role.trim().toLowerCase(Locale.ROOT);
+            if ("*".equals(norm) || "admin".equals(norm) || "role_admin".equals(norm) || "administrator".equals(norm)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

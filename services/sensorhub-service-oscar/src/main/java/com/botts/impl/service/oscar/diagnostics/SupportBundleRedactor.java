@@ -21,6 +21,8 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -70,6 +72,20 @@ public final class SupportBundleRedactor {
             "passwd",
             "pwd",
             "secret",
+            "secretkey",
+            "secret_key",
+            "authkey",
+            "auth_key",
+            "signingkey",
+            "signing_key",
+            "encryptionkey",
+            "encryption_key",
+            "hmackey",
+            "hmac_key",
+            "sessionkey",
+            "session_key",
+            "accesskey",
+            "access_key",
             "token",
             "accesstoken",
             "access_token",
@@ -88,10 +104,17 @@ public final class SupportBundleRedactor {
             "jsessionid",
             "privatekey",
             "private_key",
+            "privatekeypem",
+            "private_key_pem",
             "passphrase",
+            "credential",
             "credentials",
+            "passwordsalt",
+            "password_salt",
             "clientsecret",
             "client_secret",
+            "sharedsecret",
+            "shared_secret",
             "keystorepassword",
             "truststorepassword",
             "encryptedpassword",
@@ -102,9 +125,13 @@ public final class SupportBundleRedactor {
 
     private static final Pattern PEM_PRIVATE_KEY_PATTERN = Pattern.compile(
             "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----");
+    private static final Pattern PEM_BEGIN_LINE_PATTERN = Pattern.compile(
+            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----");
+    private static final Pattern PEM_END_LINE_PATTERN = Pattern.compile(
+            "-----END [A-Z0-9 ]*PRIVATE KEY-----");
 
     private static final Pattern URI_USERINFO_PATTERN = Pattern.compile(
-            "((?:jdbc:)?[a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\\s\"'<>]+)@");
+            "((?:jdbc:)?[a-zA-Z][a-zA-Z0-9+.-]*://)([^/\\s\"'<>?#]+)@");
 
     private static final Pattern AUTH_HEADER_PATTERN = Pattern.compile(
             "(?i)(\\bAuthorization\\s*[:=]\\s*(?:Basic|Bearer|Digest|Token)\\s+)([^\\s,;\"']+)");
@@ -121,7 +148,7 @@ public final class SupportBundleRedactor {
             "([A-Za-z0-9._-]+)=([^;\\s\"',]+)");
 
     private static final Pattern OSCAR_TOKEN_PATTERN = Pattern.compile(
-            "\\boscar_(?:fed|inv)_[A-Za-z0-9]{4,32}_[A-Za-z0-9_-]{4,}\\b");
+            "\\boscar_(?:fed|inv)_[A-Za-z0-9]{4,32}_[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])");
 
     private static final Pattern QUERY_SECRET_PATTERN = Pattern.compile(
             "(?i)([?&][A-Za-z0-9_.-]*(?:password|passwd|pwd|token|api[_-]?key|secret|auth|session|sig|signature)=)([^&\\s\"'#]+)");
@@ -341,6 +368,68 @@ public final class SupportBundleRedactor {
         return result;
     }
 
+    /**
+     * Redacts a sequence of log lines while tracking multi-line PEM private key
+     * blocks (including truncated heads or tails split across log-tail boundaries)
+     * so base64 key body lines never survive into diagnostic archives.
+     */
+    public static List<String> redactLogLines(List<String> lines, RedactionStats stats) {
+        if (lines == null || lines.isEmpty()) {
+            return List.of();
+        }
+        int orphanEndIdx = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (line == null) {
+                continue;
+            }
+            if (PEM_BEGIN_LINE_PATTERN.matcher(line).find()) {
+                break;
+            }
+            if (PEM_END_LINE_PATTERN.matcher(line).find()) {
+                orphanEndIdx = i;
+                break;
+            }
+        }
+
+        List<String> out = new ArrayList<>(lines.size());
+        int startIdx = 0;
+        if (orphanEndIdx >= 0) {
+            if (stats != null) {
+                stats.pemBlocksRedacted++;
+            }
+            out.add(REDACTED_PRIVATE_KEY);
+            startIdx = orphanEndIdx + 1;
+        }
+
+        boolean inPemBlock = false;
+        for (int i = startIdx; i < lines.size(); i++) {
+            String rawLine = lines.get(i);
+            if (rawLine == null) {
+                continue;
+            }
+            if (inPemBlock) {
+                if (PEM_END_LINE_PATTERN.matcher(rawLine).find()) {
+                    inPemBlock = false;
+                }
+                continue;
+            }
+            boolean hasBegin = PEM_BEGIN_LINE_PATTERN.matcher(rawLine).find();
+            boolean hasEnd = PEM_END_LINE_PATTERN.matcher(rawLine).find();
+            if (hasBegin && !hasEnd) {
+                inPemBlock = true;
+                if (stats != null) {
+                    stats.pemBlocksRedacted++;
+                }
+                String prefix = PEM_BEGIN_LINE_PATTERN.matcher(rawLine).replaceAll(REDACTED_PRIVATE_KEY);
+                out.add(redactText(prefix, stats));
+                continue;
+            }
+            out.add(redactText(rawLine, stats));
+        }
+        return out;
+    }
+
     public record SanitizedUri(String url, boolean authConfigured) {}
 
     /**
@@ -384,7 +473,20 @@ public final class SupportBundleRedactor {
         if (key == null || key.isBlank())
             return false;
         String normalized = key.trim().toLowerCase(Locale.ROOT);
-        return SECRET_FILE_KEYS.contains(normalized);
+        if (isNonSecretMetadataKey(normalized))
+            return false;
+        if (SECRET_FILE_KEYS.contains(normalized))
+            return true;
+        return normalized.endsWith("secretfile")
+                || normalized.endsWith("secret_file")
+                || normalized.endsWith("passwordfile")
+                || normalized.endsWith("password_file")
+                || normalized.endsWith("privatekeyfile")
+                || normalized.endsWith("private_key_file")
+                || normalized.endsWith("keyfile")
+                || normalized.endsWith("key_file")
+                || normalized.endsWith("keystorepath")
+                || normalized.endsWith("truststorepath");
     }
 
     static boolean isNonSecretMetadataKey(String key) {
@@ -411,13 +513,33 @@ public final class SupportBundleRedactor {
         return normalized.endsWith("password")
                 || normalized.endsWith("passwordhash")
                 || normalized.endsWith("password_hash")
+                || normalized.endsWith("passwordsalt")
+                || normalized.endsWith("password_salt")
                 || normalized.endsWith("passwd")
                 || normalized.endsWith("secret")
+                || normalized.endsWith("secretkey")
+                || normalized.endsWith("secret_key")
+                || normalized.endsWith("authkey")
+                || normalized.endsWith("auth_key")
+                || normalized.endsWith("signingkey")
+                || normalized.endsWith("signing_key")
+                || normalized.endsWith("encryptionkey")
+                || normalized.endsWith("encryption_key")
+                || normalized.endsWith("hmackey")
+                || normalized.endsWith("hmac_key")
+                || normalized.endsWith("sessionkey")
+                || normalized.endsWith("session_key")
+                || normalized.endsWith("accesskey")
+                || normalized.endsWith("access_key")
                 || normalized.endsWith("token")
                 || normalized.endsWith("apikey")
                 || normalized.endsWith("api_key")
                 || normalized.endsWith("privatekey")
                 || normalized.endsWith("private_key")
+                || normalized.endsWith("privatekeypem")
+                || normalized.endsWith("private_key_pem")
+                || normalized.endsWith("credential")
+                || normalized.endsWith("credentials")
                 || normalized.endsWith("passphrase");
     }
 

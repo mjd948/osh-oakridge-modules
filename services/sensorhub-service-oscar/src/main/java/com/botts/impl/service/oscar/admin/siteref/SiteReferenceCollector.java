@@ -92,13 +92,19 @@ public final class SiteReferenceCollector {
 
     // Adversarial leak detector verifying no unredacted credentials survive into the final output.
     private static final Pattern LEAKED_URI_USERINFO = Pattern.compile(
-            "(?i)\\b(?:rtsp|rtsps|http|https|smb|jdbc:postgresql|postgresql|postgres)://[^/\\s@\"']+:[^/\\s@\"']+@");
+            "(?i)\\b(?:rtsp|rtsps|http|https|smb|jdbc:postgresql|postgresql|postgres)://[^/\\s\"'<>?#]+:[^/\\s\"'<>?#]+@");
     private static final Pattern LEAKED_PEM_KEY = Pattern.compile(
             "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----");
     private static final Pattern LEAKED_BEARER = Pattern.compile(
             "(?i)\\bAuthorization\\s*:\\s*(?:Bearer|Basic)\\s+(?!\\[REDACTED\\])[A-Za-z0-9+/=._-]{8,}");
+    private static final Pattern LEAKED_OSCAR_TOKEN = Pattern.compile(
+            "\\boscar_(?:fed|inv)_[A-Za-z0-9]{4,32}_[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])");
+    private static final Pattern LEAKED_SESSION_COOKIE = Pattern.compile(
+            "(?i)\\b(?:OSCAR_SESSION|JSESSIONID)\\s*=\\s*(?!\\[REDACTED\\])[^;\\s\"',]+");
+    private static final Pattern LEAKED_QUERY_SECRET = Pattern.compile(
+            "(?i)[?&][A-Za-z0-9_.-]*(?:password|passwd|pwd|token|api[_-]?key|secret)=(?!\\[REDACTED\\])[^&\\s\"'#]+");
     private static final Pattern LEAKED_PASSWORD_FIELD = Pattern.compile(
-            "\"(?:password|clientSecret|encryptedPassword|privateKey|secretKey|passphrase|authKey)\"\\s*:\\s*\"(?!\\[REDACTED\\]|\\s*\")[^\"]+\"");
+            "(?i)\"(?:password|password_?hash|client_?secret|encrypted_?password|private_?key|secret_?key|passphrase|auth_?key|shared_?secret|signing_?key|encryption_?key|hmac_?key|smb_?password|webrelay_?password)\"\\s*:\\s*\"(?!\\[REDACTED\\]|\\s*\")[^\"]+\"");
 
     private static final Gson GSON = new GsonBuilder()
             .disableHtmlEscaping()
@@ -550,9 +556,6 @@ public final class SiteReferenceCollector {
                 backupPosture
         );
 
-        String topologySvg = SiteTopologySvgGenerator.generate(
-                siteName, oscarVersion, modeInfo.code(), counts, level2, normLocale);
-
         Level1Overview level1 = new Level1Overview(
                 siteName,
                 nodeId,
@@ -562,7 +565,7 @@ public final class SiteReferenceCollector {
                 modeInfo.detail(),
                 counts,
                 posture,
-                topologySvg
+                ""
         );
 
         Level3DeviceInventory level3 = new Level3DeviceInventory(
@@ -615,13 +618,23 @@ public final class SiteReferenceCollector {
         // Mandatory final pass through SupportBundleRedactor + adversarial pattern verification
         SupportBundleRedactor.RedactionStats stats = new SupportBundleRedactor.RedactionStats();
         JsonObject rawTree = GSON.toJsonTree(draftDoc).getAsJsonObject();
-        // Preserve SVG intact (it contains only sanitized names/counts) while redacting all data fields
         JsonElement redactedEl = SupportBundleRedactor.redactJson(rawTree, stats);
         JsonObject redactedObj = redactedEl != null && redactedEl.isJsonObject()
                 ? redactedEl.getAsJsonObject()
                 : new JsonObject();
 
-        // Re-attach exact generated SVG (already constructed strictly from sanitized strings)
+        // Generate topology SVG exclusively from post-redaction document fields so no unredacted
+        // label or view key can bypass SupportBundleRedactor into the inline SVG output.
+        SiteReferenceDocument postRedactionDoc = GSON.fromJson(redactedObj, SiteReferenceDocument.class);
+        Level1Overview redactedL1 = postRedactionDoc != null ? postRedactionDoc.level1Overview() : null;
+        List<OperationalViewGroup> redactedL2 = postRedactionDoc != null ? postRedactionDoc.level2OperationalViews() : level2;
+        String topologySvg = SiteTopologySvgGenerator.generate(
+                redactedL1 != null ? redactedL1.siteName() : siteName,
+                redactedL1 != null ? redactedL1.oscarVersion() : oscarVersion,
+                redactedL1 != null ? redactedL1.deploymentMode() : modeInfo.code(),
+                redactedL1 != null && redactedL1.assetCounts() != null ? redactedL1.assetCounts() : counts,
+                redactedL2 != null ? redactedL2 : level2,
+                normLocale);
         if (redactedObj.has("level1Overview") && redactedObj.get("level1Overview").isJsonObject()) {
             redactedObj.getAsJsonObject("level1Overview").addProperty("topologySvg", topologySvg);
         }
@@ -1472,7 +1485,7 @@ public final class SiteReferenceCollector {
     // Helpers
     // -------------------------------------------------------------------------
 
-    static int countLeakedSecretPatterns(String serializedJson) {
+    public static int countLeakedSecretPatterns(String serializedJson) {
         if (serializedJson == null || serializedJson.isEmpty()) {
             return 0;
         }
@@ -1484,6 +1497,15 @@ public final class SiteReferenceCollector {
             count++;
         }
         if (LEAKED_BEARER.matcher(serializedJson).find()) {
+            count++;
+        }
+        if (LEAKED_OSCAR_TOKEN.matcher(serializedJson).find()) {
+            count++;
+        }
+        if (LEAKED_SESSION_COOKIE.matcher(serializedJson).find()) {
+            count++;
+        }
+        if (LEAKED_QUERY_SECRET.matcher(serializedJson).find()) {
             count++;
         }
         if (LEAKED_PASSWORD_FIELD.matcher(serializedJson).find()) {

@@ -51,8 +51,8 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     private static final long NO_RECONNECT_TIMEOUT = Long.MIN_VALUE;
 
     // Utilities
-    private MessageHandler messageHandler;
-    private EMLService emlService;
+    private volatile MessageHandler messageHandler;
+    private volatile EMLService emlService;
     private DailyFileJournalConnection dailyFileJournal;
 
     // Connection
@@ -74,13 +74,13 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     // Controls
     private ManualTamperControl manualTamperControl;
 
-    private EMLAnalysisOutput emlAnalysisOutput;
-    private EMLScanContextualOutput emlScanContextualOutput;
-    private EMLContextualOutput emlContextualOutput;
+    private volatile EMLAnalysisOutput emlAnalysisOutput;
+    private volatile EMLScanContextualOutput emlScanContextualOutput;
+    private volatile EMLContextualOutput emlContextualOutput;
 
     private ScheduledFuture<?> heartbeatFuture;
     RobustConnection connection;
-    private boolean isRunning;
+    private volatile boolean isRunning;
     private final AtomicBoolean reconnectPending = new AtomicBoolean();
     private final AtomicBoolean setupGammaSynced = new AtomicBoolean(false);
     private final AtomicBoolean setupNeutronSynced = new AtomicBoolean(false);
@@ -166,10 +166,13 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     }
 
 
-    public void initMsgHandler() throws SensorHubException, IOException{
-//        if(commProviderModule == null || !commProviderModule.isStarted()){
-//            throw new SensorHubException("Comm provider is not initialized or not started");
-//        }
+    public synchronized void initMsgHandler() throws SensorHubException, IOException{
+        MessageHandler previous = messageHandler;
+        if (previous != null) {
+            messageHandler = null;
+            previous.requestStop();
+            previous.awaitStop();
+        }
 
         // Connect to input stream
         InputStream msgIn = new BufferedInputStream(commProviderModule.getInputStream());
@@ -430,7 +433,34 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     public synchronized void updateConfig(RapiscanConfig config) throws SensorHubException {
         super.updateConfig(config);
 
-        locationOutput.setLocationOutput(config.getLocation());
+        if (locationOutput != null && config != null) {
+            locationOutput.setLocationOutput(config.getLocation());
+        }
+
+        boolean emlEnabled = config != null && config.emlConfig != null && config.emlConfig.emlEnabled;
+        if (emlEnabled) {
+            if (emlContextualOutput == null || emlScanContextualOutput == null || emlAnalysisOutput == null) {
+                createEMLOutputs();
+            }
+            if (emlService == null) {
+                EMLService created = new EMLService(this);
+                emlService = created;
+                if (setupGammaOutput != null) {
+                    setupGammaOutput.registerListener(created);
+                }
+            } else if (config.setupGammaConfig != null) {
+                emlService.updateErnieSetup(
+                        config.setupGammaConfig.intervals,
+                        config.setupGammaConfig.occupancyHoldin);
+            }
+        } else if (emlService != null) {
+            EMLService previous = emlService;
+            emlService = null;
+            if (setupGammaOutput != null) {
+                setupGammaOutput.unregisterListener(previous);
+            }
+            previous.close();
+        }
     }
 
     public void onSetupGamma1Received(String[] sg1) {

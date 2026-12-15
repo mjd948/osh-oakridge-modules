@@ -166,6 +166,30 @@ public class PhonePushSensorTest {
     }
 
     @Test
+    public void farFutureFixTimestampDoesNotPoisonLocationOrWedgeTracking() throws Exception {
+        now.set(Instant.parse("2026-11-26T12:00:03Z").toEpochMilli());
+        Instant t1 = Instant.parse("2026-11-26T12:00:01Z");
+        var initialFix = new PhoneLiveBatch.Fix(35.9311, -84.3107, 250.0, 4.0, t1);
+        assertEquals(1, phone.ingestLive(new PhoneLiveBatch(1, null, null,
+                List.of(new PhoneLiveBatch.Sample(t1, 10.0, null, null, null, false, "NONE", null, initialFix)))).accepted());
+        assertEquals(35.9311, phone.getOutputs().get("location").getLatestRecord().getDoubleValue(1), 1e-9);
+
+        // Far-future fix.t (2099) must be ignored without latching lastFixMillis
+        Instant t2 = Instant.parse("2026-11-26T12:00:02Z");
+        var poisonedFix = new PhoneLiveBatch.Fix(10.0, 20.0, 0.0, 5.0, Instant.parse("2099-01-01T00:00:00Z"));
+        assertEquals(1, phone.ingestLive(new PhoneLiveBatch(1, null, null,
+                List.of(new PhoneLiveBatch.Sample(t2, 12.0, null, null, null, false, "NONE", null, poisonedFix)))).accepted());
+        assertEquals(35.9311, phone.getOutputs().get("location").getLatestRecord().getDoubleValue(1), 1e-9);
+
+        // Subsequent normal fix must still publish cleanly
+        Instant t3 = Instant.parse("2026-11-26T12:00:03Z");
+        var goodFix = new PhoneLiveBatch.Fix(35.9322, -84.3118, 250.0, 4.0, t3);
+        assertEquals(1, phone.ingestLive(new PhoneLiveBatch(1, null, null,
+                List.of(new PhoneLiveBatch.Sample(t3, 13.0, null, null, null, false, "NONE", null, goodFix)))).accepted());
+        assertEquals(35.9322, phone.getOutputs().get("location").getLatestRecord().getDoubleValue(1), 1e-9);
+    }
+
+    @Test
     public void silenceShowsThePhoneOfflineWithoutFailingTheModule() {
         phone.ingestLive(new PhoneLiveBatch(1, null, null, List.of(sample(T0, 100.0, true))));
         assertTrue(phone.isConnected());

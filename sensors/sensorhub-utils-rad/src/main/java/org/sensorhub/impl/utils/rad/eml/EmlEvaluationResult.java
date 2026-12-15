@@ -43,6 +43,8 @@ public record EmlEvaluationResult(
     public boolean isAutoReleaseNonThreat() {
         return "RELEASE".equalsIgnoreCase(result)
                 && !fallback
+                && !rpmNeutronAlert
+                && !ernieNeutronAlert
                 && (exceptionMessage == null || exceptionMessage.isBlank());
     }
 

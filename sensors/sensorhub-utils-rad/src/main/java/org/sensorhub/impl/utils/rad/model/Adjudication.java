@@ -47,6 +47,8 @@ public class Adjudication {
     public static final String ADJ_METADATA_PREFIX = "OSCAR_ADJ_META:";
 
     private static final int MAX_BATCH_ID_LENGTH = 128;
+    public static final int MAX_ISOTOPES = 256;
+    public static final int MAX_FILE_PATHS = 256;
 
     public enum SubmissionMode {
         EVENT_DETAILS,
@@ -437,7 +439,11 @@ public class Adjudication {
         dataBlock.setStringValue(index++, adjudication.getFeedback());
         dataBlock.setIntValue(index++, adjudication.getAdjudicationCode());
 
-        var isotopeCount = adjudication.getIsotopes().size();
+        List<String> isotopes = adjudication.getIsotopes() != null ? adjudication.getIsotopes() : List.of();
+        int isotopeCount = isotopes.size();
+        if (isotopeCount > MAX_ISOTOPES) {
+            throw new IllegalArgumentException("Isotope list exceeds maximum allowed count (" + MAX_ISOTOPES + ")");
+        }
         dataBlock.setIntValue(index++, isotopeCount);
 
         var isotopesArray = ((DataArrayImpl) resultStructure.getComponent("isotopes"));
@@ -445,11 +451,15 @@ public class Adjudication {
         dataBlock.updateAtomCount();
 
         for (int i = 0; i < isotopeCount; i++ )
-            dataBlock.setStringValue(index++, adjudication.getIsotopes().get(i));
+            dataBlock.setStringValue(index++, isotopes.get(i));
         
         dataBlock.setStringValue(index++, adjudication.getSecondaryInspectionStatus().toString());
 
-        var filesCount = adjudication.getFilePaths().size();
+        List<String> filePaths = adjudication.getFilePaths() != null ? adjudication.getFilePaths() : List.of();
+        int filesCount = filePaths.size();
+        if (filesCount > MAX_FILE_PATHS) {
+            throw new IllegalArgumentException("File path list exceeds maximum allowed count (" + MAX_FILE_PATHS + ")");
+        }
         dataBlock.setIntValue(index++, filesCount);
 
         var filesArray = ((DataArrayImpl) resultStructure.getComponent("filePaths"));
@@ -457,7 +467,7 @@ public class Adjudication {
         dataBlock.updateAtomCount();
 
         for (int i = 0; i < filesCount; i++ )
-            dataBlock.setStringValue(index++, adjudication.getFilePaths().get(i));
+            dataBlock.setStringValue(index++, filePaths.get(i));
         
         dataBlock.setStringValue(index++, adjudication.getOccupancyObsId());
         dataBlock.setStringValue(index, adjudication.getVehicleId());
@@ -472,15 +482,21 @@ public class Adjudication {
         var feedback = dataBlock.getStringValue(index++);
         var adjudicationCode = dataBlock.getIntValue(index++);
         var isotopeCount = dataBlock.getIntValue(index++);
+        if (isotopeCount < 0 || isotopeCount > MAX_ISOTOPES) {
+            throw new IllegalArgumentException("Isotope count out of allowed range (0.." + MAX_ISOTOPES + "): " + isotopeCount);
+        }
 
-        List<String> isotopes = new ArrayList<>();
+        List<String> isotopes = new ArrayList<>(isotopeCount);
         for (int i = 0; i < isotopeCount; i++)
             isotopes.add(dataBlock.getStringValue(index++));
 
         var secondaryInspectionStatus = SecondaryInspectionStatus.valueOf(dataBlock.getStringValue(index++));
         var filePathCount = dataBlock.getIntValue(index++);
+        if (filePathCount < 0 || filePathCount > MAX_FILE_PATHS) {
+            throw new IllegalArgumentException("File path count out of allowed range (0.." + MAX_FILE_PATHS + "): " + filePathCount);
+        }
 
-        List<String> filePaths = new ArrayList<>();
+        List<String> filePaths = new ArrayList<>(filePathCount);
         for (int i = 0; i < filePathCount; i++)
             filePaths.add(dataBlock.getStringValue(index++));
 

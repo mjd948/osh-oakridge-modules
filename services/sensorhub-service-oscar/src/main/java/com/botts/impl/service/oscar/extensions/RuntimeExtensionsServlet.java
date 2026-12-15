@@ -5,6 +5,7 @@
 package com.botts.impl.service.oscar.extensions;
 
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -268,6 +269,7 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 case "/ocr/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadOcrPackage(fn, req.getInputStream());
+                    auditExtension(req, "extension", "ocr_upload", "OcrExtension", fn, "Uploaded Vehicle OCR package '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/ocr/action" -> {
@@ -275,6 +277,7 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                     String action = getString(body, "action");
                     if ("reset".equals(action)) {
                         manager.resetOcrToDefault();
+                        auditExtension(req, "extension", "ocr_reset", "OcrExtension", "ocr", "Reset Vehicle OCR runtime to default");
                         sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                     } else {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported OCR action: " + action);
@@ -286,6 +289,7 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                     boolean defaultBasemap = !"false".equalsIgnoreCase(req.getParameter("defaultBasemap"));
                     manager.getOfflineMapManager().uploadAndActivate(
                             fn, displayName, defaultBasemap, req.getInputStream(), prefix);
+                    auditExtension(req, "extension", "map_upload", "OfflineMapPack", fn, "Uploaded and activated offline map pack '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/maps/action" -> {
@@ -310,12 +314,16 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                             return;
                         }
                     }
+                    auditExtension(req, "extension", "map_" + action, "OfflineMapPack", getString(body, "fileName"),
+                            "Offline map action '" + action + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/spectroscopy/upload" -> {
                     String fn = requireFileName(req);
                     String mode = req.getParameter("executionMode");
                     manager.uploadSpectroscopyPackage(fn, mode, req.getInputStream());
+                    auditExtension(req, "extension", "spectroscopy_upload", "SpectroscopyExtension", fn,
+                            "Uploaded spectroscopy library '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/spectroscopy/action" -> {
@@ -329,11 +337,15 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported spectroscopy action: " + action);
                         return;
                     }
+                    auditExtension(req, "extension", "spectroscopy_" + action, "SpectroscopyExtension", "spectroscopy",
+                            "Spectroscopy action '" + action + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/trusted-certs/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadTrustedCertificate(fn, req.getInputStream());
+                    auditExtension(req, "security", "trusted_cert_upload", "TrustedCertificate", fn,
+                            "Uploaded trusted CA certificate '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/trusted-certs/action" -> {
@@ -347,11 +359,15 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported trusted-certs action: " + action);
                         return;
                     }
+                    auditExtension(req, "security", "trusted_cert_" + action, "TrustedCertificate",
+                            getString(body, "fileName"), "Trusted certificate action '" + action + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/policy-packs/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadPolicyPack(fn, req.getInputStream());
+                    auditExtension(req, "extension", "policy_pack_upload", "PolicyPack", fn,
+                            "Uploaded adjudication/policy pack '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/policy-packs/action" -> {
@@ -363,11 +379,15 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported policy-packs action: " + action);
                         return;
                     }
+                    auditExtension(req, "extension", "policy_pack_reset", "PolicyPack", "policy-pack",
+                            "Reset policy pack to default");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/diagnostics/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadDiagnosticsPackage(fn, req.getInputStream());
+                    auditExtension(req, "extension", "diagnostics_upload", "DiagnosticsPack", fn,
+                            "Uploaded predictive diagnostics pack '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/diagnostics/action" -> {
@@ -375,6 +395,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                     String action = getString(body, "action");
                     if ("reset".equals(action)) {
                         manager.resetDiagnosticsToDefault();
+                        auditExtension(req, "extension", "diagnostics_reset", "DiagnosticsPack", "diagnostics",
+                                "Reset predictive diagnostics rules to default");
                         sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                     } else {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported diagnostics action: " + action);
@@ -383,16 +405,24 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 case "/sop", "/sop/upload" -> {
                     UploadedSopPayload sopUpload = readSopUploadPayload(req);
                     Map<String, Object> activeSop = manager.uploadSopPack(sopUpload.fileName(), sopUpload.bytes());
+                    auditExtension(req, "sop", "update", "OrganizationSopPack", sopUpload.fileName(),
+                            "Updated Organization SOP pack '" + sopUpload.fileName() + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, activeSop);
                 }
                 case "/sop/reset" -> {
-                    sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+                    Map<String, Object> resetSop = manager.resetSopPack();
+                    auditExtension(req, "sop", "reset", "OrganizationSopPack", "sop",
+                            "Reset Organization SOP pack to built-in default");
+                    sendJson(resp, HttpServletResponse.SC_OK, resetSop);
                 }
                 case "/sop/action" -> {
                     JsonObject body = readJsonBody(req);
                     String action = getString(body, "action");
                     if ("reset".equals(action)) {
-                        sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+                        Map<String, Object> resetSop = manager.resetSopPack();
+                        auditExtension(req, "sop", "reset", "OrganizationSopPack", "sop",
+                                "Reset Organization SOP pack to built-in default");
+                        sendJson(resp, HttpServletResponse.SC_OK, resetSop);
                     } else {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported SOP action: " + action);
                     }
@@ -400,6 +430,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 case "/eml/upload" -> {
                     String fn = requireFileName(req);
                     manager.uploadEmlPlugin(fn, req.getInputStream());
+                    auditExtension(req, "extension", "eml_upload", "EmlPlugin", fn,
+                            "Uploaded external EML plugin archive '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/eml/action" -> {
@@ -411,6 +443,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported EML action: " + action);
                         return;
                     }
+                    auditExtension(req, "extension", "eml_" + action, "EmlPlugin", "eml",
+                            "Unloaded/reset external EML plugin");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                 }
                 case "/uff/action" -> {
@@ -444,6 +478,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                                     winMin,
                                     fuzzy
                             );
+                            auditExtension(req, "extension", "uff_save_config", "CargoUffConfig", "cargo-uff",
+                                    "Updated Cargo UFF configuration (enabled=" + enabled + ", source=" + getString(body, "sourceType") + ")");
                             Map<String, Object> fullStatus = manager.getFullStatus(prefix);
                             fullStatus.put("uff", uffStatus);
                             sendJson(resp, HttpServletResponse.SC_OK, fullStatus);
@@ -471,6 +507,8 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                         }
                         case "reset" -> {
                             manager.getCargoUffManager().resetToDisabled();
+                            auditExtension(req, "extension", "uff_reset", "CargoUffConfig", "cargo-uff",
+                                    "Reset Cargo UFF configuration to disabled");
                             sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));
                         }
                         default -> sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, "Unsupported UFF action: " + action);
@@ -507,7 +545,10 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 return;
             }
             try {
-                sendJson(resp, HttpServletResponse.SC_OK, manager.resetSopPack());
+                Map<String, Object> resetSop = manager.resetSopPack();
+                auditExtension(req, "sop", "reset", "OrganizationSopPack", "sop",
+                        "Reset Organization SOP pack to built-in default (DELETE /sop)");
+                sendJson(resp, HttpServletResponse.SC_OK, resetSop);
             } catch (SecurityException se) {
                 logger.warn("Security policy rejected SOP reset on DELETE /sop: {}", se.getMessage());
                 sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, se.getMessage());
@@ -522,6 +563,28 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
             return;
         }
         sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown runtime extensions DELETE endpoint: " + sub);
+    }
+
+    private static void auditExtension(
+            HttpServletRequest req,
+            String category,
+            String action,
+            String targetType,
+            String targetId,
+            String summary
+    ) {
+        String actor = OscarServletSecurity.resolveUsername(req);
+        String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
+        String clientIp = req.getHeader("X-Forwarded-For");
+        if (clientIp == null || clientIp.isBlank()) {
+            clientIp = req.getRemoteAddr();
+        } else if (clientIp.contains(",")) {
+            clientIp = clientIp.substring(0, clientIp.indexOf(',')).trim();
+        }
+        OscarSettingsAuditLog.defaultLog().recordSimple(
+                actor, authMode, clientIp, category, action, targetType, targetId, targetId,
+                HttpServletResponse.SC_OK, summary
+        );
     }
 
     private record UploadedSopPayload(String fileName, byte[] bytes) {}

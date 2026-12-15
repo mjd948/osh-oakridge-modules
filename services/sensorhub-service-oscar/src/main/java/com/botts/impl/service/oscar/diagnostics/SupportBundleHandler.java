@@ -30,6 +30,7 @@ import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.module.ModuleEvent.ModuleState;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import org.sensorhub.api.system.ISystemGroupDriver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -335,12 +336,18 @@ public final class SupportBundleHandler implements IObjectHandler {
                 ? runtimeOscarVersion
                 : (configOriginVersion != null ? configOriginVersion : runtimeOscarVersion);
 
-        // 5. Bounded rolling log tail + recent per-module logs
+        // 5. Bounded rolling log tail + recent per-module logs + redacted settings audit trail
         LogCaptureResult logCapture = collectLogs(tailLinesEffective, maxPrimaryLogReadBytes, redactionStats);
         entries.put("backend/oscar.log", logCapture.primaryLogText.getBytes(StandardCharsets.UTF_8));
         for (Map.Entry<String, String> modLog : logCapture.moduleLogs.entrySet()) {
             entries.put("backend/module-logs/" + modLog.getKey(),
                     modLog.getValue().getBytes(StandardCharsets.UTF_8));
+        }
+        String recentAudit = OscarSettingsAuditLog.defaultLog()
+                .readRecentForSupportBundle(OscarSettingsAuditLog.DEFAULT_SUPPORT_BUNDLE_MAX_BYTES);
+        if (recentAudit != null && !recentAudit.isBlank()) {
+            String redactedAudit = SupportBundleRedactor.redactText(recentAudit, redactionStats);
+            entries.put("backend/admin-settings-audit.jsonl", redactedAudit.getBytes(StandardCharsets.UTF_8));
         }
 
         // 6. Redaction report & exact ZIP entry budgeting BEFORE building/writing summary.json
@@ -843,8 +850,7 @@ public final class SupportBundleHandler implements IObjectHandler {
                     .append(primaryLog != null ? primaryLog : "logs/oscar.log")
                     .append('\n');
         } else {
-            for (String rawLine : primaryLines) {
-                String sanitized = SupportBundleRedactor.redactText(rawLine, stats);
+            for (String sanitized : SupportBundleRedactor.redactLogLines(primaryLines, stats)) {
                 primaryBuilder.append(sanitized).append('\n');
                 if (isErrorLine(sanitized)) {
                     errorCount++;
@@ -912,8 +918,7 @@ public final class SupportBundleHandler implements IObjectHandler {
                 if (lines.isEmpty())
                     continue;
                 StringBuilder sb = new StringBuilder(lines.size() * 80);
-                for (String rawLine : lines) {
-                    String sanitized = SupportBundleRedactor.redactText(rawLine, stats);
+                for (String sanitized : SupportBundleRedactor.redactLogLines(lines, stats)) {
                     sb.append(sanitized).append('\n');
                     if (isErrorLine(sanitized)) {
                         pushHighlight(highlights, "[" + candidate.safeName() + "] " + sanitized);

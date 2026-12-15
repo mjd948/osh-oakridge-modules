@@ -1,4 +1,4 @@
-# OSCAR 4.5.0 (Gelato) ایڈمنسٹریٹر اور آپریٹر مینوئل
+# OSCAR 4.5.5 (Gelato) ایڈمنسٹریٹر اور آپریٹر مینوئل
 
 یہ مینوئل پہلے استعمال اور مکمل آپریشنل طریقہ کار کا احاطہ کرتا ہے، بشمول سرٹیفکیٹ پر اعتماد، سائن اِن، سائٹ ڈایاگرام کی جیو ریفرنسنگ، لین امپورٹ/دستی تخلیق، الارم ایڈجوڈیکیشن اور شواہد، واقعات (Events) کا جائزہ، قومی اعداد و شمار، رپورٹس، اور نوڈ فیڈریشن۔
 
@@ -39,7 +39,7 @@
 
 آپ کو درج ذیل چیزوں کی ضرورت ہوگی:
 
-- ایک انسٹال شدہ اور فعال OSCAR 4.5.0 ڈپلائمنٹ؛
+- ایک انسٹال شدہ اور فعال OSCAR 4.5.5 ڈپلائمنٹ؛
 - OSCAR کا URL، جو عموماً `https://oscar.local/` ہوتا ہے جب تک ڈپلائمنٹ کے دوران کوئی دوسرا ہوسٹ نام منتخب نہ کیا گیا ہو؛
 - `/admin/` کے لیے ایک ایڈمنسٹریٹر اکاؤنٹ؛
 - منظور شدہ سائٹ تصویر اور اس کے نچلے بائیں (lower-left) اور اوپری دائیں (upper-right) کونوں کے عرض البلد/طول البلد (latitude/longitude)؛
@@ -72,7 +72,7 @@
 | **ڈیلی فائل اور ریکارڈ کوڈز (`GB`، `GS`، `GA`، `NS`، `GX`، `SG1`–`SG3`، `SN1`–`SN2`)** | خام RPM پیغامات کا فی لین روزانہ CSV لاگ جو OSCAR کے کریش سے قابلِ بحالی ڈیلی جرنل میں ہم وقت (synchronously) محفوظ ہوتا ہے (PostgreSQL یا Parquet میں قطاریں دوہرائے بغیر لائیو اسٹریم ہوتا ہے) اور آج کے فعال جرنل نیز مکمل شدہ دنوں کی CSV فائلوں دونوں سے بلاتعطل فراہم کیا جاتا ہے۔ اہم کوڈز: `GB`/`NB` = گیما/نیوٹران بیک گراؤنڈ، `GS` = آکیوپینسی کا آغاز، `GC`/`NC` = گیما/نیوٹران کاؤنٹ پروفائل، `GA`/`NA`/`NS` = گیما/نیوٹران الارم، `GX` = آکیوپینسی کا اختتام، `TT`/`TC` = ٹیمپر فالٹ/کلیئر، اور `SG1`–`SG3`/`SN1`–`SN2` = روزانہ گیما/نیوٹران ہارڈویئر سیٹ اپ پیرامیٹرز (جو Rapiscan ڈرائیور پر خودکار لاگو ہوتے ہیں)۔ |
 | **ایونٹ UUID (Event UUID)** | ہر آکیوپینسی ایونٹ کو تفویض کردہ عالمی منفرد شناخت کار (`UUID`) تاکہ آپریٹرز تلاش کر سکیں، QR خلاصے ایکسپورٹ کر سکیں، اور رپورٹس نیز فیڈریٹڈ نوڈز میں عین اسی ایونٹ کا سراغ لگا سکیں۔ |
 | **آپریشنل ویو (Operational View)** | ایک نامزد فلٹر جسے اوپری بار کے **Scoped View** ڈراپ ڈاؤن سے (یا `?view=<key>` / `/view/<key>` URLs کے ذریعے) منتخب کیا جا سکتا ہے، اور جو کسی ورک اسٹیشن کے Dashboard، Events، Status of Health، Map، اور Report Generator کو ہر صارف کی تفویض کردہ ویو اجازتوں کا احترام کرتے ہوئے لینز کے ایک مخصوص گروپ تک محدود رکھتا ہے۔ |
-| **Parquet کولڈ ٹائر (`PARQUET_PRIMARY`)** | PostgreSQL اور PostGIS پر OSCAR 4.5.0 کا واحد اسٹوریج موڈ۔ PostgreSQL میں 30 منٹ کی فعال اسٹیجنگ ونڈو رکھی جاتی ہے، جس کے بعد پسِ منظر آرکائیونگ خودکار طور پر مکمل پارٹیشنز کو کمپریسڈ Apache Parquet آرکائیوز میں ایکسپورٹ کر دیتی ہے—جس سے ایک بار لکھے جانے والے تیز رفتار ٹیلی میٹری ڈیٹا کو کمپیکٹ اور قابلِ تلاش ایونٹ آرکائیوز سے الگ کر دیا جاتا ہے—جبکہ ڈیلی فائلیں تہرے اسٹوریج (triple-storage) کے بغیر براہِ راست جرنل میں اسٹریم ہوتی ہیں۔ |
+| **Parquet کولڈ ٹائر (`PARQUET_PRIMARY`)** | PostgreSQL اور PostGIS پر OSCAR 4.5.5 کا واحد اسٹوریج موڈ۔ PostgreSQL میں 30 منٹ کی فعال اسٹیجنگ ونڈو رکھی جاتی ہے، جس کے بعد پسِ منظر آرکائیونگ خودکار طور پر مکمل پارٹیشنز کو کمپریسڈ Apache Parquet آرکائیوز میں ایکسپورٹ کر دیتی ہے—جس سے ایک بار لکھے جانے والے تیز رفتار ٹیلی میٹری ڈیٹا کو کمپیکٹ اور قابلِ تلاش ایونٹ آرکائیوز سے الگ کر دیا جاتا ہے—جبکہ ڈیلی فائلیں تہرے اسٹوریج (triple-storage) کے بغیر براہِ راست جرنل میں اسٹریم ہوتی ہیں۔ |
 | **محفوظ کردہ 5 فریم میڈیا (Retained 5-Frame Media)** | ہر الارم آکیوپینسی کے لیے OSCAR یکساں فاصلے پر 5 JPEG اسنیپ شاٹس (`frame-01.jpg` سے `frame-05.jpg`) اخذ کرتا ہے۔ 30 دن بعد ثانوی فریمز (`01`، `02`، `04`، `05`) حذف کر دیے جاتے ہیں جبکہ وسطی کلیدی فریم (`frame-03.jpg`) محفوظ رہتا ہے۔ |
 | **کنٹینر اور لائسنس پلیٹ OCR (`Vehicle OCR`)** | اختیاری فی لین پسِ منظر OCR (ڈیفالٹ طور پر غیر فعال) جو سرور CPU اور میموری کی گنجائش کے مطابق غیر ہم وقت (asynchronously) طور پر ISO 6346 شپنگ کنٹینر کوڈز (چیک-ڈجٹ تصدیق کے ساتھ) اور لائسنس پلیٹس پڑھتا ہے۔ یہ تاریخ کے لحاظ سے منظم JPEG شواہد کے کراپس `frame-03.jpg` کے ساتھ محفوظ کرتا ہے (ڈیفالٹ ریٹینشن 365 دن) اور تصدیق شدہ کنٹینرز یا زیادہ اعتماد (`>= 85%`) والی پلیٹس کے لیے **Vehicle ID** خودکار پُر کر دیتا ہے؛ جب **Alarms Only** غیر منتخب ہو تو غیر-الارم کلپس اسکین ہو کر فوراً حذف کر دیے جاتے ہیں۔ |
 | **کارگو NII (`WCO UFF 2.0` اور `3.0.0`)** | تجارتی کارگو ایکس رے معائنہ آرکائیوز (`.uff`) کے لیے اختیاری انضمام (ڈیفالٹ طور پر غیر فعال)۔ آپریٹرز کسی بھی وقت **Secondary Inspection** میں مقامی `.uff` فائلیں اپ لوڈ کر سکتے ہیں، یا ایڈمنسٹریٹرز صرف-پڑھنے (read-only) کے لیے نیٹ ورک شیئر منسلک کر سکتے ہیں تاکہ تازہ ترین-اوّل شاردڈ انڈیکسنگ، 16-بٹ ریڈیوگراف ویونگ، اور درست یا 1-حرفی فزی (fuzzy) کنٹینر/پلیٹ مطابقت حاصل کی جا سکے۔ |
@@ -85,7 +85,7 @@
 | **RPM لائٹس اور ساؤنڈ (`WebRelay-Quad`)** | ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) پلر اور معاون ڈرائی-کانٹیکٹ یونٹس کے لیے اختیاری فی لین نیٹ ورک ریلے انضمام (ڈیفالٹ طور پر غیر فعال)۔ یہ **Automatic (`AUTO`)** الارم گیٹ کیپنگ (`Code 9999: EML Non-Threat` اور اختیاری طور پر `Code 9998` پر فزیکل لائٹس اور ساؤنڈ روکنا، قابلِ کارروائی الارمز پر گیما/نیوٹران اشارے پلس کرنا، اور بند ہونے پر fail-safe رہنا)، **Pass-Through (`PASS_THROUGH`)**، **Muted (`MUTED`)**، اور لائیو دستی ایڈمنسٹریٹر کنٹرولز فراہم کرتا ہے۔ |
 | **سائیڈ بائی سائیڈ CAS RPM ایج پراکسی (`oscar-rpm-proxy`)** | ایسے پورٹلز کے لیے اختیاری الگ کنٹینر سروس (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) جو موجودہ سینٹرل الارم اسٹیشن (CAS) کے ساتھ OSCAR چلاتے ہیں۔ یہ Port-Mapped (`11601..11650`) یا Transparent Virtual-IP `:1600` موڈ کے ذریعے `< 1 ms` تاخیر پر `1–50` Rapiscan RPM TCP فیڈز کو تقسیم (fan out) کرتی ہے، کیشڈ سیٹ اپ فریمز دوبارہ چلاتی ہے، OSCAR ری اسٹارٹس/اپ گریڈز کے دوران CAS کو منسلک رکھتی ہے، اور `<= 4.0 s` میں فزیکل RPM منقطع ہونے کی اطلاع آگے منتقل کرتی ہے۔ |
 | **کسٹم ڈیش بورڈز (`/dashboards`)** | بائیں نیویگیشن ڈراور میں اختیاری (opt-in) ملٹی-وجیٹ ورک اسپیس جو تمام معیاری OSCAR صفحات کو جوں کا توں رکھتا ہے۔ یہ اسٹارٹر ٹیمپلیٹس (**Multi-Lane Wallboard**، **Alarm & Map Overview**، **Statistics Overview**، **Dashboard**، اور **Blank dashboard**)، فی آپریٹر/ویو علیحدگی، تصدیق شدہ JSON امپورٹ/ایکسپورٹ (`<= 512 KiB`)، عالمی سمعی الارم مانیٹرنگ، اور 50-لین کارکردگی کی حفاظتی حدود (`<= 4` لائیو ویڈیو وجیٹس، `<= 6` لائیو چارٹس، اور `>= 60 s` خودکار اعداد و شمار ریفریش) فراہم کرتا ہے۔ |
-| **موبائل ڈیٹیکٹر سسٹم (`Mobile Detector System`)** | پہنے جانے والے **RS-350** بیک پیکس (1,024-چینل اسپیکٹرا + `WebID`) اور دستی **Kromek D5** واکرز (4,096-چینل اسپیکٹرا) کے لیے مخصوص SensorHub Admin ماڈیول، جو موبائل یونٹس کو مقررہ وہیکل پورٹلز سے صاف طور پر الگ رکھتا ہے۔ یہ **Map (`/map`)** پر GPS گشت کے راستے اور الارم ہاٹ اسپاٹس ریکارڈ کرتا ہے، **Status of Health (`/health`)** پر انڈور/بغیر-GPS آن لائن ہارٹ بیٹس برقرار رکھتا ہے، اور **Lane View (`/lane-view`)** پر لائیو اسپیکٹرا دکھاتا ہے۔ |
+| **موبائل ڈیٹیکٹر سسٹم (`Mobile Detector System`)** | پہنے جانے والے **RS-350** بیک پیکس (1,024-چینل اسپیکٹرا + `WebID`) اور دستی **Kromek D5** واکرز (4,096-چینل اسپیکٹرا) کے لیے مخصوص Admin Console (`/admin/`) ماڈیول، جو موبائل یونٹس کو مقررہ وہیکل پورٹلز سے صاف طور پر الگ رکھتا ہے۔ یہ **Map (`/map`)** پر GPS گشت کے راستے اور الارم ہاٹ اسپاٹس ریکارڈ کرتا ہے، **Status of Health (`/health`)** پر انڈور/بغیر-GPS آن لائن ہارٹ بیٹس برقرار رکھتا ہے، اور **Lane View (`/lane-view`)** پر لائیو اسپیکٹرا دکھاتا ہے۔ |
 | **UPS اور منظم محفوظ شٹ ڈاؤن** | اختیاری مقامی ہوسٹ پاور پروٹیکشن مانیٹرنگ (Linux پر `oscar.sh ups`؛ Windows 11 پر `oscar.bat ups`)، جو غیر کنفیگر ہونے پر پوشیدہ رہتی ہے۔ فعال ہونے پر **Status of Health (`/health`)** لائیو بیٹری چارج، رن ٹائم، اور لوڈ دکھاتا ہے، بجلی منقطع ہونے یا خرابی کی صورت میں ہر OSCAR Viewer صفحے پر اوپری بار میں **UPS Power Alert** بینر ظاہر ہوتا ہے، اور کم بیٹری کی حد پر پہنچنے پر منظم، ڈیٹابیس-محفوظ شٹ ڈاؤن شروع ہوتا ہے (پاور آف سے پہلے OSCAR کو صاف طور پر ڈرین اور PostgreSQL کو فلش کرتے ہوئے)۔ |
 | **طویل المدتی صحت کی صورتحال (Predictive Subsystem Health)** | محدود `O(1)` فی گھنٹہ ہیلتھ رول اپ اور کئی مہینوں کا رجحان تجزیہ انجن جو پورٹل ڈیٹیکٹرز، کیمروں، OCR، موبائل یونٹس، سائٹ نیٹ ورکنگ، ہوسٹ اسٹوریج/درجہ حرارت، UPS پاور، اور کنٹرولرز کو کمپریسڈ ماہانہ شاردز (`<stateDir>/subsystem-health/`) میں صفر SQL انڈیکسز اور UI درخواستوں پر صفر DuckDB کوئریز کے ساتھ ٹریک کرتا ہے۔ |
 | **مینٹیننس انڈیکیٹر (`DTC`)** | ایک ڈائیگناسٹک ٹربل کوڈ (`DIAG-...`) جو اس وقت `ADVISORY`، `MAINTENANCE`، یا `CRITICAL` شدت پر جاری ہوتا ہے جب مسلسل ٹیلی میٹری کیلیبریٹڈ اصولوں کی خلاف ورزی کرے۔ ہر کارڈ میں مشاہدہ شدہ شواہد، آپریٹر پر اثر، ممکنہ اسباب، فیلڈ چیکس، اور اصول کا ماخذ (`Diagnosed by:` / `ruleId@version`) درج ہوتا ہے، اور یہ Smart Re-Arming (`Snooze`، `Dismiss at Baseline`، `Resolve`) کو سپورٹ کرتا ہے۔ |
@@ -164,13 +164,34 @@ Android اور iOS کے براؤزرز `Passkey` کی اجازت دینے سے �
 
 ایڈمنسٹریشن انٹرفیس یا OSCAR Viewer کے اوپری حصے میں زبان کا انتخاب کنندہ (یا **Settings**، جس پر **گیئر آئیکن** ہے) استعمال کریں۔ تنگ فون اسکرینوں (`< 900 px`) پر، OSCAR Viewer کا اوپری بار گلوب آئیکن اور زبان کے کوڈ والا ایک مختصر بٹن (مثلاً `UR`) دکھاتا ہے جو مکمل زبان کا مینو کھولتا ہے، جبکہ یہ انتخاب کنندہ نیویگیشن ڈراور اور **Settings** میں بھی دستیاب رہتا ہے۔ انگریزی، ہسپانوی، فرانسیسی، اور یونانی معاونت یافتہ ہیں۔ یہ انتخاب دونوں انٹرفیسز کے درمیان مشترک ہوتا ہے اور مطلوبہ انٹرفیس کے لوڈ یا ری لوڈ ہونے پر نافذ ہوتا ہے۔ یہ README ٹیب خودکار طور پر متعلقہ مقامی مینوئل کھولتا ہے، اور تمام 40 بنڈلڈ آف لائن `1080p` `30 fps` ویڈیو گائیڈز میں مقامی انگریزی (`en`)، ہسپانوی (`es`)، فرانسیسی (`fr`)، اور یونانی (`el`) سب ٹائٹل ٹریکس شامل ہیں جو آپریٹر کی منتخب کردہ زبان کے ساتھ خودکار تبدیل ہو جاتے ہیں۔ کسی بھی OSCAR اپ گریڈ کے بعد **Help (`?`) → What's New** کھولیں تاکہ صارف پر اثر انداز ہونے والے کنٹرول اپ ڈیٹس کا جائزہ لیں اور براہِ راست اپ ڈیٹ شدہ ہیلپ ٹیبز اور ویڈیو گائیڈز تک پہنچیں۔
 
-### 3.2 تین اعمال جن میں الجھن ہونا آسان ہے
+### 3.2 متحد ایڈمن کنسول (`/admin/`)، انتباہی نوٹس، خطرے کا علاقہ اور آڈٹ لاگ
 
-- **Upload** منتخب فائل کو فوراً OSCAR پر بھیجتا ہے اور، CSV کی صورت میں، فعال ان-میموری ماڈیول رجسٹری میں نئی لینز بنا دیتا ہے۔ یہ مستقل (persisted) ماڈیول کنفیگریشن محفوظ نہیں کرتا۔
-- **Apply Changes** فی الحال دکھائے گئے ماڈیول فارم کو کمٹ کرتا ہے اور اس ماڈیول کی رن ٹائم کنفیگریشن کو اپ ڈیٹ کرتا ہے۔
-- ایڈمنسٹریشن ہیڈر میں **Save** ایک تصدیقی ڈائیلاگ کھولتا ہے۔ **Yes** منتخب کریں اور **SensorHub Configuration Saved** کا انتظار کریں؛ صرف اسی وقت مکمل ماڈیول کنفیگریشن لکھی جاتی ہے تاکہ وہ ری اسٹارٹ کے بعد بھی برقرار رہے۔
+OSCAR `4.5.0+` پرانے Vaadin `/sensorhub/admin` (`302 -> /admin/`) کو 11 زبانوں کے مقامی **ایڈمن کنسول** (`/admin/`) سے تبدیل کرتا ہے۔ **Save & Apply** ایک ہی مرحلے میں `config.json` محفوظ کرتا ہے، اور اس میں پاس ورڈ ماسکنگ (`hasSecret`)، **انتباہی نوٹس**، سرخ **خطرے کا علاقہ (Danger Zone)**، سرور پر مقفل فیلڈز اور محدود **سیٹنگز آڈٹ لاگ** (`/admin?tab=auditLog`، `<= 10 MiB`، CSV/JSON ایکسپورٹ اور سپورٹ بنڈل سمیت) شامل ہیں۔
 
-کسی بھی کامیاب سیٹ اپ کے بعد جہاں دستیاب ہو **Apply Changes** اور پھر **Save** استعمال کریں۔ اپ لوڈ کی کامیابی کا پیغام صرف یہ ثابت کرتا ہے کہ فائل قبول کر لی گئی؛ یہ بذاتِ خود یہ ثابت نہیں کرتا کہ ہر ڈیوائس منسلک ہو سکتی ہے یا تمام تبدیلیاں مستقل محفوظ ہو چکی ہیں۔
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>ویڈیو گائیڈ (#44): انتباہی نوٹس، خطرے کا علاقہ، مقفل فیلڈز اور سیٹنگز آڈٹ لاگ</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو" default>
+  </video>
+
+</details>
 
 ### 3.3 غیر-IT صارفین اور رسائی (`/users`)، آف لائن Passkeys، مستقل سیشنز اور بلک QR اندراج
 
@@ -194,6 +215,7 @@ Android اور iOS کے براؤزرز `Passkey` کی اجازت دینے سے �
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#19، 24.4s): صارفین، بلک QR دعوت نامے، آف لائن Passkeys اور فیڈریشن ٹوکنز کا انتظام</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@ Android اور iOS کے براؤزرز `Passkey` کی اجازت دینے سے �
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 بلٹ اِن 4 سطحی بے راز سائٹ آرکیٹیکچر اور نیٹ ورک حوالہ (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@ OSCAR `4.5.0+` `/admin/?tab=siteReference`، `/health`، **مدد (`?`)** اور
 
 ## 4. OSCAR Service Module کی ترتیب
 
-بائیں نیویگیشن میں **Services > OSCAR Service Module** کھولیں۔
+**`/admin/`** کھولیں اور **OSCAR سروس (`OSCAR Service`)** ٹیب منتخب کریں۔
 
 ![OSCAR Service Module عمومی کنفیگریشن](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -302,6 +325,7 @@ OSCAR Service Module کنفیگریشن میں **Custom Disposition Codes** (`cu
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#04، 12.3s): OSCAR سروس ریٹینشن اور کسٹم ڈسپوزیشن کوڈز کی ترتیب</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@ OSCAR Service Module کنفیگریشن میں **Custom Disposition Codes** (`cu
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#07، 11.8s): بیرونی EML VM-250 پلگ اِن اپ لوڈ کریں اور فی لین EML فعال کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@ OSCAR Service Module کنفیگریشن میں **Custom Disposition Codes** (`cu
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. جیو ریفرنسڈ سائٹ ڈایاگرام بنائیں اور اپ لوڈ کریں
@@ -379,13 +406,14 @@ Google Maps میں کسی نقطے پر رائٹ کلک کر کے اس کا اع
 
 ![سائٹ ڈایاگرام کا کامیاب اپ لوڈ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. **Apply Changes** منتخب کریں، پھر عالمی **Save** بٹن دبائیں۔
+4. **Save & Apply** منتخب کریں، پھر عالمی **Save** بٹن دبائیں۔
 5. OSCAR Viewer کھولیں یا ری لوڈ کریں اور تصدیق کریں کہ تصویر نقشے کے ساتھ درست ہم آہنگ ہے اور ابتدائی نقشے کے پھیلاؤ کو پُر کرتی ہے۔
 
 دوسری درست تصویر اپ لوڈ کرنے سے فعال ڈایاگرام کا حوالہ تبدیل ہو جاتا ہے؛ اس سے لین کے نقاط تبدیل نہیں ہوتے۔ اگر اپ لوڈ غلط یا غائب حدود کی اطلاع دے تو دوبارہ کوشش کرنے سے پہلے نقاط کی ترتیب اور رینج درست کریں۔
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#06، 14.9s): Lane System اور جیو ریفرنسڈ سائٹ ڈایاگرام کی ترتیب</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@ Google Maps میں کسی نقطے پر رائٹ کلک کر کے اس کا اع
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. `config.csv` کے ذریعے لینز امپورٹ یا ایکسپورٹ کریں
@@ -411,7 +440,7 @@ Google Maps میں کسی نقطے پر رائٹ کلک کر کے اس کا اع
 ![کامیاب CSV اپ لوڈ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. **Sensors** کھولیں اور ہر نئی لین نیز اس کے تیار کردہ RPM/کیمرہ سب ماڈیولز کا معائنہ کریں۔ لوڈنگ غیر ہم وقت (asynchronous) ہوتی ہے، اس لیے تمام قطاروں کے ظاہر ہونے کے لیے وقت دیں۔
-5. فی لین کسی بھی قدر کو درست کریں، **Apply Changes** استعمال کریں، عالمی **Save** منتخب کریں، **Yes** کی تصدیق کریں، اور **SensorHub Configuration Saved** کا انتظار کریں۔ **Yes** منتخب کیے بغیر تصدیقی ڈائیلاگ کھولنے سے محفوظ نہیں ہوتا۔ جب تک عالمی Save کامیاب نہ ہو جائے، امپورٹ شدہ لینز صرف میموری میں موجود رہتی ہیں اور ری اسٹارٹ پر غائب ہو سکتی ہیں۔
+5. فی لین کسی بھی قدر کو درست کریں، **Save & Apply** استعمال کریں، عالمی **Save** منتخب کریں، **Yes** کی تصدیق کریں، اور **SensorHub Configuration Saved** کا انتظار کریں۔ **Yes** منتخب کیے بغیر تصدیقی ڈائیلاگ کھولنے سے محفوظ نہیں ہوتا۔ جب تک عالمی Save کامیاب نہ ہو جائے، امپورٹ شدہ لینز صرف میموری میں موجود رہتی ہیں اور ری اسٹارٹ پر غائب ہو سکتی ہیں۔
 6. منصوبہ بند تصدیقی وقفے کے دوران، معاونت یافتہ ڈپلائمنٹ کمانڈ کے ذریعے OSCAR کو ری اسٹارٹ کریں، دوبارہ سائن اِن کریں، اور تصدیق کریں کہ ہر متوقع لین اور اس کے RPM/کیمرہ ذیلی ماڈیولز **Sensors** کے تحت دوبارہ ظاہر ہوتے ہیں۔ جب تک یہ ری اسٹارٹ جانچ کامیاب نہ ہو جائے، امپورٹ کو مکمل تصور نہ کریں۔
 
 ![Sensors میں امپورٹ شدہ لینز](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@ Google Maps میں کسی نقطے پر رائٹ کلک کر کے اس کا اع
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#05، 10.6s): ملٹی لین اسپریڈشیٹ کنفیگریشن (config.csv) سنک کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@ Google Maps میں کسی نقطے پر رائٹ کلک کر کے اس کا اع
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 درست اسکیما (Exact schema)
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` اور اس کے بعد `.\oscar.bat rpm-proxy start`
 
-تیار کردہ `oscar-proxied-lanes.csv` کو OSCAR میں اپ لوڈ کریں (**Upload Lane Configuration Spreadsheet (CSV)** -> **Apply Changes** -> عالمی **Save**) تاکہ OSCAR مقامی `oscar-rpm-proxy` لسنرز سے جڑ جائے جبکہ موجودہ CAS بغیر کسی رکاوٹ کے چلتا رہے۔
+تیار کردہ `oscar-proxied-lanes.csv` کو OSCAR میں اپ لوڈ کریں (**`/admin/` → Lanes & CSV → Import CSV → Confirm & Import**) تاکہ OSCAR مقامی `oscar-rpm-proxy` لسنرز سے جڑ جائے جبکہ موجودہ CAS بغیر کسی رکاوٹ کے چلتا رہے۔
 
 ## 7. Lane System دستی طور پر بنائیں
 
 دستی تخلیق ایک لین، غیر معمولی ہارڈویئر، یا مسائل کے حل کے لیے مفید ہے۔ بڑی سائٹس کو عموماً CSV طریقہ کار استعمال کرنا چاہیے اور پھر ہر لین کا جائزہ لینا چاہیے۔
 
-### 7.1 درست اضافے کا عمل منتخب کریں
+### 7.1 `/admin/` میں لین شامل، ترتیب یا ریٹائر کریں
 
-ٹاپ-لیول لین بنانے کے لیے **Sensors** پر رائٹ کلک کریں یا اس کا ایڈ (add) عمل استعمال کریں۔ کانٹیکسٹ مینیو میں:
-
-- **Add New Module** ایک ٹاپ-لیول ماڈیول بناتا ہے۔ اسے نئے **Lane System** کے لیے استعمال کریں۔
-- **Add Submodule** منتخب سسٹم کے تحت ایک ذیلی ماڈیول بناتا ہے۔ اسے موجودہ لین کے ساتھ دستی طور پر ڈرائیور منسلک کرنے کے لیے استعمال کریں۔ ایک Lane System کے اندر دوسرا Lane System نہ بنائیں جب تک جان بوجھ کر نیسٹڈ سسٹمز درکار نہ ہوں۔
-- **Restart**، **Stop**، اور **Force Init** منتخب ماڈیول کو کنٹرول کرتے ہیں۔
-- **Remove Module** اس کی کنفیگریشن ہٹاتا ہے۔ جب کسی لین کے لیے **Delete Data on Lane Removal** فعال ہو، تو ہٹانے سے اس لین کے محفوظ مشاہدات، ڈیٹاسٹریمز، اور سسٹم ریکارڈز بھی حذف ہو جاتے ہیں۔
-- **Select/Deselect All** صرف ٹری کے انتخاب کو بدلتا ہے۔
+**ایڈمن کنسول** (`/admin/`) میں **لینز اور CSV** کھول کر **لین شامل کریں** (یا **تمام ماڈیولز** ← **ماڈیول شامل کریں**) پر کلک کریں۔ لین حذف/ریٹائر کرنے پر (`4.5.5+`) وہ لائیو **نقشے** (`/map`)، **ڈیش بورڈ** اور **صحت کی کیفیت** سے فوراً ہٹ جاتی ہے، جبکہ **ایونٹ لاگ** اور **رپورٹس** میں 100% تاریخی ریکارڈ محفوظ رہتا ہے۔
 
 ![سینسر کانٹیکسٹ مینیو](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -561,7 +586,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Operational View Keys | اس لین کو دکھانے کی مجاز ورک اسٹیشن ویو کلیدوں کی اختیاری فہرست۔ ہر کلید الگ سے شامل کریں؛ 1–63 چھوٹے ASCII حروف (`a`–`z`)، اعداد، یا ہائفن استعمال کریں، شروع یا آخر میں ہائفن نہ ہو۔ جب لین کے لیے کوئی اسکوپڈ ویو تفویض نہ کرنا ہو تو خالی چھوڑ دیں۔ |
 | Extended Occupancy Threshold (min) | منٹوں میں دورانیہ (`1`–`1440`، ڈیفالٹ `1`) جس کے بعد فعال آکیوپینسی `Fault - Extended Occupancy` اسٹیٹس آبزرویشن شائع کرتی ہے اور لین کی `Ext-Occ` خرابیوں کی گنتی بڑھاتی ہے۔ جب کوئی طویل آکیوپینسی صرف گیما الارم (بغیر نیوٹران الارم) کے ساتھ مکمل ہو تو OSCAR اسے لائیو ڈیش بورڈ قطار سے روک کر خودکار طور پر **Code 9998: Extended Occupancy Gamma Alarm** کے طور پر ایڈجوڈیکیٹ کر دیتا ہے۔ |
 | Vehicle OCR | اختیاری فی لین کنٹینر اور لائسنس پلیٹ شناخت (ڈیفالٹ طور پر غیر فعال، بند ہونے پر صفر رن ٹائم بوجھ)۔ فی لین OCR سیٹنگز کے لیے سیکشن 7.5 دیکھیں۔ |
-| RPM Lights & Sound (`WebRelay-Quad`) | اختیاری فی لین ControlByWeb `WebRelay-Quad` (`X-WR-4R3-E` / `X-410`) ترتیبات (ڈیفالٹ طور پر غیر فعال): `Operating Mode` (`AUTO`، `PASS_THROUGH`، `MUTED`)، `Suppress Extended Occupancy Gamma (Code 9998)`، پرائمری/معاون ریلے ہوسٹ اور ٹائمنگ پیرامیٹرز، SensorHub Admin اور ویور میں لائیو **Lights & Sound** دستی کنٹرولز (**میگافون اسپیکر آئیکن**)، اور `config.csv` میں راؤنڈ-ٹرپ تحفظ۔ |
+| RPM Lights & Sound (`WebRelay-Quad`) | اختیاری فی لین ControlByWeb `WebRelay-Quad` (`X-WR-4R3-E` / `X-410`) ترتیبات (ڈیفالٹ طور پر غیر فعال): `Operating Mode` (`AUTO`، `PASS_THROUGH`، `MUTED`)، `Suppress Extended Occupancy Gamma (Code 9998)`، پرائمری/معاون ریلے ہوسٹ اور ٹائمنگ پیرامیٹرز، Admin Console (`/admin/`) اور ویور میں لائیو **Lights & Sound** دستی کنٹرولز (**میگافون اسپیکر آئیکن**)، اور `config.csv` میں راؤنڈ-ٹرپ تحفظ۔ |
 | Delete Data on Lane Removal | ڈیفالٹ طور پر فعال۔ منتخب ہونے پر لین ہٹانے سے اس کے ڈیٹابیس ریکارڈز حذف ہو جاتے ہیں۔ ڈی کمیشننگ کے دوران تاریخی ڈیٹا محفوظ رکھنے کے لیے اسے غیر منتخب کر دیں۔ |
 | Data Source Info | کچھ بلڈز میں نظر آنے والا اختیاری وراثتی میٹا ڈیٹا؛ صرف اس وقت استعمال کریں جب سائٹ کے SensorML/ڈیٹا-سورس ماڈل کو اس کی ضرورت ہو۔ |
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#29): فی لین فزیکل RPM لائٹس اور ساؤنڈ (WebRelay-Quad) کنفیگر اور کنٹرول کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 مقررہ مقام ٹیب (Fixed Location)
@@ -649,7 +676,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 ### 7.6 مکمل کریں اور تصدیق کریں
 
 1. ہر ٹیب کا جائزہ لیں۔
-2. ماڈیول شامل کریں، یا اگر موجودہ لین میں ترمیم کر رہے ہوں تو **Apply Changes** منتخب کریں۔
+2. ماڈیول شامل کریں، یا اگر موجودہ لین میں ترمیم کر رہے ہوں تو **Save & Apply** منتخب کریں۔
 3. لین اور تیار کردہ ذیلی ماڈیولز کے انیشلائز ہونے کا انتظار کریں۔
 4. **Sensors** میں لین کو پھیلائیں۔ تصدیق کریں کہ ایک مطلوبہ RPM، تمام مطلوبہ کیمرے، اور—`RS350` کے لیے—آکیوپینسی پراسیس موجود ہے۔
 5. ضرورت پڑنے پر ذیلی کنفیگریشن درست کریں اور تصدیق کریں کہ ہر مطلوبہ ماڈیول **Started** حالت تک پہنچ گیا ہے۔
@@ -659,6 +686,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#17، 32.4s): Vehicle OCR کنفیگر کریں، کثیر-گزرگاہ ٹرانزٹس کا موازنہ اور ایڈجوڈیکیٹ کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 Mobile Detector System بنائیں (`RS350` بیک پیک اور `Kromek D5` واکرز)
 
-مقررہ پورٹل گاڑیوں کے گیٹس کے بغیر پہنے جانے والے **RS-350** (`RS350`) بیک پیک یا دستی **Kromek D5** واکر کی نگرانی کے لیے، **Sensors -> Add New Module** پر رائٹ کلک کریں اور **Mobile Detector System** منتخب کریں:
+مقررہ پورٹل گاڑیوں کے گیٹس کے بغیر پہنے جانے والے **RS-350** (`RS350`) بیک پیک یا دستی **Kromek D5** واکر کی نگرانی کے لیے، **`/admin/` → Mobile Detectors → Add Mobile Detector** پر رائٹ کلک کریں اور **Mobile Detector System** منتخب کریں:
 
 1. **Module Name** (`12` یا اس سے کم حروف، مثلاً `Walker01`)، **Unique ID** (مثلاً `backpack-01`، جو `urn:osh:system:lane:backpack-01` پر میپ ہوتا ہے)، اور اختیاری **Operational View Keys** درج کریں۔
-2. **Detector Connection** کے تحت **RS-350 Backpack** (ANSI N42.42 XML اسٹریم، مثلاً `198.51.100.40` پورٹ `10110`) یا **Kromek D5** (1 Hz پولڈ SLIP پروٹوکول، مثلاً `198.51.100.41` پورٹ `10111`) منتخب کریں، پھر **Apply Changes** پر کلک کریں، ماڈیول شروع کریں، اور عالمی **Save** دبائیں۔
+2. **Detector Connection** کے تحت **RS-350 Backpack** (ANSI N42.42 XML اسٹریم، مثلاً `198.51.100.40` پورٹ `10110`) یا **Kromek D5** (1 Hz پولڈ SLIP پروٹوکول، مثلاً `198.51.100.41` پورٹ `10111`) منتخب کریں، پھر **Save & Apply** پر کلک کریں، ماڈیول شروع کریں، اور عالمی **Save** دبائیں۔
 3. **Mobile Detector System** خودکار طور پر GPS لوکیشن ٹریکنگ فعال کر دیتا ہے جبکہ مقررہ RS-350/D5 پورٹلز کو الگ رکھتا ہے اور مقررہ-پورٹل کیمرہ، Vehicle OCR، طویل آکیوپینسی (`Code 9998`)، اور WebRelay اختیارات کو پوشیدہ رکھتا ہے۔ تمام موبائل لوکیشن، الارم، اور ریڈیومیٹرک اسٹریمز خودکار طور پر `PARQUET_PRIMARY` میں آرکائیو ہو جاتے ہیں۔
 4. OSCAR Viewer میں، **Map** (`/map`) لائیو `1 Hz` GPS بریڈکرمب راستے اور ہاٹ اسپاٹ الارم پاپ اپس پلاٹ کرتا ہے، **Status of Health** (`/health`) GPS کے بغیر انڈور ماحول میں بھی `Online` فعالی برقرار رکھتا ہے (`Indoor / GPS unavailable`)، اور **Lane View** (`/lane-view`) الارم ایڈجوڈیکیشن کے ساتھ حقیقی وقت میں **1,024-چینل** RS-350 (`WebID`) یا **4,096-چینل** Kromek D5 انرجی اسپیکٹرا دکھاتا ہے۔
 
@@ -681,6 +710,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#33): موبائل ریڈی ایشن ڈیٹیکٹرز (RS-350 بیک پیک اور Kromek D5) کنفیگر اور ٹریک کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### OSCAR-MIKE اینڈرائیڈ فون ڈیٹیکٹرز (`4.5.5+`) اور `mobile-ingest` کردار
+
+`/admin/` ← **موبائل ڈیٹیکٹرز** ← **موبائل ڈیٹیکٹر شامل کریں** میں **OSCAR-MIKE فون** منتخب کریں (ہوسٹ/پورٹ درکار نہیں؛ فون HTTPS کے ذریعے `/sensorhub/buckets/mobile/<laneKey>` پر ریڈنگز بھیجتا ہے)۔ `/users` میں صرف اپ لوڈ کے لیے **`mobile-ingest`** اکاؤنٹ بنائیں اور ضرورت ہو تو `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on` چلائیں۔
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>ویڈیو گائیڈ (#43): OSCAR-MIKE فون ڈیٹیکٹرز، mobile-ingest کردار اور Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو" default>
+  </video>
+
 </details>
 
 ## 8. OSCAR Viewer چلائیں
@@ -734,6 +793,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#09، 12.9s): لائیو 50-لین ڈیش بورڈ کی نگرانی اور الارم قطاروں کا معائنہ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 ڈیش بورڈ پر فوری ایڈجوڈیکیشن
@@ -780,6 +841,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#12، 27.0s): UpSet زمروں، Vehicle ID، ایڈجوڈیکیشن کوڈ اور Event UUID کے ذریعے ایونٹ لاگ فلٹر کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 ایونٹ کی تفصیلات (Event Details)
@@ -812,6 +875,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#13، 19.4s): محفوظ شدہ 5-فریم میڈیا، ڈیلی فائل آؤٹ پٹ کا جائزہ اور ایڈجوڈیکیشن</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ OSCAR Viewer کنسول کا ہر صفحہ اور اوپری بار/لین کن�
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 مکمل ایڈجوڈیکیشن اور شواہد کا طریقہ کار
@@ -894,6 +959,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#14، 25.2s): الارم QR ایکسپورٹ کریں اور ایئر گیپڈ ٹرانسفر پر آف لائن تصدیق کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 صحت کی صورتحال (Status of Health) کی نگرانی کریں
@@ -913,7 +980,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 - **Last update** اس قطار کے لیے تازہ ترین کنکشن یا خرابی اپ ڈیٹ کا براؤزر-مقامی وقت ہوتا ہے۔
 - **گیٹ وے TLS سرٹیفکیٹ بینر** `/health` کے اوپر (`GET /sensorhub/oscar/diagnostics/tls-status` کے ذریعے) صرف اس وقت خودکار ظاہر ہوتا ہے جب فعال HTTPS گیٹ وے سرٹیفکیٹ کی میعاد ختم ہونے میں `30 days` باقی ہوں (انتباہ)، `7 days` باقی ہوں (نازک)، یا میعاد ختم ہو چکی ہو، اور ایڈمنسٹریٹرز کو `sudo bash oscar.sh refresh-tls` (Ubuntu) یا `.\oscar.bat refresh-tls` (Windows 11) کے ذریعے اس کی تجدید کی ہدایت کرتا ہے۔
 
-ہر لین SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) میں سرور-سائیڈ **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`، `1` سے `1440` منٹ، ڈیفالٹ `1` منٹ) کنفیگر کرتی ہے۔ جب کوئی گاڑی کم از کم اس حد تک لین میں رکی رہے تو لین `occupancyStatus` پر `Fault - Extended Occupancy` شائع کرتی ہے، **Extended occupancy** اشارے کو فعال کرتی ہے، اور لین خالی ہونے تک قومی اعداد و شمار اور لین رپورٹس میں لین کی `Ext-Occ` خرابیوں کی گنتی بڑھاتی ہے۔ اگر وہ طویل آکیوپینسی **صرف گیما الارم** (`gammaAlarm = true` اور `neutronAlarm = false`) کے ساتھ مکمل ہو تو OSCAR اسے لائیو ڈیش بورڈ قطار سے روک کر خودکار طور پر **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) کے طور پر ایڈجوڈیکیٹ کر دیتا ہے، جبکہ نیوٹران الارم والی کوئی بھی طویل آکیوپینسی فعال الارم رہتی ہے جس کے لیے آپریٹر ایڈجوڈیکیشن درکار ہوتی ہے۔ `/health` پر آپریٹرز **Extended occupancy threshold** میں 1 سے 1440 منٹ تک ایک براؤزر-مقامی قدر بھی درج کر سکتے ہیں تاکہ سرور مشاہدات، ایڈجوڈیکیشنز، یا رپورٹس کو تبدیل کیے بغیر اسی براؤزر میں گزری ہوئی آکیوپینسی کا فوری دوبارہ جائزہ لیا جا سکے۔
+ہر لین Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) میں سرور-سائیڈ **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`، `1` سے `1440` منٹ، ڈیفالٹ `1` منٹ) کنفیگر کرتی ہے۔ جب کوئی گاڑی کم از کم اس حد تک لین میں رکی رہے تو لین `occupancyStatus` پر `Fault - Extended Occupancy` شائع کرتی ہے، **Extended occupancy** اشارے کو فعال کرتی ہے، اور لین خالی ہونے تک قومی اعداد و شمار اور لین رپورٹس میں لین کی `Ext-Occ` خرابیوں کی گنتی بڑھاتی ہے۔ اگر وہ طویل آکیوپینسی **صرف گیما الارم** (`gammaAlarm = true` اور `neutronAlarm = false`) کے ساتھ مکمل ہو تو OSCAR اسے لائیو ڈیش بورڈ قطار سے روک کر خودکار طور پر **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) کے طور پر ایڈجوڈیکیٹ کر دیتا ہے، جبکہ نیوٹران الارم والی کوئی بھی طویل آکیوپینسی فعال الارم رہتی ہے جس کے لیے آپریٹر ایڈجوڈیکیشن درکار ہوتی ہے۔ `/health` پر آپریٹرز **Extended occupancy threshold** میں 1 سے 1440 منٹ تک ایک براؤزر-مقامی قدر بھی درج کر سکتے ہیں تاکہ سرور مشاہدات، ایڈجوڈیکیشنز، یا رپورٹس کو تبدیل کیے بغیر اسی براؤزر میں گزری ہوئی آکیوپینسی کا فوری دوبارہ جائزہ لیا جا سکے۔
 
 `Rapiscan` ٹیمپر پیغامات وقفے وقفے سے دوہرائے جانے والے اسنیپ شاٹ کے بجائے حالت کی تبدیلی (transitions) رپورٹ کرتے ہیں۔ [DOE/PNNL Rapiscan maintenance guide](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) بیان کرتا ہے کہ جب کوئی مانیٹر شدہ دروازہ یا پاور حالت ٹیمپر میں داخل ہو تو RPM ایک بار `TT` بھیجتا ہے اور حالت بحال ہونے پر ایک بار `TC` بھیجتا ہے۔ OSCAR پالیسی کے تحت، ہر نیا قائم ہونے والا `Rapiscan` کنکشن ڈیوائس پیغامات پراسیس کرنے سے پہلے ایک **Clear** ٹیمپر بیس لائن شائع کرتا ہے۔ بعد میں آنے والا `TT` اسے فوراً **Fault** میں بدل دیتا ہے، اور بعد کا `TC` اسے دوبارہ **Clear** بحال کر دیتا ہے۔ غائب یا ناقابلِ مطالعہ ٹیمپر ڈیٹاسٹریم **Unknown** رہتا ہے۔
 
@@ -921,6 +988,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#15، 10.2s): RPM/کیمرہ اسٹیٹس آف ہیلتھ اور جیو ریفرنسڈ سائٹ نقشے کی نگرانی</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### پیش گوئی پر مبنی سب سسٹم ہیلتھ ("Long-Term Status of Health")
@@ -987,6 +1056,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#37، 71s): پیش گوئی پر مبنی سب سسٹم ہیلتھ، بعد از مرمت تصدیق اور فلیٹ میٹرکس کا ٹرائیج</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### مقامی UPS مانیٹرنگ اور فعال بجلی بندش الرٹس
@@ -1010,6 +1081,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#36): مقامی UPS مانیٹرنگ، بجلی بندش الرٹس اور منظم شٹ ڈاؤن کی ترتیب</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 آپریشنل ویو ورک اسٹیشن استعمال کریں
@@ -1027,6 +1100,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#10، 11.4s): Fail-Closed آپریشنل ویوز کے ساتھ ورک اسٹیشن لینز محدود کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 لائیو لین ویڈیو دیکھیں
@@ -1050,6 +1125,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#11، 12.0s): لائیو لین کیمرہ اسٹریم اور گیما/نیوٹران ویو فارمز کا معائنہ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 اختیاری کسٹم وجیٹ ڈیش بورڈز (`/dashboards`)
@@ -1071,6 +1148,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#32): اختیاری کسٹم وجیٹ ڈیش بورڈز (`/dashboards`) بنائیں، محدود کریں اور ایکسپورٹ کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. قومی اعداد و شمار (National Statistics)
@@ -1101,6 +1180,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#38، 44s): آپریٹر اسسمنٹ، بلک ایڈجوڈیکیشن حفاظتی حدود اور نگرانی رپورٹس کا آڈٹ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![نیشنل ویو پر Operational Analytics ٹیب جو 10 سالہ 120 ماہ کا منظر مع کل آکیوپینسیز اور الارم شرح، RPM اور کیمرہ اپ ٹائم SLAs، اور 2017-01 تا 2026-12 ٹریفک و الارم شرح رجحان چارٹ دکھا رہا ہے](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#39، 51.5s): کثیر سالہ آپریشنل تجزیات، اپ ٹائم SLAs اور کراس-سائٹ فلیٹ بینچ مارکس کا تجزیہ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. رپورٹ تیار کرنا (Report Generation)
@@ -1163,6 +1246,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#16، 19.6s): نیشنل ویو اعداد و شمار کا تجزیہ اور کثیر فارمیٹ رپورٹس کی تیاری</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. نوڈ فیڈریشن (Node Federation)
@@ -1204,6 +1289,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#08، 16.9s): OSCAR Viewer میں سائن اِن کریں، زبان بدلیں اور نوڈز کا انتظام کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 کثیر-نوڈ گاڑی تلاش، یکجا انسیڈنٹ رپورٹس اور مرکزی صارف منسوخی
@@ -1226,6 +1313,7 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#20، 28.4s): ملٹی سائٹ نوڈز فیڈریٹ کریں، پورٹلز میں گاڑیاں تلاش کریں اور رپورٹس بنائیں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#21، 24.0s): Authentik SSO Passkey صارفین کی آن بورڈنگ اور تمام تہوں پر رسائی کی منسوخی</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ OSCAR کسی انٹرنیٹ سروس سے رابطہ کیے بغیر ایک مخ
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. ڈیٹا ریٹینشن اور اسٹوریج کا طرزِ عمل
 
-OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Apache Parquet V2 اسٹوریج آرکیٹیکچر استعمال کرتا ہے جو 10 سالہ، 50-لین آپریشن کے لیے ڈیزائن کیا گیا ہے:
+OSCAR 4.5.5 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Apache Parquet V2 اسٹوریج آرکیٹیکچر استعمال کرتا ہے جو 10 سالہ، 50-لین آپریشن کے لیے ڈیزائن کیا گیا ہے:
 
-- **ٹائرڈ PostgreSQL اور Parquet اسٹوریج (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` ہی OSCAR 4.5.0 کا واحد اسٹوریج موڈ ہے (عارضی ٹریننگ سینڈ باکس بھی کولڈ آرکائیونگ غیر فعال رکھ کر `PARQUET_PRIMARY` میں چلتا ہے)۔ آپریشنل، شواہدی، اور موبائل ڈیٹیکٹر آؤٹ پٹس 30 منٹ کی PostgreSQL اسٹیجنگ ونڈوز میں آتے ہیں اور ہر ونڈو بند ہونے کے پانچ منٹ بعد خودکار طور پر کمپریسڈ Apache Parquet V2 فائلوں میں آرکائیو ہو جاتے ہیں—جس سے ایک بار لکھے جانے والے تیز رفتار ٹیلی میٹری ڈیٹا کو کمپیکٹ اور قابلِ تلاش ایونٹ آرکائیوز (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) سے الگ کر دیا جاتا ہے۔ عین قطار اور سالمیت کی تصدیق کے بعد مکمل شدہ اسٹیجنگ پارٹیشنز خودکار طور پر ڈراپ ہو جاتے ہیں تاکہ PostgreSQL چھوٹا رہے۔ آرکائیو شدہ واقعات کی ایڈجوڈیکیشنز اور ری-ایڈجوڈیکیشنز تاریخی Parquet فائلوں کو دوبارہ لکھے بغیر صاف طور پر لاگو ہوتی ہیں، اور ہر حذف کا عمل fail-closed انداز میں آرکائیو کی ملکیت، سالمیت، اور فعال قانونی ہولڈز کی تصدیق کرتا ہے۔
+- **ٹائرڈ PostgreSQL اور Parquet اسٹوریج (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` ہی OSCAR 4.5.5 کا واحد اسٹوریج موڈ ہے (عارضی ٹریننگ سینڈ باکس بھی کولڈ آرکائیونگ غیر فعال رکھ کر `PARQUET_PRIMARY` میں چلتا ہے)۔ آپریشنل، شواہدی، اور موبائل ڈیٹیکٹر آؤٹ پٹس 30 منٹ کی PostgreSQL اسٹیجنگ ونڈوز میں آتے ہیں اور ہر ونڈو بند ہونے کے پانچ منٹ بعد خودکار طور پر کمپریسڈ Apache Parquet V2 فائلوں میں آرکائیو ہو جاتے ہیں—جس سے ایک بار لکھے جانے والے تیز رفتار ٹیلی میٹری ڈیٹا کو کمپیکٹ اور قابلِ تلاش ایونٹ آرکائیوز (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) سے الگ کر دیا جاتا ہے۔ عین قطار اور سالمیت کی تصدیق کے بعد مکمل شدہ اسٹیجنگ پارٹیشنز خودکار طور پر ڈراپ ہو جاتے ہیں تاکہ PostgreSQL چھوٹا رہے۔ آرکائیو شدہ واقعات کی ایڈجوڈیکیشنز اور ری-ایڈجوڈیکیشنز تاریخی Parquet فائلوں کو دوبارہ لکھے بغیر صاف طور پر لاگو ہوتی ہیں، اور ہر حذف کا عمل fail-closed انداز میں آرکائیو کی ملکیت، سالمیت، اور فعال قانونی ہولڈز کی تصدیق کرتا ہے۔
 - **براہِ راست ڈیلی فائل جرنل:** ہر RPM ڈرائیور خام پورٹل پیغامات کو ہم وقت طور پر کریش سے قابلِ بحالی بائنری جرنل میں لکھتا ہے اور ہر مکمل کیلنڈر دن کو ایک ناقابلِ تبدیلی CSV مع SHA-256 مینی فیسٹ کے طور پر شائع کرتا ہے۔ ڈیلی فائلیں PostgreSQL یا Parquet میں تہرے اسٹوریج کے بغیر براہِ راست جرنل میں اسٹریم ہوتی ہیں، اور **Event Details** اور **Lane View** آج کے فعال جرنل اور مکمل شدہ دنوں کی CSV فائلوں دونوں کو بلاتعطل فراہم کرتے ہیں (بشمول آدھی رات کو عبور کرنے والی ونڈوز)۔ مہر بند جرنل سیگمنٹس مصدقہ اشاعت کے بعد 30 دن تک محفوظ رہتے ہیں، اور اس میں اختیاری بیک اپ تصدیقی گیٹ (`requireBackupBeforeSealedJournalDeletion`) بھی شامل ہے۔ ڈیٹابیس ریٹینشن کو کبھی اس جرنل کا متبادل نہیں بننا چاہیے۔
 - **محفوظ کردہ الارم ویڈیو اور 5-فریم میڈیا:** ہر آکیوپینسی ریکارڈنگ اپنی عین لین، کیمرے، ٹائم اسٹیمپ، اور ریکارڈنگ جنریشن سے منسلک ہوتی ہے؛ ناکام، غیر-الارم، یا جزوی ریکارڈنگز کو کسی دوسرے ایونٹ سے جوڑنے کے بجائے صاف طور پر ہٹا دیا جاتا ہے۔ اہل الارم کلپس غیر ہم وقت طور پر پانچ مصدقہ JPEGs میں تبدیل ہو جاتے ہیں (ٹائمنگ اور پریشر ڈیفالٹس کے لیے سیکشن 4.3 اور 4.4 دیکھیں)، سورس MP4 کو 24 گھنٹے کی رول بیک گریس مدت کے لیے محفوظ رکھتے ہیں، اور وسطی کلیدی فریم (`frame-03.jpg`) کو برقرار رکھتے ہوئے 30 دن بعد ثانوی فریمز حذف کر دیتے ہیں۔ اسٹوریج-پریشر کلین اپ صرف مکمل اہل میڈیا سیٹس ہٹاتا ہے اور کبھی ڈیلی فائلیں، رپورٹس، ایڈجوڈیکیشنز، قانونی ہولڈز، یا Parquet آرکائیوز حذف نہیں کرتا۔
 - **پیش گوئی پر مبنی سب سسٹم ہیلتھ، آپریٹر اور آپریشنل رول اپس (`<stateDir>/subsystem-health/`):** محدود `O(1)` فی گھنٹہ رول اپس، کیشڈ بند-ماہ آپریشنل تجزیاتی خلاصے (`operational-analytics-cache.v1.json.gz`)، کمپیکٹ ماہانہ آپریٹر اسسمنٹ رول اپس، سروس اینوٹیشنز، اور انڈیکیٹر تصدیقی اسٹیٹ ایٹامک JSON فائلوں اور کمپریسڈ ماہانہ NDJSON شاردز (`YYYY-MM.ndjson.gz`) کے طور پر محفوظ رہتے ہیں، جن سے صفر بڑھنے والے SQL انڈیکسز، صفر ڈیٹابیس اسکیما مائیگریشنز، اور انٹرایکٹو UI یا رپورٹ درخواستوں پر صفر DuckDB اوپنز ہوتے ہیں۔
@@ -1261,6 +1352,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#01، 11.2s): OSCAR ڈپلائمنٹ، ایڈمن اسناد اور TLS کی انیشلائزیشن</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#02، 12.8s): صاف ریلیز ڈائریکٹری میں OSCAR کو اپ گریڈ کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#03، 11.4s): Parquet کولڈ ٹائر آرکائیوز اور سنگل اسنیپ شاٹ بیک اپ کی تصدیق</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 مسلسل (Continual) اور وقتی (Occasional) USB NVMe بیک اپ ڈرائیوز کا معائنہ کرنے اور محفوظ فیلڈ ایجیکٹ چلانے کے لیے **USB Backups** (`/usb-backups`، **USB-ٹرائیڈنٹ آئیکن** سے نشان زد) کھولیں۔ OCR پیکس، **Map** (`/map`، **میپ-پن آئیکن**) پر آف لائن علاقائی `.pmtiles` بیس میپس، کارگو NII شیئرز، اور اپ گریڈ-محفوظ **Predictive Maintenance** `.json` پیکس یا `.jar`/`.zip` SPI پلگ انز کو ہاٹ-سواپ کرنے کے لیے **Runtime Extensions** (`/extensions`، **پزل-پیس آئیکن** سے نشان زد) کھولیں۔ ایڈمنسٹریٹرز براؤزر **Visual 20-Rule Threshold Editor** (`/extensions?tab=diagnostics`، جو `/var/lib/oscar/extensions/diagnostics/` میں 1-کلک **Reset to Shipped Default** کے ساتھ محفوظ رہتا ہے) میں براہِ راست تمام 20 بلٹ اِن اصولوں کو بھی ایڈجسٹ کر سکتے ہیں۔
@@ -1300,6 +1397,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#24، 16.7s): مسلسل اور وقتی USB NVMe بیک اپس اور محفوظ فیلڈ ایجیکٹ کا انتظام</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![پلگ ایبل رن ٹائم ایکسٹینشنز اور علاقائی پیکس ہب](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#25، 20.7s): پلگ ایبل OCR پیکس اور ایئر گیپڈ علاقائی .pmtiles بیس میپس تبدیل کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![رن ٹائم ایکسٹینشنز کے تحت بصری Predictive Maintenance رول اور تھریش ہولڈ ایڈیٹر جو تمام 20 بلٹ اِن اصول، فی رول فعالی ٹوگلز، اور محدود min/max پیرامیٹر ان پٹس دکھا رہا ہے](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#40، 68.5s): Predictive Maintenance اصولوں کو بصری طور پر ایڈجسٹ کریں اور Zero-SSH ہوسٹ ایڈمنسٹریشن چلائیں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Windows 11 ڈیڈیکیٹڈ ایڈمن OSCAR Maintenance Utility GUI جو بغیر مشترکہ پاس ورڈ کے Multi-Admin S4U Broker ڈیلیگیشن، لائیو OSCAR-Linux گیسٹ کیفیت اور نان-اسپارس VHDX سَلیک خلاصہ، Cancel Wait کے ساتھ WAITING_FOR_BACKUP بینر، تمام آٹھ گائیڈڈ بٹن اور لائیو کنسول آؤٹ پٹ دکھا رہا ہے](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#23، 53 سیکنڈ): Windows 11 WSL 2 ہوسٹس تیار کرنا، GUI مینٹیننس چلانا اور 100% OCR کا درست پیمانہ طے کرنا</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#26، 15.6s): Ubuntu 24.04 کو آف سائٹ اسٹیج کریں اور ایئر گیپڈ پورٹل سب نیٹس پر منتقل کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### کارگو غیر مداخلتی معائنہ (`WCO UFF` 2.0 اور 3.0) شیئر اور 16-بٹ ریڈیوگراف معائنہ
@@ -1382,6 +1489,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#27، 24.5s): کارگو UFF SMB شیئرز منسلک کریں، UUID سے تلاش کریں اور 16-بٹ ریڈیوگرافس کا معائنہ کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. تصدیقی چیک لسٹ (Validation Checklist)
@@ -1405,7 +1514,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 - [ ] Node ID منفرد اور مستحکم ہے۔
 - [ ] Database ID، `WebID` روٹ، اعداد و شمار کا وقفہ، اور Auto Start سائٹ پالیسی سے مطابقت رکھتے ہیں۔
 - [ ] کلین اپ فعال کرنے سے پہلے ویڈیو اور پریشر-ریٹینشن ترتیبات کا جائزہ لے لیا گیا ہے۔
-- [ ] ایک تازہ OSCAR 4.5.0 ڈیٹابیس/کنفیگریشن یا منظور شدہ ان-پلیس 4.x اپ گریڈ استعمال کیا گیا؛ آرکائیو اسٹیٹس اور سالمیت کی تصدیق کامیاب ہے۔
+- [ ] ایک تازہ OSCAR 4.5.5 ڈیٹابیس/کنفیگریشن یا منظور شدہ ان-پلیس 4.x اپ گریڈ استعمال کیا گیا؛ آرکائیو اسٹیٹس اور سالمیت کی تصدیق کامیاب ہے۔
 - [ ] بیک اپ موڈ ریکارڈ کر لیا گیا ہے۔ غیر فعال موڈ کوئی OSCAR-منظم بیک اپ نہیں بناتا؛ اگر `single` فعال ہے تو اس کا موجودہ اسنیپ شاٹ تصدیق شدہ ہے، اس کی بیرونی کلید الگ سے محفوظ ہے، اور ایک الگ تھلگ ری اسٹور مشق کامیاب ہو چکی ہے۔
 - [ ] ایک نمونہ لین جرنل پر مبنی روزانہ CSV/مینی فیسٹ شائع کرتی ہے؛ محفوظ شدہ ایونٹس پانچ JPEGs دکھاتے ہیں جبکہ پرانے ایونٹس بدستور چلتے ہیں۔
 - [ ] Bucket Storage Service اور OSCAR Service Module شروع (Started) حالت میں ہیں۔
@@ -1414,7 +1523,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 - [ ] تصویر شمال-اوپر، درست کراپ شدہ، اور PNG/JPG/JPEG فارمیٹ میں ہے۔
 - [ ] نچلے بائیں اور اوپری دائیں قدریں درست، صحیح ترتیب میں، اور صفر نہیں ہیں۔
-- [ ] اپ لوڈ کامیابی کی اطلاع دیتا ہے؛ Apply Changes استعمال کیا گیا؛ عالمی Save کی Yes کے ساتھ تصدیق ہوئی؛ محفوظ ہونے کی اطلاع ظاہر ہوئی۔
+- [ ] اپ لوڈ کامیابی کی اطلاع دیتا ہے؛ Save & Apply استعمال کیا گیا؛ عالمی Save کی Yes کے ساتھ تصدیق ہوئی؛ محفوظ ہونے کی اطلاع ظاہر ہوئی۔
 - [ ] ویور ڈایاگرام کے پھیلاؤ سے کھلتا ہے؛ تصویر کی ہم آہنگی اور لین مارکر کی پوزیشنز درست ہیں۔
 
 ### لینز اور ڈیوائسز
@@ -1452,10 +1561,11 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 ![عملی ٹریننگ سینڈ باکس کوچ اور آپریٹر لیب](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![اسپلٹ-پین SensorHub Admin اور ٹریننگ کوچ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![اسپلٹ-پین Admin Console (`/admin/`) اور ٹریننگ کوچ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#28): عارضی عملی ٹریننگ سینڈ باکس اور گائیڈڈ اکیڈمی (:8444) میں محفوظ مشق کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### زیرو-لاگ اِن GitHub اور ایئر گیپڈ سسٹم اپ ڈیٹ اور بیئر میٹل Autoinstall USB Creator
@@ -1477,6 +1588,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#30): GitHub لاگ اِن کے بغیر GUI سے OSCAR اپ ڈیٹ کریں (GitHub اور آف لائن .zip)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 نئی پروڈکشن ڈپلائمنٹس کے لیے **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 یا 26.04 LTS) **ترجیحی اور تجویز کردہ ڈپلائمنٹ طریقہ** ہے (جس کے معاونت یافتہ متبادل `oscar.sh` کے ذریعے دستی Ubuntu Server Docker انسٹالیشن اور `oscar.bat` کے ذریعے Windows 11 + WSL 2 ہیں)۔ Ubuntu Server ISO اور `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` کے ساتھ **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) ڈاؤن لوڈ کریں (پہلے آف لائن بنڈل اَن پیک کرنے کی ضرورت نہیں):
@@ -1496,6 +1609,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#31): ایئر گیپڈ Ubuntu 24.04 Autoinstall USB ڈرائیو بنائیں (GUI، TUI اور CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. مسائل کا حل (Troubleshooting)
@@ -1511,13 +1626,13 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 | --- | --- |
 | امپورٹ کے بعد بھی براؤزر وارننگ دیتا ہے | ہوسٹ نام/SAN کی مطابقت، سرٹیفکیٹ کی میعاد کی تاریخیں، درست ٹرسٹ اسٹور اور صارف/مشین دائرہ کار کی تصدیق کریں، پھر براؤزر مکمل ری اسٹارٹ کریں۔ فنگرپرنٹ عدم مطابقت کو کبھی بائی پاس نہ کریں۔ |
 | سائٹ اپ لوڈ کہتا ہے کہ حدود غلط ہیں | دونوں باؤنڈ آبجیکٹس شامل کریں؛ چاروں محدود نقاط درج کریں؛ عرض البلد/طول البلد کی حدود کی تصدیق کریں اور یقینی بنائیں کہ نچلی بائیں قدریں اوپری دائیں قدروں سے کم ہیں۔ |
-| اپ لوڈ کامیاب ہوتا ہے مگر ڈایاگرام غائب ہے | Apply Changes اور Save منتخب کریں، یقینی بنائیں کہ OSCAR Service اور Bucket Storage Started ہیں، ویور ری لوڈ کریں، اور تصدیق کریں کہ اپ لوڈ کردہ آبجیکٹ اب بھی موجود ہے۔ |
+| اپ لوڈ کامیاب ہوتا ہے مگر ڈایاگرام غائب ہے | Save & Apply اور Save منتخب کریں، یقینی بنائیں کہ OSCAR Service اور Bucket Storage Started ہیں، ویور ری لوڈ کریں، اور تصدیق کریں کہ اپ لوڈ کردہ آبجیکٹ اب بھی موجود ہے۔ |
 | ڈایاگرام بہت چھوٹا نظر آتا ہے | ایک زیادہ تنگ مستطیل دوبارہ کیپچر کریں اور تصویر کے عین کونوں کی حدود درج کریں۔ ڈیفالٹ نقشے کا پھیلاؤ انہی حدود کے مطابق ہوتا ہے۔ |
 | لین مارکر غائب ہے | تصدیق کریں کہ لین میں Fixed Location موجود ہے، عرض البلد/طول البلد محفوظ ہوئے تھے، اور مقام ڈایاگرام کی حدود کے اندر واقع ہے۔ صرف سورس تصویر کے اندر نظر آنے والا مارکر OSCAR مارکر نہیں ہوتا۔ |
 | OSM ٹائلز 403/بلاک دکھاتے ہیں | ٹائل پالیسی کی خلاف ورزی کرتے ہوئے پروڈکشن ٹریفک کو براہِ راست رضاکار OSM ٹائلز کی طرف مت بھیجیں۔ ڈپلائمنٹ کا منظور شدہ OSM پرووائیڈر/پراکسی استعمال کریں یا جب تک ٹائل سروس کنفیگریشن درست ہو، Esri منتخب کریں۔ |
 | CSV مسترد ہو گئی | عین ہیڈر/ترتیب، تسلسل والے انڈیکسز کے ساتھ چھ-کالم کیمرہ گروپس، ہر قطار پر سیلز کی تعداد، عددی فیلڈز، اور سادہ بغیر کوٹس والے خالی سیلز کا موازنہ کریں۔ قدروں سے کوما ہٹائیں۔ |
 | CSV کامیابی بتاتی ہے مگر ایک لین غائب ہے | اسی UniqueID والی پہلے سے لوڈ شدہ لین، 12 حروف سے طویل نام، ڈیوائس ذیلی ماڈیول انیشلائزیشن خرابیوں، اور آیا غیر ہم وقت لوڈنگ مکمل ہو چکی ہے، کی جانچ کریں۔ |
-| CSV اپ لوڈ کے بعد ری اسٹارٹ پر **Sensors** خالی ہو جاتا ہے | اپ لوڈ نے ان-میموری ماڈیولز بنائے تھے، مگر مکمل کنفیگریشن مستقل محفوظ نہیں ہوئی تھی۔ ضرورت پڑنے پر دوبارہ اپ لوڈ کریں، تمام لینز اور ذیلی ماڈیولز ظاہر ہونے کا انتظار کریں، عالمی **Save** منتخب کریں، OSCAR ری اسٹارٹ کریں، اور دوبارہ **Sensors** کی تصدیق کریں۔ اگر OSCAR 4.5.0 نوڈ پھر بھی لینز کھو دے تو OSCAR لاگز چیک کریں اور تصدیق کریں کہ `/var/lib/oscar/config.json` مالک کے لیے قابلِ تحریر (owner-writable) ہے۔ |
+| CSV اپ لوڈ کے بعد ری اسٹارٹ پر **Sensors** خالی ہو جاتا ہے | اپ لوڈ نے ان-میموری ماڈیولز بنائے تھے، مگر مکمل کنفیگریشن مستقل محفوظ نہیں ہوئی تھی۔ ضرورت پڑنے پر دوبارہ اپ لوڈ کریں، تمام لینز اور ذیلی ماڈیولز ظاہر ہونے کا انتظار کریں، عالمی **Save** منتخب کریں، OSCAR ری اسٹارٹ کریں، اور دوبارہ **Sensors** کی تصدیق کریں۔ اگر OSCAR 4.5.5 نوڈ پھر بھی لینز کھو دے تو OSCAR لاگز چیک کریں اور تصدیق کریں کہ `/var/lib/oscar/config.json` مالک کے لیے قابلِ تحریر (owner-writable) ہے۔ |
 | اسکوپڈ آپریشنل ویو خالی ہے یا اپنی کلید مسترد کرتا ہے | تصدیق کریں کہ لین کے **Operational View Keys** میں عین چھوٹے حروف والی کلید موجود ہے، کنفیگریشن لاگو اور عالمی Save کریں، ضرورت پڑنے پر لین ری اسٹارٹ کریں، اور `?view=<key>` یا `/view/<key>` استعمال کریں۔ خالی تفویض کبھی کسی اسکوپڈ ویو سے مطابقت نہیں رکھتی۔ |
 | RPM شروع نہیں ہوتا | ہوسٹ کی رسائی، درست TCP پورٹ، فائر وال، `Aspect` رینج، اور ڈیوائس کی دستیابی کی تصدیق کریں۔ صرف بنیادی لین ہی نہیں بلکہ ذیلی ڈرائیور کا اسٹیٹس/خرابی بھی دیکھیں۔ |
 | کیمرہ شروع نہیں ہوتا | RTSP رسائی اور اسناد کی تصدیق کریں، ہوسٹ سے `rtsp://` ہٹائیں، ضروری پورٹ صرف ایک بار شامل کریں، `Axis` کوڈیک یا `Custom` پاتھ کی تصدیق کریں، اور OSCAR ہوسٹ سے تیار کردہ اینڈپوائنٹ کی جانچ کریں۔ |
@@ -1530,7 +1645,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 | آف لائن فلیٹ بینچ مارک HTTP `422` کے ساتھ ایکسپورٹ مسترد کر دیتا ہے | لازمی Privacy Verification Gate نے ایسے ایکسپورٹ کو روک دیا جس میں IP ایڈریس، ہوسٹ نام، GPS نقطہ، میڈیا پاتھ، یا غیر ریڈیکٹڈ آزاد متن شامل تھا۔ OSCAR کے بلٹ اِن **Fleet Reliability Export** کا استعمال کرتے ہوئے فائل دوبارہ تیار کریں اور کوشش کریں۔ |
 | اسنوز یا مسترد شدہ مینٹیننس انڈیکیٹر دوبارہ ظاہر ہو گیا، یا بیک فل ابھی انڈیکسنگ کر رہا ہے | Smart Re-Arming جان بوجھ کر اس وقت انڈیکیٹرز دوبارہ فعال کرتا ہے جب شدت بڑھ جائے یا خرابی کی شرح دوگنی (`>= 2.0x` تسلیم شدہ بیس لائن) ہو جائے۔ کثیر سالہ بیک فل کے دوران حالیہ 90 دن کی تشخیص پہلے لوڈ ہوتی ہے جبکہ پرانے Parquet مہینے پسِ منظر میں تازہ ترین-اوّل انڈیکس ہوتے ہیں؛ ایڈمنسٹریٹرز `/health` پر **Pause**، **Resume**، یا **Rebuild Historical Rollups** کر سکتے ہیں۔ |
 | فالٹ یا ٹیمپر اسٹیٹس Unknown ہے | تصدیق کریں کہ اس کا ڈیٹاسٹریم موجود ہے اور قابلِ مطالعہ تازہ ترین آبزرویشن رکھتا ہے۔ موجودہ `Rapiscan` ڈرائیور جب بھی RPM کنکشن قائم کرتا ہے تو Clear ٹیمپر بیس لائن شائع کرتا ہے؛ تصدیق کریں کہ ذیلی ڈرائیور دوبارہ جڑ گیا اور بیس لائن آبزرویشن قابلِ مطالعہ ہے۔ بعد کا ہارڈویئر `TT` بدستور اسٹیٹس کو Fault میں تبدیل کرے گا۔ |
-| طویل آکیوپینسی (Extended occupancy) ظاہر نہیں ہوتی | تصدیق کریں کہ Lane System `occupancyStatus` شائع کرتا ہے، RPM کا ڈیلی فائل/اسٹیٹس ان پٹ اندراج اور اخراج رپورٹ کرتا ہے، SensorHub Admin میں لین کا **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`، 1–1440 منٹ) اور اس براؤزر میں 1–1440 منٹ کی حد چیک کریں، اور مستحکم گزرے ہوئے وقت کے اس سے تجاوز کرنے کا انتظار کریں۔ |
+| طویل آکیوپینسی (Extended occupancy) ظاہر نہیں ہوتی | تصدیق کریں کہ Lane System `occupancyStatus` شائع کرتا ہے، RPM کا ڈیلی فائل/اسٹیٹس ان پٹ اندراج اور اخراج رپورٹ کرتا ہے، Admin Console (`/admin/`) میں لین کا **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`، 1–1440 منٹ) اور اس براؤزر میں 1–1440 منٹ کی حد چیک کریں، اور مستحکم گزرے ہوئے وقت کے اس سے تجاوز کرنے کا انتظار کریں۔ |
 | بلک ایڈجوڈیکیشن جزوی طور پر ناکام ہو جاتی ہے | ناکام قطاروں کو منتخب رہنے دیں، لین/نوڈ کنیکٹیویٹی اور ایڈجوڈیکیشن کنٹرول اسٹریم کا جائزہ لیں، پھر **Retry failed** استعمال کریں۔ کامیاب قطاریں دوبارہ جمع نہیں کی جاتیں۔ |
 | ایڈجوڈیکیشن ناکام ہو جاتی ہے | تصدیق کریں کہ کوئی کوڈ منتخب کیا گیا تھا، لین/نوڈ قابلِ رسائی ہے، ایڈجوڈیکیشن کنٹرول اسٹریم موجود ہے، اور کوئی بھی شواہد اپ لوڈ مکمل ہو گیا ہے۔ اصل نتیجہ معلوم ہونے سے پہلے بار بار جمع نہ کرائیں۔ |
 | `WebID` کنٹرولز میں کوئی DRF/نتائج نہیں ہیں | کنفیگر شدہ Sandia Full Spectrum سروس تک انٹرنیٹ رسائی کی تصدیق کریں، DRF اور foreground/background قسم منتخب کریں، اور واپس آنے والے warning/error کالمز کا معائنہ کریں۔ دستی ایڈجوڈیکیشن بدستور آپریٹر کی ذمہ داری رہتی ہے۔ |
@@ -1550,6 +1665,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 <details class="oscar-video-guide">
   <summary>ویڈیو گائیڈ (#18، 10.9s): آپریٹر کوئیک گائیڈ (?) استعمال کریں اور ریڈیکٹڈ سپورٹ بنڈل ایکسپورٹ کریں</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. متعلقہ دستاویزات
@@ -1585,4 +1702,4 @@ OSCAR 4.5.0 (Gelato) ایک ٹائرڈ PostgreSQL 19.0 + PostGIS 3.7.0 اور Ap
 
 ---
 
-دستاویز بیس لائن: OSCAR 4.5.0 (Gelato) سورس طرزِ عمل، جائزہ تاریخ 2026-12-06۔ اگر بعد کی کوئی ریلیز فیلڈز یا طریقہ کار تبدیل کرے تو مرکزی انگریزی مینوئل اور تمام تراجم کو ایک ساتھ اپ ڈیٹ کریں۔
+دستاویز بیس لائن: OSCAR 4.5.5 (Gelato) سورس طرزِ عمل، جائزہ تاریخ 2026-12-06۔ اگر بعد کی کوئی ریلیز فیلڈز یا طریقہ کار تبدیل کرے تو مرکزی انگریزی مینوئل اور تمام تراجم کو ایک ساتھ اپ ڈیٹ کریں۔

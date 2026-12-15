@@ -118,6 +118,19 @@ public class MobileEventLedger {
         return key;
     }
 
+    /** Reads the raw N42 previously saved for this event, or empty when absent/unreadable. */
+    public Optional<byte[]> getN42(String laneKey, String eventId) {
+        String key = n42Key(laneKey, eventId);
+        if (!store.objectExists(BUCKET, key))
+            return Optional.empty();
+        try (InputStream in = store.getObject(BUCKET, key)) {
+            return Optional.of(in.readAllBytes());
+        } catch (IOException | DataStoreException e) {
+            logger.warn("Unreadable phone event N42 {}", key, e);
+            return Optional.empty();
+        }
+    }
+
     public static JsonObject toJson(Entry entry) {
         return GSON.toJsonTree(entry).getAsJsonObject();
     }

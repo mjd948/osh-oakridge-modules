@@ -20,11 +20,13 @@ import java.util.stream.Stream;
 public class EMLService implements IEventListener, AutoCloseable {
 
     private static final Object ERNIE_INITIALIZATION_LOCK = new Object();
+    public static final int MAX_SCAN_DATA_LINES = 20_000;
 
     private final RapiscanSensor parentSensor;
     private final EmlRuntimeRegistry runtimeRegistry;
     private final Consumer<EmlRuntimeStatus> statusListener;
     private final List<String> scanDataList;
+    private boolean scanDataCapWarned;
     private String latestGammaBackground;
     private String latestNeutronBackground;
     private volatile EmlLaneParameters laneParameters;
@@ -84,6 +86,19 @@ public class EMLService implements IEventListener, AutoCloseable {
     }
 
     public synchronized void addScanDataLine(String[] scanData) {
+        if (scanData == null || scanData.length == 0) {
+            return;
+        }
+        if (this.scanDataList.size() >= MAX_SCAN_DATA_LINES) {
+            if (!scanDataCapWarned) {
+                scanDataCapWarned = true;
+                parentSensor.getLogger().warn(
+                        "EML scan data buffer reached {} line limit on lane {}; ignoring further lines until occupancy end",
+                        MAX_SCAN_DATA_LINES,
+                        parentSensor.getConfiguration() != null ? parentSensor.getConfiguration().name : parentSensor.getUniqueIdentifier());
+            }
+            return;
+        }
         this.scanDataList.add(String.join(",", scanData));
     }
 
@@ -92,6 +107,7 @@ public class EMLService implements IEventListener, AutoCloseable {
         EmlLaneParameters params = this.laneParameters;
 
         synchronized (this) {
+            this.scanDataCapWarned = false;
             if (this.scanDataList.isEmpty()) {
                 return Optional.empty();
             }
@@ -121,6 +137,7 @@ public class EMLService implements IEventListener, AutoCloseable {
 
     public synchronized void clearOccupancyList() {
         this.scanDataList.clear();
+        this.scanDataCapWarned = false;
     }
 
     @Override

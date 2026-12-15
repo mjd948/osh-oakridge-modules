@@ -441,13 +441,18 @@ public final class CargoUffManager {
             next.encryptedPassword = "";
         } else if (newPasswordOrNull != null && !newPasswordOrNull.isEmpty()) {
             next.encryptedPassword = encryptSecret(newPasswordOrNull);
+        } else if (!"smb".equals(next.sourceType)) {
+            // Do not carry an SMB credential across a switch to local source mode.
+            next.encryptedPassword = "";
         } else if (this.currentConfig.encryptedPassword != null && !this.currentConfig.encryptedPassword.isEmpty()) {
-            if ("smb".equals(next.sourceType) && !next.shareUrl.isEmpty()
-                    && !isSameSavedSmbEndpoint(next.shareUrl, next.subPath)) {
+            if (next.shareUrl.isEmpty()) {
+                next.encryptedPassword = "";
+            } else if (!isSameSavedSmbEndpoint(next.shareUrl, next.subPath)) {
                 throw new IllegalArgumentException(
                         "Supply the SMB password explicitly (or clear the stored password) when changing the SMB host, port, or share.");
+            } else {
+                next.encryptedPassword = this.currentConfig.encryptedPassword;
             }
-            next.encryptedPassword = this.currentConfig.encryptedPassword;
         } else {
             next.encryptedPassword = "";
         }
@@ -1257,6 +1262,7 @@ public final class CargoUffManager {
 
     private boolean isSameSavedSmbEndpoint(String candidateShareUrl, String candidateSubPath) {
         if (this.currentConfig == null
+                || !"smb".equals(this.currentConfig.sourceType)
                 || this.currentConfig.shareUrl == null
                 || this.currentConfig.shareUrl.isBlank()
                 || candidateShareUrl == null

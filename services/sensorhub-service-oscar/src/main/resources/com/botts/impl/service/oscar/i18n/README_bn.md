@@ -1,8 +1,8 @@
-# OSCAR 4.5.0 (Gelato) অ্যাডমিনিস্ট্রেটর ও অপারেটর ম্যানুয়াল
+# OSCAR 4.5.5 (Gelato) অ্যাডমিনিস্ট্রেটর ও অপারেটর ম্যানুয়াল
 
 এই ম্যানুয়ালটি প্রথম ব্যবহার এবং সম্পূর্ণ পরিচালন কার্যপ্রবাহ (operations workflow) কভার করে—যার মধ্যে রয়েছে সার্টিফিকেটে আস্থা স্থাপন, সাইন-ইন, সাইট ডায়াগ্রাম জিওরেফারেন্সিং, লেন ইমপোর্ট/ম্যানুয়াল তৈরি, অ্যালার্ম অ্যাডজুডিকেশন ও প্রমাণাদি, ইভেন্ট পর্যালোচনা, জাতীয় পরিসংখ্যান, প্রতিবেদন তৈরি এবং নোড ফেডারেশন।
 
-> **ইন-অ্যাপ অনুবাদ নোট:** এটি OSCAR 4.5.0 (Gelato)-এর অ্যাডমিনিস্ট্রেশন ও অপারেটর ম্যানুয়ালের ইন-অ্যাপ বাংলা অনুবাদ। স্ক্রিনশটগুলোতে ইংরেজি ইন্টারফেস দেখানো হয়েছে। অ্যাডমিনিস্ট্রেশন ইন্টারফেস স্বয়ংক্রিয়ভাবে নির্বাচিত ভাষার সাথে সামঞ্জস্যপূর্ণ ম্যানুয়াল প্রদর্শন করে। অন্যান্য ভাষার সংস্করণসমূহ:
+> **ইন-অ্যাপ অনুবাদ নোট:** এটি OSCAR 4.5.5 (Gelato)-এর অ্যাডমিনিস্ট্রেশন ও অপারেটর ম্যানুয়ালের ইন-অ্যাপ বাংলা অনুবাদ। স্ক্রিনশটগুলোতে ইংরেজি ইন্টারফেস দেখানো হয়েছে। অ্যাডমিনিস্ট্রেশন ইন্টারফেস স্বয়ংক্রিয়ভাবে নির্বাচিত ভাষার সাথে সামঞ্জস্যপূর্ণ ম্যানুয়াল প্রদর্শন করে। অন্যান্য ভাষার সংস্করণসমূহ:
 
 - [English](README.md)
 - [Español](README_es.md)
@@ -39,7 +39,7 @@
 
 আপনার যা প্রয়োজন হবে:
 
-- একটি ইনস্টল করা এবং চলমান OSCAR 4.5.0 ডিপ্লয়মেন্ট;
+- একটি ইনস্টল করা এবং চলমান OSCAR 4.5.5 ডিপ্লয়মেন্ট;
 - OSCAR URL, সাধারণত `https://oscar.local/` (যদি না ডিপ্লয়মেন্টে অন্য কোনো হোস্টনেম নির্বাচিত হয়ে থাকে);
 - `/admin/`-এর জন্য একটি অ্যাডমিনিস্ট্রেটর অ্যাকাউন্ট;
 - অনুমোদিত সাইট চিত্র (site image) এবং এর নিচের-বাম (lower-left) ও উপরের-ডান (upper-right) কোণের অক্ষাংশ/দ্রাঘিমাংশ (latitude/longitude);
@@ -72,7 +72,7 @@
 | **ডেইলি ফাইল ও রেকর্ড কোডসমূহ (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | প্রতিটি লেনের অপরিশোধিত RPM বার্তাগুলোর দৈনিক CSV লগ, যা OSCAR-এর ক্র্যাশ-রিকভারেবল ডেইলি জার্নালে সিনক্রোনাসভাবে রেকর্ড করা হয় (PostgreSQL বা Parquet-এ সারি ডুপ্লিকেট না করেই লাইভ স্ট্রিমিং করে) এবং আজকের সক্রিয় জার্নাল ও সম্পন্ন হওয়া দিনের CSV জুড়ে নিরবচ্ছিন্নভাবে সরবরাহ করা হয়। মূল কোডসমূহ: `GB`/`NB` = গামা/নিউট্রন ব্যাকগ্রাউন্ড, `GS` = অকুপ্যান্সি শুরু, `GC`/`NC` = গামা/নিউট্রন কাউন্ট প্রোফাইল, `GA`/`NA`/`NS` = গামা/নিউট্রন অ্যালার্ম, `GX` = অকুপ্যান্সি শেষ, `TT`/`TC` = ট্যাম্পার ফল্ট/ক্লিয়ার, এবং `SG1`–`SG3`/`SN1`–`SN2` = দৈনিক গামা/নিউট্রন হার্ডওয়্যার সেটআপ প্যারামিটার (যা Rapiscan ড্রাইভারে স্বয়ংক্রিয়ভাবে প্রয়োগ হয়)। |
 | **ইভেন্ট UUID (Event UUID)** | প্রতিটি অকুপ্যান্সি ইভেন্টে বরাদ্দকৃত বিশ্বব্যাপী অনন্য শনাক্তকারী (`UUID`), যাতে অপারেটররা অনুসন্ধান করতে, QR সারাংশ এক্সপোর্ট করতে এবং প্রতিবেদন ও ফেডারেটেড নোড জুড়ে সঠিক ইভেন্টটি ট্রেস করতে পারেন। |
 | **অপারেশনাল ভিউ (Operational View)** | টপ-বার **Scoped View** ড্রপডাউন (অথবা `?view=<key>` / `/view/<key>` URL-এর মাধ্যমে) থেকে নির্বাচনযোগ্য একটি নামযুক্ত ফিল্টার, যা প্রতিটি ব্যবহারকারীর নির্ধারিত ভিউ অনুমতি বজায় রেখে কোনো ওয়ার্কস্টেশনের Dashboard, Events, Status of Health, Map এবং Report Generator-কে নির্দিষ্ট একদল লেনের মধ্যে সীমাবদ্ধ করে। |
-| **Parquet কোল্ড টিয়ার (`PARQUET_PRIMARY`)** | PostgreSQL এবং PostGIS-এর ওপর OSCAR 4.5.0-এর একমাত্র স্টোরেজ মোড। ব্যাকগ্রাউন্ড আর্কাইভিং স্বয়ংক্রিয়ভাবে সম্পন্ন পার্টিশনগুলোকে কমপ্রেসড Apache Parquet আর্কাইভে এক্সপোর্ট করার আগে PostgreSQL একটি 30-মিনিটের সক্রিয় স্টেজিং উইন্ডো ধারণ করে—যা একবার-লেখার উচ্চ-হারের টেলিমেট্রিকে কমপ্যাক্টেড, অনুসন্ধানযোগ্য ইভেন্ট আর্কাইভ থেকে পৃথক রাখে—যখন ডেইলি ফাইলগুলো ট্রিপল-স্টোরেজ ছাড়াই সরাসরি জার্নালে স্ট্রিম হয়। |
+| **Parquet কোল্ড টিয়ার (`PARQUET_PRIMARY`)** | PostgreSQL এবং PostGIS-এর ওপর OSCAR 4.5.5-এর একমাত্র স্টোরেজ মোড। ব্যাকগ্রাউন্ড আর্কাইভিং স্বয়ংক্রিয়ভাবে সম্পন্ন পার্টিশনগুলোকে কমপ্রেসড Apache Parquet আর্কাইভে এক্সপোর্ট করার আগে PostgreSQL একটি 30-মিনিটের সক্রিয় স্টেজিং উইন্ডো ধারণ করে—যা একবার-লেখার উচ্চ-হারের টেলিমেট্রিকে কমপ্যাক্টেড, অনুসন্ধানযোগ্য ইভেন্ট আর্কাইভ থেকে পৃথক রাখে—যখন ডেইলি ফাইলগুলো ট্রিপল-স্টোরেজ ছাড়াই সরাসরি জার্নালে স্ট্রিম হয়। |
 | **সংরক্ষিত ৫-ফ্রেম মিডিয়া (Retained 5-Frame Media)** | প্রতিটি অ্যালার্ম অকুপ্যান্সির জন্য OSCAR সমান ব্যবধানে 5টি JPEG স্ন্যাপশট (`frame-01.jpg` থেকে `frame-05.jpg`) নিষ্কাশন করে। 30 দিন পর, মধ্যবিন্দু কীফ্রেম (`frame-03.jpg`) সংরক্ষণ করে বাকি চারটি সেকেন্ডারি ফ্রেম (`01`, `02`, `04`, `05`) ছাঁটাই (prune) করা হয়। |
 | **কনটেইনার ও লাইসেন্স প্লেট OCR (`Vehicle OCR`)** | ঐচ্ছিক প্রতি-লেন ব্যাকগ্রাউন্ড OCR (ডিফল্টভাবে নিষ্ক্রিয়), যা সার্ভারের CPU এবং মেমোরি অনুমোদন সাপেক্ষে অ্যাসিনক্রোনাসভাবে ISO 6346 শিপিং কনটেইনার কোড (চেক-ডিজিট যাচাইসহ) এবং লাইসেন্স প্লেট পাঠ করে। এটি `frame-03.jpg`-এর পাশাপাশি তারিখ অনুযায়ী সাজানো JPEG প্রমাণ ক্রপ সংরক্ষণ করে (ডিফল্ট 365-দিন সংরক্ষণ) এবং যাচাইকৃত কনটেইনার বা উচ্চ-আত্মবিশ্বাসের (`>= 85%`) প্লেটের জন্য স্বয়ংক্রিয়ভাবে **Vehicle ID** পূরণ করে; **Alarms Only** আনচেক করা থাকলে, নন-অ্যালার্ম ক্লিপগুলো স্ক্যান করে তৎক্ষণাৎ ফেলে দেওয়া হয়। |
 | **কার্গো NII (`WCO UFF 2.0` ও `3.0.0`)** | বাণিজ্যিক কার্গো এক্স-রে পরিদর্শন আর্কাইভগুলোর (`.uff`) জন্য ঐচ্ছিক ইন্টিগ্রেশন (ডিফল্টভাবে নিষ্ক্রিয়)। অপারেটররা যেকোনো সময় **Secondary Inspection**-এ স্থানীয় `.uff` ফাইল আপলোড করতে পারেন, অথবা অ্যাডমিনিস্ট্রেটররা অ্যাসিনক্রোনাস নবীনতম-প্রথম (newest-first) শার্ডেড ইনডেক্সিং, 16-বিট রেডিওগ্রাফ দেখা এবং হুবহু বা 1-অক্ষর ফাজি কনটেইনার/প্লেট সম্পর্ক স্থাপনের জন্য একটি রিড-অনলি নেটওয়ার্ক শেয়ার সংযুক্ত করতে পারেন। |
@@ -85,7 +85,7 @@
 | **RPM লাইট ও সাউন্ড (`WebRelay-Quad`)** | ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) পিলার এবং আনুষঙ্গিক ড্রাই-কন্টাক্ট ইউনিটের জন্য ঐচ্ছিক প্রতি-লেন নেটওয়ার্ক রিলে ইন্টিগ্রেশন (ডিফল্টভাবে নিষ্ক্রিয়)। এটি **Automatic (`AUTO`)** অ্যালার্ম গেটকিপিং (`Code 9999: EML Non-Threat` এবং ঐচ্ছিকভাবে `Code 9998`-এ ভৌত লাইট ও সাউন্ড চাপা দেওয়া, কার্যকর অ্যালার্মে গামা/নিউট্রন ইন্ডিকেটর পালস করা এবং বন্ধ হলে ফেইল-সেফ হওয়া), **Pass-Through (`PASS_THROUGH`)**, **Muted (`MUTED`)** এবং লাইভ ম্যানুয়াল অ্যাডমিনিস্ট্রেটর নিয়ন্ত্রণ সমর্থন করে। |
 | **সাইড-বাই-সাইড CAS RPM এজ প্রক্সি (`oscar-rpm-proxy`)** | বিদ্যমান সেন্ট্রাল অ্যালার্ম স্টেশন (CAS)-এর পাশাপাশি OSCAR চালানো পোর্টালগুলোর জন্য ঐচ্ছিক বিচ্ছিন্ন কনটেইনার সার্ভিস (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`)। এটি পোর্ট-ম্যাপড (`11601..11650`) বা ট্রান্সপারেন্ট ভার্চুয়াল-IP `:1600` মোডের মাধ্যমে `< 1 ms` লেটেন্সিতে `1–50`টি Rapiscan RPM TCP ফিড ফ্যান-আউট করে, ক্যাশড সেটআপ ফ্রেম রিপ্লে করে, OSCAR রিস্টার্ট/আপগ্রেডের সময় CAS সংযুক্ত রাখে এবং `<= 4.0 s`-এর মধ্যে ভৌত RPM বিচ্ছিন্নতা প্রচার করে। |
 | **কাস্টম ড্যাশবোর্ড (`/dashboards`)** | বাম নেভিগেশন ড্রয়ারে অবস্থিত ঐচ্ছিক মাল্টি-উইজেট ওয়ার্কস্পেস যা অন্যান্য সব স্ট্যান্ডার্ড OSCAR পৃষ্ঠা অপরিবর্তিত রাখে। এতে স্টার্টার টেমপ্লেট (**Multi-Lane Wallboard**, **Alarm & Map Overview**, **Statistics Overview**, **Dashboard**, এবং **Blank dashboard**), প্রতি-অপারেটর/ভিউ আইসোলেশন, যাচাইকৃত JSON ইমপোর্ট/এক্সপোর্ট (`<= 512 KiB`), বৈশ্বিক শ্রবণযোগ্য অ্যালার্ম পর্যবেক্ষণ এবং 50-লেন পারফরম্যান্স গার্ডরেল (`<= 4`টি লাইভ ভিডিও উইজেট, `<= 6`টি লাইভ চার্ট, এবং `>= 60 s` স্বয়ংক্রিয় পরিসংখ্যান রিফ্রেশ) রয়েছে। |
-| **মোবাইল ডিটেক্টর সিস্টেম (Mobile Detector System)** | পরিধানযোগ্য **RS-350** ব্যাকপ্যাক (1,024-চ্যানেল স্পেকট্রা + `WebID`) এবং হ্যান্ডহেল্ড **Kromek D5** ওয়াকার (4,096-চ্যানেল স্পেকট্রা)-এর জন্য নির্ধারিত SensorHub Admin মডিউল, যা মোবাইল ইউনিটগুলোকে স্থির যানবাহন পোর্টাল থেকে পরিষ্কারভাবে আলাদা রাখে। এটি **Map (`/map`)**-এ GPS টহল পথ ও অ্যালার্ম হটস্পট রেকর্ড করে, **Status of Health (`/health`)**-এ ইনডোর/GPS-বিহীন অনলাইন হার্টবিট বজায় রাখে এবং **Lane View (`/lane-view`)**-এ লাইভ স্পেকট্রা রেন্ডার করে। |
+| **মোবাইল ডিটেক্টর সিস্টেম (Mobile Detector System)** | পরিধানযোগ্য **RS-350** ব্যাকপ্যাক (1,024-চ্যানেল স্পেকট্রা + `WebID`) এবং হ্যান্ডহেল্ড **Kromek D5** ওয়াকার (4,096-চ্যানেল স্পেকট্রা)-এর জন্য নির্ধারিত Admin Console (`/admin/`) মডিউল, যা মোবাইল ইউনিটগুলোকে স্থির যানবাহন পোর্টাল থেকে পরিষ্কারভাবে আলাদা রাখে। এটি **Map (`/map`)**-এ GPS টহল পথ ও অ্যালার্ম হটস্পট রেকর্ড করে, **Status of Health (`/health`)**-এ ইনডোর/GPS-বিহীন অনলাইন হার্টবিট বজায় রাখে এবং **Lane View (`/lane-view`)**-এ লাইভ স্পেকট্রা রেন্ডার করে। |
 | **UPS ও নিয়ন্ত্রিত নিরাপদ শাটডাউন** | ঐচ্ছিক নেটিভ হোস্ট পাওয়ার-সুরক্ষা পর্যবেক্ষণ (Linux-এ `oscar.sh ups`; Windows 11-এ `oscar.bat ups`), যা কনফিগার না করা থাকলে লুকানো থাকে। সক্রিয় করা থাকলে, **Status of Health (`/health`)** লাইভ ব্যাটারি চার্জ, রানটাইম এবং লোড দেখায়, বিদ্যুৎ বিভ্রাট বা ত্রুটিতে প্রতিটি OSCAR Viewer পৃষ্ঠার উপরের বারে একটি **UPS Power Alert** ব্যানার প্রদর্শিত হয় এবং নিম্ন-ব্যাটারি সীমায় পৌঁছালে একটি সুশৃঙ্খল, ডেটাবেস-নিরাপদ শাটডাউন ট্রিগার হয় (বন্ধ করার আগে OSCAR ড্রেন করে এবং PostgreSQL ফ্লাশ করে)। |
 | **দীর্ঘমেয়াদি স্ট্যাটাস অব হেলথ (Predictive Subsystem Health)** | সীমাবদ্ধ `O(1)` ঘণ্টাভিত্তিক হেলথ রোলআপ এবং বহু-মাসের ট্রেন্ড ইঞ্জিন, যা শূন্য SQL ইনডেক্স এবং UI অনুরোধে শূন্য DuckDB কোয়েরিসহ কমপ্রেসড মাসিক শার্ডে (`<stateDir>/subsystem-health/`) পোর্টাল ডিটেক্টর, ক্যামেরা, OCR, মোবাইল ইউনিট, সাইট নেটওয়ার্কিং, হোস্ট স্টোরেজ/তাপমাত্রা, UPS পাওয়ার এবং কন্ট্রোলার পর্যবেক্ষণ করে। |
 | **রক্ষণাবেক্ষণ নির্দেশক (`DTC`)** | একটি ডায়াগনস্টিক ট্রাবল কোড (`DIAG-...`), যা নিরবচ্ছিন্ন টেলিমেট্রি ক্যালিব্রেটেড নিয়ম লঙ্ঘন করলে `ADVISORY`, `MAINTENANCE`, বা `CRITICAL` তীব্রতায় উত্থাপিত হয়। প্রতিটি কার্ডে পর্যবেক্ষণকৃত প্রমাণ, অপারেটর প্রভাব, সম্ভাব্য কারণ, ফিল্ড চেক এবং রুল প্রোভেন্যান্স (`Diagnosed by:` / `ruleId@version`) তালিকাভুক্ত থাকে এবং এটি স্মার্ট রি-আর্মিং (`Snooze`, `Dismiss at Baseline`, `Resolve`) সমর্থন করে। |
@@ -164,13 +164,34 @@ Passkey অনুমোদনের আগে Android এবং iOS-এর ব�
 
 অ্যাডমিনিস্ট্রেশন ইন্টারফেস বা OSCAR Viewer-এর উপরে থাকা ভাষা নির্বাচক (অথবা **গিয়ার আইকন** চিহ্নিত **Settings**) ব্যবহার করুন। সরু ফোনের স্ক্রিনে (`< 900 px`), OSCAR Viewer-এর শীর্ষ বারে গ্লোব আইকন ও ভাষা-কোডযুক্ত একটি কমপ্যাক্ট বোতাম (যেমন `BN`) দেখানো হয় যা সম্পূর্ণ ভাষা মেনু খোলে; পাশাপাশি নেভিগেশন ড্রয়ার ও **Settings**-এও এই নির্বাচক উপলব্ধ থাকে। ইংরেজি, স্প্যানিশ, ফরাসি, গ্রিক এবং অন্যান্য স্থানীয়কৃত ভাষা সমর্থিত। পছন্দটি উভয় ইন্টারফেসের মধ্যে ভাগাভাগি করা হয় এবং গন্তব্য ইন্টারফেস লোড বা রিলোড হলে কার্যকর হয়। এই README ট্যাবটি স্বয়ংক্রিয়ভাবে সামঞ্জস্যপূর্ণ স্থানীয়কৃত ম্যানুয়ালটি খোলে এবং বান্ডেল করা সমস্ত 40টি অফলাইন `1080p` `30 fps` ভিডিও গাইডে ইংরেজি (`en`), স্প্যানিশ (`es`), ফরাসি (`fr`) এবং গ্রিক (`el`) সাবটাইটেল ট্র্যাক অন্তর্ভুক্ত থাকে যা অপারেটরের নির্বাচিত ভাষার সাথে স্বয়ংক্রিয়ভাবে পরিবর্তিত হয়। যেকোনো OSCAR আপগ্রেডের পরে, ব্যবহারকারীর ওপর প্রভাব ফেলে এমন নিয়ন্ত্রণ আপডেটগুলো পর্যালোচনা করতে এবং আপডেট করা Help ট্যাব ও ভিডিও গাইডে সরাসরি যেতে **Help (`?`) → What's New** খুলুন।
 
-### 3.2 তিনটি কাজ যা সহজেই গুলিয়ে ফেলা হতে পারে
+### 3.2 ইউনিফায়েড অ্যাডমিন কনসোল (`/admin/`), সতর্কতা নোটিশ, বিপদ অঞ্চল ও অডিট লগ
 
-- **Upload** তৎক্ষণাৎ নির্বাচিত ফাইলটি OSCAR-এ পাঠায় এবং CSV-এর ক্ষেত্রে সক্রিয় ইন-মেমোরি মডিউল রেজিস্ট্রিতে নতুন লেন তৈরি করে। এটি স্থায়ী মডিউল কনফিগারেশন সংরক্ষণ (persist) করে না।
-- **Apply Changes** বর্তমানে প্রদর্শিত মডিউল ফর্মটি কমিট করে এবং ওই মডিউলের রানটাইম কনফিগারেশন আপডেট করে।
-- অ্যাডমিনিস্ট্রেশন হেডারে থাকা **Save** একটি নিশ্চিতকরণ ডায়ালগ খোলে। **Yes** নির্বাচন করুন এবং **SensorHub Configuration Saved** বার্তার জন্য অপেক্ষা করুন; কেবল তখনই সম্পূর্ণ মডিউল কনফিগারেশন এমনভাবে লেখা হয় যাতে তা রিস্টার্টের পরেও টিকে থাকে।
+OSCAR `4.5.0+` পুরনো Vaadin `/sensorhub/admin` (`302 -> /admin/`) বদলে ১১-ভাষার নেটিভ **অ্যাডমিন কনসোল** (`/admin/`) ব্যবহার করে। **Save & Apply** এক ধাপেই `config.json`-এ সংরক্ষণ করে; সাথে রয়েছে গোপন মান সুরক্ষা (`hasSecret`), সতর্কতা নোটিশ, লাল **বিপদ অঞ্চল (Danger Zone)**, সার্ভার-লকড অবকাঠামো ফিল্ড এবং সীমাবদ্ধ **সেটিংস অডিট লগ** (`/admin?tab=auditLog`, `<= 10 MiB`, CSV/JSON রপ্তানি ও সাপোর্ট বান্ডেলসহ)।
 
-যেকোনো সফল সেটআপের পরে, যেখানে উপলব্ধ সেখানে **Apply Changes** ব্যবহার করুন এবং তারপরে **Save** চাপুন। আপলোড সফল হওয়ার বার্তা কেবল প্রমাণ করে যে ফাইলটি গৃহীত হয়েছে; এটি একাই প্রমাণ করে না যে প্রতিটি ডিভাইস সংযুক্ত হতে পারবে বা সমস্ত পরিবর্তন স্থায়ীভাবে সংরক্ষিত হয়েছে।
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>ভিডিও গাইড (#44): সতর্কতা নোটিশ, বিপদ অঞ্চল, লক করা ফিল্ড ও সেটিংস অডিট লগ</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা" default>
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 নন-IT Users & Access (`/users`), অফলাইন Passkey, স্থায়ী সেশন ও বাল্ক QR এনরোলমেন্ট
 
@@ -194,6 +215,7 @@ Passkey অনুমোদনের আগে Android এবং iOS-এর ব�
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#19, 24.4s): ইউজার, বাল্ক QR আমন্ত্রণ, অফলাইন Passkey এবং ফেডারেশন টোকেন পরিচালনা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@ Passkey অনুমোদনের আগে Android এবং iOS-এর ব�
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 অন্তর্নির্মিত ৪-স্তরের শূন্য-গোপন সাইট আর্কিটেকচার ও নেটওয়ার্ক রেফারেন্স (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@ OSCAR `4.5.0+` `/admin/?tab=siteReference`, `/health`, **সহায়তা (
 
 ## 4. OSCAR Service Module কনফিগার করা
 
-বাম নেভিগেশনে, **Services > OSCAR Service Module** খুলুন।
+**`/admin/`** খুলুন এবং **OSCAR Service** ট্যাব নির্বাচন করুন।
 
 ![OSCAR Service Module সাধারণ কনফিগারেশন](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -302,6 +325,7 @@ OSCAR Service Module কনফিগারেশনে, **Custom Disposition Cod
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#04, 12.3s): OSCAR Service সংরক্ষণ ও কাস্টম ডিসপোজিশন কোড কনফিগার করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@ OSCAR Service Module কনফিগারেশনে, **Custom Disposition Cod
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#07, 11.8s): বাহ্যিক EML VM-250 প্লাগইন আপলোড ও প্রতি-লেন EML সক্রিয় করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@ OSCAR Service Module কনফিগারেশনে, **Custom Disposition Cod
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. জিওরেফারেন্সড সাইট ডায়াগ্রাম তৈরি ও আপলোড করা
@@ -379,13 +406,14 @@ Google Maps-এ, দশমিক-ডিগ্রি স্থানাঙ্ক 
 
 ![সফল সাইট ডায়াগ্রাম আপলোড](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. **Apply Changes**, তারপর বৈশ্বিক **Save** বোতামটি নির্বাচন করুন।
+4. **Save & Apply** নির্বাচন করুন।
 5. OSCAR Viewer খুলুন বা রিলোড করুন এবং যাচাই করুন যে চিত্রটি মানচিত্রের সাথে সামঞ্জস্যপূর্ণ হয়েছে এবং প্রাথমিক মানচিত্রের পরিসীমা পূরণ করেছে।
 
 অন্য একটি বৈধ চিত্র আপলোড করলে সক্রিয় ডায়াগ্রাম রেফারেন্সটি প্রতিস্থাপিত হয়; এটি লেনের স্থানাঙ্ক পরিবর্তন করে না। আপলোড যদি অবৈধ বা অনুপস্থিত সীমানার কথা জানায়, তবে পুনরায় চেষ্টা করার আগে স্থানাঙ্কের ক্রম ও সীমা সংশোধন করুন।
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#06, 14.9s): একটি Lane System ও জিওরেফারেন্সড সাইট ডায়াগ্রাম কনফিগার করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@ Google Maps-এ, দশমিক-ডিগ্রি স্থানাঙ্ক 
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. `config.csv` দিয়ে লেন ইমপোর্ট বা এক্সপোর্ট করা
@@ -411,7 +440,7 @@ Google Maps-এ, দশমিক-ডিগ্রি স্থানাঙ্ক 
 ![সফল CSV আপলোড](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. **Sensors** খুলুন এবং প্রতিটি নতুন লেন ও এর তৈরি হওয়া RPM/ক্যামেরা সাবমডিউলগুলো পরিদর্শন করুন। লোডিং অ্যাসিনক্রোনাসভাবে চলে, তাই সমস্ত সারি দৃশ্যমান হওয়ার জন্য কিছুটা সময় দিন।
-5. প্রতি-লেনের কোনো মান সংশোধনের প্রয়োজন হলে তা ঠিক করুন, **Apply Changes** ব্যবহার করুন, বৈশ্বিক **Save** নির্বাচন করুন, **Yes** নিশ্চিত করুন এবং **SensorHub Configuration Saved** বার্তার জন্য অপেক্ষা করুন। **Yes** নির্বাচন না করে কেবল নিশ্চিতকরণ ডায়ালগ খুললে তা সংরক্ষিত হয় না। বৈশ্বিক Save সফল না হওয়া পর্যন্ত ইমপোর্ট করা লেনগুলো কেবল মেমোরিতে থাকে এবং রিস্টার্টে হারিয়ে যেতে পারে।
+5. প্রতি-লেনের কোনো মান সংশোধনের প্রয়োজন হলে তা ঠিক করুন, **Save & Apply** নির্বাচন করুন এবং **SensorHub Configuration Saved** বার্তার জন্য অপেক্ষা করুন। **Yes** নির্বাচন না করে কেবল নিশ্চিতকরণ ডায়ালগ খুললে তা সংরক্ষিত হয় না। বৈশ্বিক Save সফল না হওয়া পর্যন্ত ইমপোর্ট করা লেনগুলো কেবল মেমোরিতে থাকে এবং রিস্টার্টে হারিয়ে যেতে পারে।
 6. পরিকল্পিত যাচাইকরণ উইন্ডো চলাকালীন, সমর্থিত ডিপ্লয়মেন্ট কমান্ড দিয়ে OSCAR রিস্টার্ট করুন, পুনরায় সাইন-ইন করুন এবং নিশ্চিত করুন যে প্রত্যাশিত প্রতিটি লেন এবং এর RPM/ক্যামেরা চাইল্ড মডিউলগুলো **Sensors**-এর অধীনে পুনরায় দেখা যাচ্ছে। এই রিস্টার্ট যাচাইকরণে উত্তীর্ণ না হওয়া পর্যন্ত ইমপোর্ট সম্পূর্ণ হয়েছে বলে গ্রহণ করবেন না।
 
 ![Sensors-এ ইমপোর্ট করা লেনসমূহ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@ Google Maps-এ, দশমিক-ডিগ্রি স্থানাঙ্ক 
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#05, 10.6s): মাল্টি-লেন স্প্রেডশিট কনফিগারেশন (config.csv) সিঙ্ক করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@ Google Maps-এ, দশমিক-ডিগ্রি স্থানাঙ্ক 
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 সঠিক স্কিমা (Exact schema)
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` এবং তারপরে `.\oscar.bat rpm-proxy start`
 
-তৈরি হওয়া `oscar-proxied-lanes.csv` ফাইলটি OSCAR-এ আপলোড করুন (**Upload Lane Configuration Spreadsheet (CSV)** -> **Apply Changes** -> বৈশ্বিক **Save**) যাতে বিদ্যমান CAS নিরবচ্ছিন্ন থাকার পাশাপাশি OSCAR স্থানীয় `oscar-rpm-proxy` লিসেনারগুলোর সাথে সংযুক্ত হয়।
+তৈরি হওয়া `oscar-proxied-lanes.csv` ফাইলটি OSCAR-এ আপলোড করুন (**`/admin/` → Lanes & CSV → Import CSV → Confirm & Import**) যাতে বিদ্যমান CAS নিরবচ্ছিন্ন থাকার পাশাপাশি OSCAR স্থানীয় `oscar-rpm-proxy` লিসেনারগুলোর সাথে সংযুক্ত হয়।
 
 ## 7. ম্যানুয়ালি একটি Lane System তৈরি করা
 
 একটিমাত্র লেন, অপ্রচলিত হার্ডওয়্যার বা সমস্যা সমাধানের জন্য ম্যানুয়াল তৈরি পদ্ধতি উপযোগী। বাল্ক সাইটগুলোর ক্ষেত্রে সাধারণত CSV কার্যপ্রবাহ ব্যবহার করে তারপর প্রতিটি লেন পর্যালোচনা করা উচিত।
 
-### 7.1 সঠিক অ্যাড অ্যাকশন নির্বাচন করা
+### 7.1 `/admin/`-এ লেন যোগ, কনফিগার বা অবসর দিন
 
-একটি শীর্ষ-স্তরের লেন তৈরি করতে **Sensors**-এ রাইট-ক্লিক করুন বা এর অ্যাড অ্যাকশন ব্যবহার করুন। কনটেক্সট মেনুতে:
-
-- **Add New Module** একটি শীর্ষ-স্তরের মডিউল তৈরি করে। নতুন **Lane System**-এর জন্য এটি ব্যবহার করুন।
-- **Add Submodule** নির্বাচিত সিস্টেমের অধীনে একটি চাইল্ড তৈরি করে। বিদ্যমান কোনো লেনে ম্যানুয়ালি ড্রাইভার সংযুক্ত করতে এটি ব্যবহার করুন। নেস্টেড সিস্টেম ইচ্ছাকৃতভাবে প্রয়োজন না হলে একটি Lane System-এর ভেতরে আরেকটি Lane System তৈরি করবেন না।
-- **Restart**, **Stop**, এবং **Force Init** নির্বাচিত মডিউলটিকে নিয়ন্ত্রণ করে।
-- **Remove Module** এর কনফিগারেশন সরিয়ে দেয়। কোনো লেনের জন্য **Delete Data on Lane Removal** সক্রিয় থাকলে, অপসারণের সাথে ওই লেনের সংরক্ষিত অবজারভেশন, ডেটাস্ট্রিম এবং সিস্টেম রেকর্ডও মুছে যায়।
-- **Select/Deselect All** কেবল ট্রি সিলেকশন পরিবর্তন করে।
+**অ্যাডমিন কনসোল** (`/admin/`)-এ **লেন ও CSV** খুলে **লেন যোগ করুন** (বা **সব মডিউল** → **মডিউল যোগ করুন**) ক্লিক করুন। কোনো লেন মুছে ফেললে বা অবসর দিলে (`4.5.5+`) সেটি লাইভ **ম্যাপ** (`/map`), **ড্যাশবোর্ড** এবং **সিস্টেম স্বাস্থ্য** থেকে সরে যায়, তবে **ইভেন্ট লগ** ও **রিপোর্টে** শতভাগ ঐতিহাসিক রেকর্ড সুরক্ষিত থাকে।
 
 ![Sensor কনটেক্সট মেনু](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -561,7 +586,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Operational View Keys | এই লেন প্রদর্শনের জন্য অনুমোদিত ওয়ার্কস্টেশন ভিউ কী-গুলোর ঐচ্ছিক তালিকা। প্রতিটি কী আলাদাভাবে যোগ করুন; শুরু বা শেষে হাইফেন ছাড়া 1–63টি ছোট হাতের ASCII অক্ষর (`a`–`z`), সংখ্যা বা হাইফেন ব্যবহার করুন। লেনের কোনো স্কোপড-ভিউ অ্যাসাইনমেন্ট না থাকলে ফাঁকা রাখুন। |
 | Extended Occupancy Threshold (min) | মিনিটে সেই সময়সীমা (`1`–`1440`, ডিফল্ট `1`) যার পর একটি সক্রিয় অকুপ্যান্সি `Fault - Extended Occupancy` স্ট্যাটাস অবজারভেশন প্রকাশ করে এবং লেনের `Ext-Occ` ত্রুটি গণনা বাড়ায়। যখন কোনো বর্ধিত অকুপ্যান্সি শুধুমাত্র গামা অ্যালার্ম (কোনো নিউট্রন অ্যালার্ম নয়) সহ শেষ হয়, তখন OSCAR এটিকে লাইভ ড্যাশবোর্ড কিউ থেকে চাপা দেয় এবং স্বয়ংক্রিয়ভাবে **Code 9998: Extended Occupancy Gamma Alarm** হিসেবে অ্যাডজুডিকেট করে। |
 | Vehicle OCR | ঐচ্ছিক প্রতি-লেন কনটেইনার ও লাইসেন্স-প্লেট শনাক্তকরণ (ডিফল্টভাবে নিষ্ক্রিয়, বন্ধ থাকলে শূন্য রানটাইম ওভারহেড)। প্রতি-লেন OCR টিউনিং অপশনের জন্য সেকশন 7.5 দেখুন। |
-| RPM Lights & Sound (`WebRelay-Quad`) | ঐচ্ছিক প্রতি-লেন ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) সেটিংস (ডিফল্টভাবে নিষ্ক্রিয়): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, প্রাথমিক/আনুষঙ্গিক রিলে হোস্ট ও টাইমিং প্যারামিটার, SensorHub Admin এবং Viewer-এ লাইভ **Lights & Sound** ম্যানুয়াল নিয়ন্ত্রণ (**মেগাফোন স্পিকার আইকন**), এবং `config.csv`-এ রাউন্ড-ট্রিপ সংরক্ষণ। |
+| RPM Lights & Sound (`WebRelay-Quad`) | ঐচ্ছিক প্রতি-লেন ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) সেটিংস (ডিফল্টভাবে নিষ্ক্রিয়): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, প্রাথমিক/আনুষঙ্গিক রিলে হোস্ট ও টাইমিং প্যারামিটার, Admin Console (`/admin/`) এবং Viewer-এ লাইভ **Lights & Sound** ম্যানুয়াল নিয়ন্ত্রণ (**মেগাফোন স্পিকার আইকন**), এবং `config.csv`-এ রাউন্ড-ট্রিপ সংরক্ষণ। |
 | Delete Data on Lane Removal | ডিফল্টভাবে সক্রিয়। নির্বাচিত থাকলে, লেন অপসারণের সাথে এর ডেটাবেস রেকর্ডগুলো মুছে যায়। ডিকমিশনিংয়ের সময় ঐতিহাসিক ডেটা সংরক্ষণ করতে হলে এটি আনচেক করুন। |
 | Data Source Info | কিছু বিল্ডে প্রদর্শিত ঐচ্ছিক উত্তরাধিকারসূত্রে প্রাপ্ত মেটাডেটা; শুধুমাত্র সাইটের SensorML/ডেটা-সোর্স মডেলে প্রয়োজন হলে ব্যবহার করুন। |
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#29): প্রতি-লেন ভৌত RPM লাইট ও সাউন্ড (WebRelay-Quad) কনফিগার ও নিয়ন্ত্রণ করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 Fixed Location ট্যাব
@@ -649,7 +676,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 ### 7.6 সমাপ্তি ও যাচাইকরণ
 
 1. প্রতিটি ট্যাব পর্যালোচনা করুন।
-2. মডিউলটি যোগ করুন, অথবা বিদ্যমান লেন সম্পাদনা করলে **Apply Changes** নির্বাচন করুন।
+2. মডিউলটি যোগ করুন, অথবা বিদ্যমান লেন সম্পাদনা করলে **Save & Apply** নির্বাচন করুন।
 3. লেন এবং তৈরি হওয়া চাইল্ড মডিউলগুলো ইনিশিয়ালাইজ হওয়া পর্যন্ত অপেক্ষা করুন।
 4. **Sensors**-এ লেনটি বিস্তৃত করুন। একটি নির্ধারিত RPM, সমস্ত নির্ধারিত ক্যামেরা এবং—RS350-এর ক্ষেত্রে—অকুপ্যান্সি প্রসেস নিশ্চিত করুন।
 5. প্রয়োজনে চাইল্ড কনফিগারেশন সংশোধন করুন এবং নিশ্চিত করুন যে প্রতিটি প্রয়োজনীয় মডিউল **Started** অবস্থায় পৌঁছেছে।
@@ -659,6 +686,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#17, 32.4s): Vehicle OCR কনফিগার, মাল্টি-পাস ট্রানজিট তুলনা ও অ্যাডজুডিকেট করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 একটি Mobile Detector System তৈরি করা (`RS-350` ব্যাকপ্যাক ও `Kromek D5` ওয়াকার)
 
-স্থির-পোর্টাল যানবাহন গেট ছাড়াই একটি পরিধানযোগ্য **RS-350** ব্যাকপ্যাক বা হ্যান্ডহেল্ড **Kromek D5** ওয়াকার পর্যবেক্ষণ করতে, **Sensors -> Add New Module**-এ রাইট-ক্লিক করুন এবং **Mobile Detector System** নির্বাচন করুন:
+স্থির-পোর্টাল যানবাহন গেট ছাড়াই একটি পরিধানযোগ্য **RS-350** ব্যাকপ্যাক বা হ্যান্ডহেল্ড **Kromek D5** ওয়াকার পর্যবেক্ষণ করতে, **`/admin/` → Mobile Detectors → Add Mobile Detector**-এ রাইট-ক্লিক করুন এবং **Mobile Detector System** নির্বাচন করুন:
 
 1. **Module Name** (`12` অক্ষর বা তার কম, যেমন `Walker01`), **Unique ID** (যেমন `backpack-01`, যা `urn:osh:system:lane:backpack-01`-এ ম্যাপ হয়) এবং ঐচ্ছিক **Operational View Keys** লিখুন।
-2. **Detector Connection**-এর অধীনে **RS-350 Backpack** (ANSI N42.42 XML স্ট্রিম, যেমন `198.51.100.40` পোর্ট `10110`) অথবা **Kromek D5** (1 Hz পোলড SLIP প্রোটোকল, যেমন `198.51.100.41` পোর্ট `10111`) নির্বাচন করুন, তারপর **Apply Changes** নির্বাচন করুন, মডিউলটি চালু করুন এবং বৈশ্বিক **Save** ক্লিক করুন।
+2. **Detector Connection**-এর অধীনে **RS-350 Backpack** (ANSI N42.42 XML স্ট্রিম, যেমন `198.51.100.40` পোর্ট `10110`) অথবা **Kromek D5** (1 Hz পোলড SLIP প্রোটোকল, যেমন `198.51.100.41` পোর্ট `10111`) নির্বাচন করুন, তারপর **Save & Apply** নির্বাচন করুন, মডিউলটি চালু করুন এবং বৈশ্বিক **Save** ক্লিক করুন।
 3. **Mobile Detector System** স্থির RS-350/D5 পোর্টালগুলোকে আলাদা রেখে এবং স্থির-পোর্টাল ক্যামেরা, Vehicle OCR, Extended Occupancy (`Code 9998`) ও WebRelay অপশনগুলো লুকিয়ে রেখে স্বয়ংক্রিয়ভাবে GPS লোকেশন ট্র্যাকিং সক্রিয় করে। সমস্ত মোবাইল অবস্থান, অ্যালার্ম এবং রেডিওমেট্রিক স্ট্রিম স্বয়ংক্রিয়ভাবে `PARQUET_PRIMARY`-তে আর্কাইভ হয়।
 4. OSCAR Viewer-এ, **Map** (`/map`) লাইভ `1 Hz` GPS ব্রেডক্রাম্ব ট্রেইল এবং হটস্পট অ্যালার্ম পপআপ প্লট করে, **Status of Health** (`/health`) GPS ছাড়া ঘরের ভেতরেও `Online` সজীবতা বজায় রাখে (`Indoor / GPS unavailable`), এবং **Lane View** (`/lane-view`) অ্যালার্ম অ্যাডজুডিকেশনের পাশাপাশি রিয়েল-টাইম **1,024-চ্যানেল** RS-350 (`WebID`) বা **4,096-চ্যানেল** Kromek D5 এনার্জি স্পেকট্রা রেন্ডার করে।
 
@@ -681,6 +710,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#33): মোবাইল রেডিয়েশন ডিটেক্টর (RS-350 ব্যাকপ্যাক ও Kromek D5) কনফিগার ও ট্র্যাক করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### OSCAR-MIKE অ্যান্ড্রয়েড ফোন ডিটেক্টর (`4.5.5+`) ও `mobile-ingest` ভূমিকা
+
+`/admin/` → **মোবাইল ডিটেক্টর** → **মোবাইল ডিটেক্টর যোগ করুন**-এ **OSCAR-MIKE ফোন** নির্বাচন করুন (হোস্ট/পোর্ট প্রয়োজন নেই; ফোন HTTPS-এ `/sensorhub/buckets/mobile/<laneKey>`-এ ডেটা পাঠায়)। `/users`-এ শুধুমাত্র আপলোডযোগ্য **`mobile-ingest`** অ্যাকাউন্ট তৈরি করুন এবং প্রয়োজনে Hub রুট চালু করুন: `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on`।
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>ভিডিও গাইড (#43): OSCAR-MIKE ফোন ডিটেক্টর, mobile-ingest ভূমিকা ও Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা" default>
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. OSCAR Viewer পরিচালনা করা
@@ -734,6 +793,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#09, 12.9s): লাইভ 50-লেন ড্যাশবোর্ড পর্যবেক্ষণ ও অ্যালার্ম সারি পরিদর্শন</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 ড্যাশবোর্ডে দ্রুত অ্যাডজুডিকেশন
@@ -780,6 +841,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#12, 27.0s): UpSet ক্যাটাগরি, Vehicle ID, Adjudication Code ও Event UUID দিয়ে ইভেন্ট লগ ফিল্টার করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 ইভেন্টের বিবরণ (Event Details)
@@ -812,6 +875,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#13, 19.4s): সংরক্ষিত 5-ফ্রেম মিডিয়া, Daily File Output পর্যালোচনা ও অ্যাডজুডিকেট করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ Lane System ইনিশিয়ালাইজ হওয়ার সময়
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 সম্পূর্ণ অ্যাডজুডিকেশন ও প্রমাণ কার্যপ্রবাহ
@@ -894,6 +959,7 @@ OSCAR কোনো ইন্টারনেট সেবার সাথে য�
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#14, 25.2s): অ্যালার্ম QR এক্সপোর্ট ও এয়ার-গ্যাপড ট্রান্সফারে অফলাইন যাচাইকরণ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ OSCAR কোনো ইন্টারনেট সেবার সাথে য�
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 স্ট্যাটাস অব হেলথ (Status of Health) পর্যবেক্ষণ
@@ -913,7 +980,7 @@ Viewer নেভিগেশনে **হার্ট-পালস মনিট�
 - **Last update** হলো ওই সারির সর্বশেষ সংযোগ বা ত্রুটি আপডেটের ব্রাউজার-স্থানীয় সময়।
 - **গেটওয়ে TLS সার্টিফিকেট ব্যানার** কেবল তখনই `/health`-এর শীর্ষে (`GET /sensorhub/oscar/diagnostics/tls-status`-এর মাধ্যমে) স্বয়ংক্রিয়ভাবে প্রদর্শিত হয় যখন সক্রিয় HTTPS গেটওয়ে সার্টিফিকেটের মেয়াদ শেষ হতে `30 days`-এর কম (সতর্কতা), `7 days`-এর কম (সংকটজনক), বা মেয়াদোত্তীর্ণ হয়—এবং অ্যাডমিনিস্ট্রেটরদের `sudo bash oscar.sh refresh-tls` (Ubuntu) বা `.\oscar.bat refresh-tls` (Windows 11) দিয়ে এটি নবায়ন করার নির্দেশ দেয়।
 
-প্রতিটি লেন SensorHub Admin-এ (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) একটি সার্ভার-সাইড **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` থেকে `1440` মিনিট, ডিফল্ট `1` মিনিট) কনফিগার করে। কোনো যানবাহন যখন কমপক্ষে সেই সীমা পর্যন্ত লেনে অবস্থান করে, তখন লেনটি `occupancyStatus`-এ `Fault - Extended Occupancy` প্রকাশ করে, **Extended occupancy** নির্দেশক সক্রিয় করে এবং লেন খালি না হওয়া পর্যন্ত National Statistics ও Lane Reports-এ লেনের `Ext-Occ` ত্রুটি গণনা বাড়ায়। সেই বর্ধিত অকুপ্যান্সি যদি **শুধুমাত্র গামা অ্যালার্ম** (`gammaAlarm = true` এবং `neutronAlarm = false`) সহ শেষ হয়, তবে OSCAR এটিকে লাইভ ড্যাশবোর্ড কিউ থেকে চাপা দেয় এবং স্বয়ংক্রিয়ভাবে **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) হিসেবে অ্যাডজুডিকেট করে, যেখানে নিউট্রন অ্যালার্মসহ যেকোনো বর্ধিত অকুপ্যান্সি একটি সক্রিয় অ্যালার্ম হিসেবে রয়ে যায় যার জন্য অপারেটর অ্যাডজুডিকেশন প্রয়োজন। `/health`-এ, অপারেটররা সার্ভারের অবজারভেশন, অ্যাডজুডিকেশন বা প্রতিবেদন পরিবর্তন না করেই ওই ব্রাউজারে তাৎক্ষণিকভাবে অতিবাহিত অকুপ্যান্সি প্রদর্শন পুনর্মূল্যায়ন করতে **Extended occupancy threshold**-এ 1 থেকে 1440 মিনিটের মধ্যে একটি ব্রাউজার-স্থানীয় মানও প্রবেশ করাতে পারেন।
+প্রতিটি লেন Admin Console (`/admin/`)-এ (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) একটি সার্ভার-সাইড **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` থেকে `1440` মিনিট, ডিফল্ট `1` মিনিট) কনফিগার করে। কোনো যানবাহন যখন কমপক্ষে সেই সীমা পর্যন্ত লেনে অবস্থান করে, তখন লেনটি `occupancyStatus`-এ `Fault - Extended Occupancy` প্রকাশ করে, **Extended occupancy** নির্দেশক সক্রিয় করে এবং লেন খালি না হওয়া পর্যন্ত National Statistics ও Lane Reports-এ লেনের `Ext-Occ` ত্রুটি গণনা বাড়ায়। সেই বর্ধিত অকুপ্যান্সি যদি **শুধুমাত্র গামা অ্যালার্ম** (`gammaAlarm = true` এবং `neutronAlarm = false`) সহ শেষ হয়, তবে OSCAR এটিকে লাইভ ড্যাশবোর্ড কিউ থেকে চাপা দেয় এবং স্বয়ংক্রিয়ভাবে **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) হিসেবে অ্যাডজুডিকেট করে, যেখানে নিউট্রন অ্যালার্মসহ যেকোনো বর্ধিত অকুপ্যান্সি একটি সক্রিয় অ্যালার্ম হিসেবে রয়ে যায় যার জন্য অপারেটর অ্যাডজুডিকেশন প্রয়োজন। `/health`-এ, অপারেটররা সার্ভারের অবজারভেশন, অ্যাডজুডিকেশন বা প্রতিবেদন পরিবর্তন না করেই ওই ব্রাউজারে তাৎক্ষণিকভাবে অতিবাহিত অকুপ্যান্সি প্রদর্শন পুনর্মূল্যায়ন করতে **Extended occupancy threshold**-এ 1 থেকে 1440 মিনিটের মধ্যে একটি ব্রাউজার-স্থানীয় মানও প্রবেশ করাতে পারেন।
 
 Rapiscan ট্যাম্পার বার্তাগুলো পর্যায়ক্রমিক পুনরাবৃত্ত স্ন্যাপশটের পরিবর্তে অবস্থার পরিবর্তন (transitions) রিপোর্ট করে। [DOE/PNNL Rapiscan maintenance guide](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) নির্ধারণ করে যে কোনো পর্যবেক্ষণকৃত দরজা বা পাওয়ার অবস্থা ট্যাম্পারে প্রবেশ করলে RPM একবার `TT` পাঠায় এবং অবস্থাটি স্বাভাবিক হলে একবার `TC` পাঠায়। OSCAR নীতি অনুযায়ী, প্রতিটি নতুন স্থাপিত Rapiscan সংযোগ ডিভাইসের বার্তা প্রক্রিয়াকরণের আগে একটি **Clear** ট্যাম্পার বেসলাইন প্রকাশ করে। পরবর্তী একটি `TT` তৎক্ষণাৎ এটিকে **Fault**-এ পরিবর্তন করে এবং পরবর্তী একটি `TC` পুনরায় **Clear** ফিরিয়ে আনে। অনুপস্থিত বা অপাঠ্য ট্যাম্পার ডেটাস্ট্রিম **Unknown** অবস্থায় থাকে।
 
@@ -921,6 +988,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#15, 10.2s): RPM/ক্যামেরার Status of Health ও জিওরেফারেন্সড সাইট ম্যাপ পর্যবেক্ষণ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### প্রেডিক্টিভ সাবসিস্টেম হেলথ ("Long-Term Status of Health")
@@ -987,6 +1056,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#37, 71s): Predictive Subsystem Health ট্রায়াজ, রক্ষণাবেক্ষণ-পরবর্তী যাচাইকরণ ও ফ্লিট ম্যাট্রিক্স</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### নেটিভ UPS পর্যবেক্ষণ ও সক্রিয় বিদ্যুৎ-বিভ্রাট সতর্কতা
@@ -1010,6 +1081,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#36): নেটিভ UPS পর্যবেক্ষণ, বিদ্যুৎ-বিভ্রাট সতর্কতা ও নিয়ন্ত্রিত শাটডাউন কনফিগার করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 অপারেশনাল-ভিউ ওয়ার্কস্টেশন ব্যবহার করা
@@ -1027,6 +1100,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#10, 11.4s): ফেইল-ক্লোজড অপারেশনাল ভিউ দিয়ে ওয়ার্কস্টেশন লেন সীমাবদ্ধ করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 লাইভ লেন ভিডিও দেখা
@@ -1050,6 +1125,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#11, 12.0s): লাইভ লেন ক্যামেরা স্ট্রিম ও গামা/নিউট্রন ওয়েভফর্ম পরিদর্শন</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 ঐচ্ছিক কাস্টম উইজেট ড্যাশবোর্ড (`/dashboards`)
@@ -1071,6 +1148,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#32): ঐচ্ছিক কাস্টম উইজেট ড্যাশবোর্ড (/dashboards) তৈরি, স্কোপ ও এক্সপোর্ট করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. জাতীয় পরিসংখ্যান (National statistics)
@@ -1101,6 +1180,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#38, 44s): অপারেটর মূল্যায়ন, বাল্ক অ্যাডজুডিকেশন গার্ডরেল ও তদারকি প্রতিবেদন অডিট করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![National View-এ Operational Analytics ট্যাব যেখানে 10-বছরের 120-মাসের ভিউ, Total Occupancies ও Alarm Rate, RPM ও ক্যামেরা আপটাইম SLA এবং 2017-01 থেকে 2026-12 ট্রাফিক ও অ্যালার্ম-হার ট্রেন্ড চার্ট দেখা যাচ্ছে](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#39, 51.5s): বহু-বছরের অপারেশনাল অ্যানালিটিক্স, আপটাইম SLA ও ক্রস-সাইট ফ্লিট বেঞ্চমার্ক বিশ্লেষণ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. প্রতিবেদন তৈরি (Report generation)
@@ -1163,6 +1246,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#16, 19.6s): জাতীয় ভিউ পরিসংখ্যান বিশ্লেষণ ও বহু-ফরম্যাট প্রতিবেদন তৈরি</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. নোড ফেডারেশন (Node federation)
@@ -1204,6 +1289,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#08, 16.9s): OSCAR Viewer-এ সাইন-ইন, ভাষা পরিবর্তন ও নোড পরিচালনা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 মাল্টি-নোড যানবাহন অনুসন্ধান, সমন্বিত ইনসিডেন্ট প্রতিবেদন ও কেন্দ্রীভূত ব্যবহারকারী প্রত্যাহার
@@ -1226,6 +1313,7 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#20, 28.4s): মাল্টি-সাইট নোড ফেডারেট, পোর্টাল জুড়ে যানবাহন অনুসন্ধান ও প্রতিবেদন তৈরি</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#21, 24.0s): Authentik SSO Passkey ব্যবহারকারী অনবোর্ডিং ও সব স্তর জুড়ে অ্যাক্সেস প্রত্যাহার</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ Rapiscan ট্যাম্পার বার্তাগুলো পর্য
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. ডেটা সংরক্ষণ ও স্টোরেজ আচরণ
 
-OSCAR 4.5.0 (Gelato) 10-বছরের, 50-লেন পরিচালনার জন্য নকশাকৃত একটি টিয়ার্ড PostgreSQL 19.0 + PostGIS 3.7.0 এবং Apache Parquet V2 স্টোরেজ আর্কিটেকচার ব্যবহার করে:
+OSCAR 4.5.5 (Gelato) 10-বছরের, 50-লেন পরিচালনার জন্য নকশাকৃত একটি টিয়ার্ড PostgreSQL 19.0 + PostGIS 3.7.0 এবং Apache Parquet V2 স্টোরেজ আর্কিটেকচার ব্যবহার করে:
 
-- **টিয়ার্ড PostgreSQL ও Parquet স্টোরেজ (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` হলো OSCAR 4.5.0-এর একমাত্র স্টোরেজ মোড (ক্ষণস্থায়ী Training Sandbox-ও কোল্ড আর্কাইভিং নিষ্ক্রিয়সহ `PARQUET_PRIMARY`-এ চলে)। অপারেশনাল, প্রামাণিক এবং মোবাইল ডিটেক্টর আউটপুটগুলো 30-মিনিটের PostgreSQL স্টেজিং উইন্ডোতে জমা হয় এবং প্রতিটি উইন্ডো বন্ধ হওয়ার পাঁচ মিনিট পর স্বয়ংক্রিয়ভাবে কমপ্রেসড Apache Parquet V2 ফাইলে আর্কাইভ হয়—যা একবার-লেখার উচ্চ-হারের টেলিমেট্রিকে কমপ্যাক্টেড, অনুসন্ধানযোগ্য ইভেন্ট আর্কাইভ (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) থেকে পৃথক রাখে। সঠিক সারি ও অখণ্ডতা যাচাইকরণের পর, সম্পন্ন স্টেজিং পার্টিশনগুলো স্বয়ংক্রিয়ভাবে ড্রপ হয় যাতে PostgreSQL ছোট থাকে। আর্কাইভকৃত ইভেন্টগুলোর অ্যাডজুডিকেশন এবং পুনঃ-অ্যাডজুডিকেশন ঐতিহাসিক Parquet ফাইলগুলো পুনরায় না লিখেই পরিচ্ছন্নভাবে প্রয়োগ হয়, এবং প্রতিটি মুছে ফেলা আর্কাইভের মালিকানা, অখণ্ডতা ও সক্রিয় লিগ্যাল হোল্ড ফেইল-ক্লোজড পদ্ধতিতে যাচাই করে।
+- **টিয়ার্ড PostgreSQL ও Parquet স্টোরেজ (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` হলো OSCAR 4.5.5-এর একমাত্র স্টোরেজ মোড (ক্ষণস্থায়ী Training Sandbox-ও কোল্ড আর্কাইভিং নিষ্ক্রিয়সহ `PARQUET_PRIMARY`-এ চলে)। অপারেশনাল, প্রামাণিক এবং মোবাইল ডিটেক্টর আউটপুটগুলো 30-মিনিটের PostgreSQL স্টেজিং উইন্ডোতে জমা হয় এবং প্রতিটি উইন্ডো বন্ধ হওয়ার পাঁচ মিনিট পর স্বয়ংক্রিয়ভাবে কমপ্রেসড Apache Parquet V2 ফাইলে আর্কাইভ হয়—যা একবার-লেখার উচ্চ-হারের টেলিমেট্রিকে কমপ্যাক্টেড, অনুসন্ধানযোগ্য ইভেন্ট আর্কাইভ (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) থেকে পৃথক রাখে। সঠিক সারি ও অখণ্ডতা যাচাইকরণের পর, সম্পন্ন স্টেজিং পার্টিশনগুলো স্বয়ংক্রিয়ভাবে ড্রপ হয় যাতে PostgreSQL ছোট থাকে। আর্কাইভকৃত ইভেন্টগুলোর অ্যাডজুডিকেশন এবং পুনঃ-অ্যাডজুডিকেশন ঐতিহাসিক Parquet ফাইলগুলো পুনরায় না লিখেই পরিচ্ছন্নভাবে প্রয়োগ হয়, এবং প্রতিটি মুছে ফেলা আর্কাইভের মালিকানা, অখণ্ডতা ও সক্রিয় লিগ্যাল হোল্ড ফেইল-ক্লোজড পদ্ধতিতে যাচাই করে।
 - **সরাসরি ডেইলি-ফাইল জার্নাল:** প্রতিটি RPM ড্রাইভার অপরিশোধিত পোর্টাল বার্তাগুলো সিনক্রোনাসভাবে একটি ক্র্যাশ-রিকভারেবল বাইনারি জার্নালে লেখে এবং প্রতিটি সম্পন্ন ক্যালেন্ডার দিনকে একটি অপরিবর্তনীয় CSV ও SHA-256 ম্যানিফেস্ট হিসেবে প্রকাশ করে। PostgreSQL বা Parquet-এ ট্রিপল-স্টোরেজ ছাড়াই ডেইলি ফাইলগুলো সরাসরি জার্নালে স্ট্রিম হয় এবং **Event Details** ও **Lane View** আজকের সক্রিয় জার্নাল ও সম্পন্ন হওয়া দিনের CSV উভয়ই (মধ্যরাত অতিক্রমকারী উইন্ডোসহ) নিরবচ্ছিন্নভাবে পরিবেশন করে। সিল করা জার্নাল সেগমেন্টগুলো যাচাইকৃত প্রকাশনার পর 30 দিন সংরক্ষিত থাকে, সাথে একটি ঐচ্ছিক ব্যাকআপ-নিশ্চিতকরণ গেট (`requireBackupBeforeSealedJournalDeletion`) থাকে। ডেটাবেস সংরক্ষণ কখনোই এই জার্নালের বিকল্প হিসেবে ব্যবহৃত হওয়া উচিত নয়।
 - **সংরক্ষিত অ্যালার্ম ভিডিও ও 5-ফ্রেম মিডিয়া:** প্রতিটি অকুপ্যান্সি রেকর্ডিং এর সঠিক লেন, ক্যামেরা, টাইমস্ট্যাম্প এবং রেকর্ডিং জেনারেশনের সাথে যুক্ত থাকে; ব্যর্থ, অ্যালার্মবিহীন বা আংশিক রেকর্ডিং অন্য কোনো ইভেন্টে সংযুক্ত না হয়ে পরিচ্ছন্নভাবে মুছে ফেলা হয়। যোগ্য অ্যালার্ম ক্লিপগুলো অ্যাসিনক্রোনাসভাবে পাঁচটি যাচাইকৃত JPEG-এ রূপান্তরিত হয় (সময় ও প্রেশার ডিফল্টের জন্য সেকশন 4.3 এবং 4.4 দেখুন), 24-ঘণ্টার রোলব্যাক গ্রেস সময়ের জন্য মূল MP4 ধরে রাখে এবং 30 দিন পর কেন্দ্র কীফ্রেম (`frame-03.jpg`) রেখে সেকেন্ডারি ফ্রেমগুলো ছাঁটাই করে। স্টোরেজ-প্রেশার ক্লিনআপ কেবল সম্পূর্ণ যোগ্য মিডিয়া সেট অপসারণ করে এবং কখনোই ডেইলি ফাইল, প্রতিবেদন, অ্যাডজুডিকেশন, লিগ্যাল হোল্ড বা Parquet আর্কাইভ মুছে ফেলে না।
 - **প্রেডিক্টিভ সাবসিস্টেম হেলথ, অপারেটর ও অপারেশনাল রোলআপ (`<stateDir>/subsystem-health/`):** সীমাবদ্ধ `O(1)` ঘণ্টাভিত্তিক রোলআপ, ক্যাশকৃত সম্পন্ন-মাসের অপারেশনাল অ্যানালিটিক্স সারাংশ (`operational-analytics-cache.v1.json.gz`), কমপ্যাক্ট মাসিক অপারেটর মূল্যায়ন রোলআপ, সার্ভিস অ্যানোটেশন এবং নির্দেশক স্বীকৃতি অবস্থা অ্যাটমিক JSON ফাইল এবং কমপ্রেসড মাসিক NDJSON শার্ড (`YYYY-MM.ndjson.gz`) হিসেবে স্থায়ী হয়—যা ইন্টারেক্টিভ UI বা প্রতিবেদন অনুরোধে শূন্য বর্ধনশীল SQL ইনডেক্স, শূন্য ডেটাবেস স্কিমা মাইগ্রেশন এবং শূন্য DuckDB ওপেন নিশ্চিত করে।
@@ -1261,6 +1352,7 @@ OSCAR 4.5.0 (Gelato) 10-বছরের, 50-লেন পরিচালনা�
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#01, 11.2s): OSCAR ডিপ্লয়মেন্ট, অ্যাডমিন ক্রেডেনশিয়াল ও TLS ইনিশিয়ালাইজ করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ OSCAR 4.5.0 (Gelato) 10-বছরের, 50-লেন পরিচালনা�
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#02, 12.8s): পরিচ্ছন্ন রিলিজ ডিরেক্টরিতে OSCAR আপগ্রেড করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ OSCAR 4.5.0 (Gelato) 10-বছরের, 50-লেন পরিচালনা�
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#03, 11.4s): Parquet কোল্ড-টিয়ার আর্কাইভ ও সিঙ্গেল-স্ন্যাপশট ব্যাকআপ যাচাই করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ OSCAR 4.5.0 (Gelato) 10-বছরের, 50-লেন পরিচালনা�
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ পরিদর্শন করতে এবং নিরাপদ ফিল্ড ইজেক্ট ট্রিগার করতে **USB Backups** (`/usb-backups`, **USB-ত্রিশূল আইকন** চিহ্নিত) খুলুন। OCR প্যাক, **Map** (`/map`, **ম্যাপ-পিন আইকন**)-এ অফলাইন আঞ্চলিক `.pmtiles` বেসম্যাপ, কার্গো NII শেয়ার এবং আপগ্রেড-নিরাপদ **Predictive Maintenance** `.json` প্যাক বা `.jar`/`.zip` SPI প্লাগইন হট-সোয়াপ করতে **Runtime Extensions** (`/extensions`, **পাজল-পিস আইকন** চিহ্নিত) খুলুন। অ্যাডমিনিস্ট্রেটররা ব্রাউজারের **Visual 20-Rule Threshold Editor** (`/extensions?tab=diagnostics`, 1-ক্লিক **Reset to Shipped Default**-সহ `/var/lib/oscar/extensions/diagnostics/`-এ স্থায়ী)-এ সরাসরি সমস্ত 20টি অন্তর্নির্মিত নিয়ম টিউন করতে পারেন।
@@ -1300,6 +1397,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#24, 16.7s): Continual ও Occasional USB NVMe ব্যাকআপ ও নিরাপদ ফিল্ড ইজেক্ট পরিচালনা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![প্লাগেবল রানটাইম এক্সটেনশন ও আঞ্চলিক প্যাক হাব](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#25, 20.7s): প্লাগেবল OCR প্যাক ও এয়ার-গ্যাপড আঞ্চলিক .pmtiles বেসম্যাপ পরিবর্তন করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Runtime Extensions-এর অধীনে Visual Predictive Maintenance Rule ও Threshold Editor যেখানে সমস্ত 20টি অন্তর্নির্মিত নিয়ম, প্রতি-নিয়ম সক্রিয় টগল এবং সীমাবদ্ধ min/max প্যারামিটার ইনপুট দেখা যাচ্ছে](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#40, 68.5s): ভিজ্যুয়ালি প্রেডিক্টিভ মেইনটেন্যান্স নিয়ম টিউন করা ও জিরো-SSH হোস্ট অ্যাডমিনিস্ট্রেশন চালানো</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Windows 11 ডেডিকেটেড-অ্যাডমিন OSCAR Maintenance Utility GUI যেখানে শেয়ার্ড পাসওয়ার্ড ছাড়া Multi-Admin S4U Broker ডেলিগেশন, লাইভ OSCAR-Linux গেস্ট অবস্থা ও নন-স্পার্স VHDX স্ল্যাক সারাংশ, Cancel Wait সহ WAITING_FOR_BACKUP ব্যানার, আটটি গাইডেড বাটন এবং লাইভ কনসোল আউটপুট দেখা যাচ্ছে](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#23, 53s): Windows 11 WSL 2 হোস্ট প্রস্তুত করা, GUI মেইনটেন্যান্স চালানো এবং 100% OCR স্কেলিং</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#26, 15.6s): Ubuntu 24.04 অফ-সাইটে স্টেজিং ও এয়ার-গ্যাপড পোর্টাল সাবনেটে স্থানান্তর</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### কার্গো নন-ইনট্রুসিভ ইনস্পেকশন (WCO UFF 2.0 ও 3.0) শেয়ার ও 16-বিট রেডিওগ্রাফ পরিদর্শন
@@ -1382,6 +1489,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#27, 24.5s): কার্গো UFF SMB শেয়ার সংযুক্ত, UUID দিয়ে অনুসন্ধান ও 16-বিট রেডিওগ্রাফ পরিদর্শন</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. যাচাইকরণ তালিকা (Validation checklist)
@@ -1405,7 +1514,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 - [ ] Node ID অনন্য এবং স্থায়ী।
 - [ ] Database ID, Web ID রুট, পরিসংখ্যান ব্যবধান এবং Auto Start সাইট নীতির সাথে মিলে যায়।
 - [ ] ক্লিনআপ সক্রিয় করার আগে ভিডিও এবং প্রেশার-রিটেনশন সেটিংস পর্যালোচনা করা হয়েছে।
-- [ ] একটি নতুন OSCAR 4.5.0 ডেটাবেস/কনফিগারেশন বা অনুমোদিত ইন-প্লেস 4.x আপগ্রেড ব্যবহার করা হয়েছে; আর্কাইভ অবস্থা এবং অখণ্ডতা যাচাইকরণ উত্তীর্ণ হয়েছে।
+- [ ] একটি নতুন OSCAR 4.5.5 ডেটাবেস/কনফিগারেশন বা অনুমোদিত ইন-প্লেস 4.x আপগ্রেড ব্যবহার করা হয়েছে; আর্কাইভ অবস্থা এবং অখণ্ডতা যাচাইকরণ উত্তীর্ণ হয়েছে।
 - [ ] ব্যাকআপ মোড লিপিবদ্ধ করা আছে। নিষ্ক্রিয় মোড কোনো OSCAR-পরিচালিত ব্যাকআপ তৈরি করে না; `single` সক্রিয় থাকলে এর বর্তমান স্ন্যাপশট যাচাইকৃত, এর বাহ্যিক কী আলাদাভাবে নিরাপদ জিম্মায় সংরক্ষিত এবং একটি বিচ্ছিন্ন পুনরুদ্ধার মহড়া উত্তীর্ণ হয়েছে।
 - [ ] একটি নমুনা লেন জার্নাল-সমর্থিত দৈনিক CSV/ম্যানিফেস্ট প্রকাশ করে; সংরক্ষিত ইভেন্টগুলো পাঁচটি JPEG দেখায় যেখানে পুরনো ইভেন্টগুলো এখনো চলে।
 - [ ] Bucket Storage Service এবং OSCAR Service Module চালু (Started) আছে।
@@ -1414,7 +1523,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 - [ ] চিত্রটি উত্তরমুখী, আঁটসাঁটভাবে ক্রপ করা এবং PNG/JPG/JPEG ফরম্যাটের।
 - [ ] নিচের-বাম এবং উপরের-ডান মানগুলো বৈধ, সঠিকভাবে ক্রমবিন্যস্ত এবং শূন্য নয়।
-- [ ] আপলোড সফল বার্তা দেয়; Apply Changes ব্যবহৃত হয়েছে; বৈশ্বিক Save-এ Yes নিশ্চিত করা হয়েছে; সংরক্ষিত হওয়ার নোটিফিকেশন প্রদর্শিত হয়েছে।
+- [ ] আপলোড সফল বার্তা দেয়; Save & Apply ব্যবহৃত হয়েছে; বৈশ্বিক Save-এ Yes নিশ্চিত করা হয়েছে; সংরক্ষিত হওয়ার নোটিফিকেশন প্রদর্শিত হয়েছে।
 - [ ] Viewer ডায়াগ্রামের সীমানায় শুরু হয়; চিত্রের অ্যালাইনমেন্ট এবং লেন-মার্কারের অবস্থান সঠিক।
 
 ### লেন ও ডিভাইসসমূহ
@@ -1452,10 +1561,11 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 ![হ্যান্ডস-অন ট্রেনিং স্যান্ডবক্স কোচ এবং অপারেটর ল্যাব](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![স্প্লিট-পেন SensorHub Admin এবং ট্রেনিং কোচ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![স্প্লিট-পেন Admin Console (`/admin/`) এবং ট্রেনিং কোচ](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#28): ক্ষণস্থায়ী হ্যান্ডস-অন ট্রেনিং স্যান্ডবক্স ও গাইডেড একাডেমিতে (:8444) নিরাপদে অনুশীলন করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### জিরো-লগইন GitHub ও এয়ার-গ্যাপড সিস্টেম আপডেট এবং বেয়ার-মেটাল Autoinstall USB ক্রিয়েটর
@@ -1477,6 +1588,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#30): GitHub লগইন ছাড়াই GUI থেকে OSCAR আপডেট করা (GitHub ও অফলাইন .zip)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 নতুন প্রোডাকশন ডিপ্লয়মেন্টের জন্য **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 বা 26.04 LTS) হলো **অগ্রাধিকারপ্রাপ্ত এবং সুপারিশকৃত ডিপ্লয়মেন্ট পদ্ধতি** (সমর্থিত বিকল্প হিসেবে রয়েছে `oscar.sh`-এর মাধ্যমে ম্যানুয়াল Ubuntu Server Docker ইনস্টলেশন এবং `oscar.bat`-এর মাধ্যমে Windows 11 + WSL 2)। Ubuntu Server ISO এবং `oscar-4.4.5-ubuntu-x86_64-offline-full.zip`-এর পাশাপাশি **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) ডাউনলোড করুন (আগে অফলাইন বান্ডেলটি আনপ্যাক করার প্রয়োজন নেই):
@@ -1496,6 +1609,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#31): এয়ার-গ্যাপড Ubuntu 24.04 Autoinstall USB ড্রাইভ তৈরি করা (GUI, TUI ও CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. সমস্যা সমাধান (Troubleshooting)
@@ -1511,13 +1626,13 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 | --- | --- |
 | ইমপোর্টের পরেও ব্রাউজার সতর্কতা দেখায় | হোস্টনেম/SAN মিল, সার্টিফিকেটের বৈধতার তারিখ, সঠিক ট্রাস্ট স্টোর এবং ইউজার/মেশিন স্কোপ নিশ্চিত করুন, তারপর ব্রাউজার সম্পূর্ণ রিস্টার্ট করুন। কখনোই ফিঙ্গারপ্রিন্ট অমিল এড়িয়ে যাবেন না। |
 | সাইট আপলোড বলে সীমানা অবৈধ | উভয় সীমানা অবজেক্ট যোগ করুন; চারটি সসীম স্থানাঙ্কই লিখুন; অক্ষাংশ/দ্রাঘিমাংশের রেঞ্জ এবং নিচের-বাম মানগুলো উপরের-ডান মানের চেয়ে ছোট কি না নিশ্চিত করুন। |
-| আপলোড সফল হয় কিন্তু ডায়াগ্রাম অনুপস্থিত | Apply Changes এবং Save নির্বাচন করুন, নিশ্চিত করুন OSCAR Service এবং Bucket Storage Started আছে, Viewer রিলোড করুন এবং আপলোডকৃত অবজেক্টটি এখনো বিদ্যমান কি না যাচাই করুন। |
+| আপলোড সফল হয় কিন্তু ডায়াগ্রাম অনুপস্থিত | Save & Apply এবং Save নির্বাচন করুন, নিশ্চিত করুন OSCAR Service এবং Bucket Storage Started আছে, Viewer রিলোড করুন এবং আপলোডকৃত অবজেক্টটি এখনো বিদ্যমান কি না যাচাই করুন। |
 | ডায়াগ্রাম খুব ছোট দেখায় | আরও আঁটসাঁট আয়তক্ষেত্র পুনরায় ধারণ করুন এবং চিত্রের কোণগুলোর সঠিক সীমানা লিখুন। ডিফল্ট মানচিত্র পরিসীমা ওই সীমানা অনুসরণ করে। |
 | লেন মার্কার অনুপস্থিত | নিশ্চিত করুন যে লেনটির একটি Fixed Location আছে, অক্ষাংশ/দ্রাঘিমাংশ সংরক্ষিত হয়েছে এবং অবস্থানটি ডায়াগ্রাম সীমানার ভেতরে রয়েছে। কেবল সোর্স চিত্রে দৃশ্যমান কোনো মার্কার OSCAR মার্কার নয়। |
 | OSM টাইলস 403/ব্লক দেখায় | টাইল নীতি লঙ্ঘন করে প্রোডাকশন ট্রাফিক সরাসরি স্বেচ্ছাসেবী OSM টাইলসে নির্দেশ করবেন না। টাইল-সার্ভিস কনফিগারেশন সংশোধন করার সময় ডিপ্লয়মেন্টের অনুমোদিত OSM প্রোভাইডার/প্রক্সি ব্যবহার করুন বা Esri নির্বাচন করুন। |
 | CSV প্রত্যাখ্যাত হয়েছে | সঠিক হেডার/ক্রম, ক্রমিক ইনডেক্সসহ ছয়টি কলামের ক্যামেরা গ্রুপ, প্রতিটি সারিতে সেলের সংখ্যা, সংখ্যাসূচক ফিল্ড এবং সাধারণ কোটেশনবিহীন ফাঁকা সেল তুলনা করুন। মানগুলোর ভেতর থেকে কমা সরিয়ে ফেলুন। |
 | CSV সফল বলে কিন্তু একটি লেন অনুপস্থিত | একই UniqueID-সহ বিদ্যমান লোডকৃত লেন, 12 অক্ষরের বেশি দীর্ঘ নাম, ডিভাইস-চাইল্ড ইনিশিয়ালাইজেশন ত্রুটি এবং অ্যাসিনক্রোনাস লোডিং সম্পন্ন হয়েছে কি না যাচাই করুন। |
-| CSV আপলোডের পর রিস্টার্ট করলে **Sensors** ফাঁকা থাকে | আপলোডটি ইন-মেমোরি মডিউল তৈরি করেছিল, কিন্তু সম্পূর্ণ কনফিগারেশন স্থায়ীভাবে সংরক্ষিত হয়নি। প্রয়োজনে আবার আপলোড করুন, প্রতিটি লেন ও চাইল্ড প্রদর্শিত হওয়া পর্যন্ত অপেক্ষা করুন, বৈশ্বিক **Save** নির্বাচন করুন, OSCAR রিস্টার্ট করুন এবং **Sensors** আবার যাচাই করুন। একটি OSCAR 4.5.0 নোড তবুও লেনগুলো হারালে, OSCAR লগ যাচাই করুন এবং নিশ্চিত করুন যে `/var/lib/oscar/config.json` মালিকের দ্বারা লেখনযোগ্য (owner-writable)। |
+| CSV আপলোডের পর রিস্টার্ট করলে **Sensors** ফাঁকা থাকে | আপলোডটি ইন-মেমোরি মডিউল তৈরি করেছিল, কিন্তু সম্পূর্ণ কনফিগারেশন স্থায়ীভাবে সংরক্ষিত হয়নি। প্রয়োজনে আবার আপলোড করুন, প্রতিটি লেন ও চাইল্ড প্রদর্শিত হওয়া পর্যন্ত অপেক্ষা করুন, বৈশ্বিক **Save** নির্বাচন করুন, OSCAR রিস্টার্ট করুন এবং **Sensors** আবার যাচাই করুন। একটি OSCAR 4.5.5 নোড তবুও লেনগুলো হারালে, OSCAR লগ যাচাই করুন এবং নিশ্চিত করুন যে `/var/lib/oscar/config.json` মালিকের দ্বারা লেখনযোগ্য (owner-writable)। |
 | স্কোপড অপারেশনাল ভিউ ফাঁকা বা এর কী প্রত্যাখ্যান করে | নিশ্চিত করুন যে লেনের **Operational View Keys**-এ সঠিক ছোট হাতের কী রয়েছে, কনফিগারেশন Apply এবং বৈশ্বিকভাবে Save করুন, প্রয়োজনে লেনটি রিস্টার্ট করুন এবং `?view=<key>` বা `/view/<key>` ব্যবহার করুন। ফাঁকা অ্যাসাইনমেন্ট কখনোই কোনো স্কোপড ভিউয়ের সাথে মেলে না। |
 | RPM শুরু হয় না | হোস্টের পৌঁছানোযোগ্যতা, সঠিক TCP পোর্ট, ফায়ারওয়াল, Aspect রেঞ্জ এবং ডিভাইসের উপলব্ধতা যাচাই করুন। কেবল প্যারেন্ট লেন নয়, চাইল্ড ড্রাইভারের স্ট্যাটাস/ত্রুটি পর্যালোচনা করুন। |
 | ক্যামেরা শুরু হয় না | RTSP পৌঁছানোযোগ্যতা ও ক্রেডেনশিয়াল যাচাই করুন, হোস্ট থেকে `rtsp://` বাদ দিন, প্রয়োজনীয় পোর্ট একবারই যুক্ত করুন, Axis কোডেক বা Custom পাথ নিশ্চিত করুন এবং OSCAR হোস্ট থেকে তৈরি হওয়া এন্ডপয়েন্টটি পরীক্ষা করুন। |
@@ -1530,7 +1645,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 | অফলাইন ফ্লিট বেঞ্চমার্ক HTTP `422` দিয়ে একটি এক্সপোর্ট প্রত্যাখ্যান করে | বাধ্যতামূলক Privacy Verification Gate এমন একটি এক্সপোর্ট ব্লক করেছে যাতে কোনো IP ঠিকানা, হোস্টনেম, GPS স্থানাঙ্ক, মিডিয়া পাথ বা রিড্যাক্ট না করা মুক্ত টেক্সট ছিল। OSCAR-এর অন্তর্নির্মিত **Fleet Reliability Export** ব্যবহার করে ফাইলটি পুনরায় তৈরি করুন এবং আবার চেষ্টা করুন। |
 | স্নুজকৃত বা খারিজকৃত রক্ষণাবেক্ষণ নির্দেশক পুনরায় দেখা দিয়েছে, অথবা ব্যাকফিল এখনো ইনডেক্স করছে | তীব্রতা বাড়লে বা ত্রুটির হার দ্বিগুণ হলে (`>= 2.0x` স্বীকৃত বেসলাইন) স্মার্ট রি-আর্মিং ইচ্ছাকৃতভাবেই নির্দেশকগুলো পুনরায় সক্রিয় করে। বহু-বছরের ব্যাকফিল চলাকালীন, সাম্প্রতিক 90-দিনের ডায়াগনস্টিকস আগে লোড হয় এবং পুরনো Parquet মাসগুলো ব্যাকগ্রাউন্ডে নবীনতম-প্রথম ক্রমে ইনডেক্স হয়; অ্যাডমিনিস্ট্রেটররা `/health`-এ **Pause**, **Resume**, বা **Rebuild Historical Rollups** করতে পারেন। |
 | কোনো ত্রুটি বা ট্যাম্পার অবস্থা Unknown | নিশ্চিত করুন যে এর ডেটাস্ট্রিম বিদ্যমান এবং পাঠযোগ্য সর্বশেষ অবজারভেশন রয়েছে। একটি বর্তমান Rapiscan ড্রাইভার যখনই RPM সংযোগ স্থাপন করে তখনই একটি Clear ট্যাম্পার বেসলাইন প্রকাশ করে; নিশ্চিত করুন চাইল্ড ড্রাইভার পুনরায় সংযুক্ত হয়েছে এবং বেসলাইন অবজারভেশনটি পাঠযোগ্য। পরবর্তী কোনো হার্ডওয়্যার `TT` অবশ্যই অবস্থাটিকে Fault-এ পরিবর্তন করবে। |
-| বর্ধিত অকুপ্যান্সি প্রদর্শিত হয় না | নিশ্চিত করুন যে Lane System `occupancyStatus` প্রকাশ করে, যাচাই করুন RPM-এর ডেইলি-ফাইল/স্ট্যাটাস ইনপুট প্রবেশ ও প্রস্থান রিপোর্ট করে, SensorHub Admin-এ লেনের **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 মিনিট) এবং এই ব্রাউজারে 1–1440 মিনিটের থ্রেশহোল্ড যাচাই করুন এবং স্থির অতিবাহিত সময় এটি অতিক্রম করা পর্যন্ত অপেক্ষা করুন। |
+| বর্ধিত অকুপ্যান্সি প্রদর্শিত হয় না | নিশ্চিত করুন যে Lane System `occupancyStatus` প্রকাশ করে, যাচাই করুন RPM-এর ডেইলি-ফাইল/স্ট্যাটাস ইনপুট প্রবেশ ও প্রস্থান রিপোর্ট করে, Admin Console (`/admin/`)-এ লেনের **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 মিনিট) এবং এই ব্রাউজারে 1–1440 মিনিটের থ্রেশহোল্ড যাচাই করুন এবং স্থির অতিবাহিত সময় এটি অতিক্রম করা পর্যন্ত অপেক্ষা করুন। |
 | বাল্ক অ্যাডজুডিকেশন আংশিকভাবে ব্যর্থ হয় | ব্যর্থ সারিগুলো নির্বাচিত রাখুন, লেন/নোড সংযোগ ও অ্যাডজুডিকেশন কন্ট্রোল স্ট্রিম পর্যালোচনা করুন, তারপর **Retry failed** ব্যবহার করুন। সফল সারিগুলো পুনরায় জমা দেওয়া হয় না। |
 | অ্যাডজুডিকেশন ব্যর্থ হয় | নিশ্চিত করুন যে একটি কোড নির্বাচিত হয়েছে, লেন/নোড পৌঁছানো যাচ্ছে, অ্যাডজুডিকেশন কন্ট্রোল স্ট্রিম বিদ্যমান এবং যেকোনো প্রমাণ আপলোড সম্পন্ন হয়েছে। মূল ফলাফল না জানা পর্যন্ত বারবার জমা দেবেন না। |
 | WebID নিয়ন্ত্রণগুলোতে কোনো DRF/ফলাফল নেই | কনফিগারকৃত Sandia Full Spectrum সেবায় ইন্টারনেট অ্যাক্সেস যাচাই করুন, একটি DRF এবং ফোরগ্রাউন্ড/ব্যাকগ্রাউন্ড ধরন নির্বাচন করুন এবং ফেরত আসা সতর্কতা/ত্রুটি কলামগুলো পরিদর্শন করুন। ম্যানুয়াল অ্যাডজুডিকেশন অপারেটরের দায়িত্ব হিসেবেই থেকে যায়। |
@@ -1550,6 +1665,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 <details class="oscar-video-guide">
   <summary>ভিডিও গাইড (#18, 10.9s): অপারেটর কুইক গাইড (?) ব্যবহার ও রিড্যাক্টেড সাপোর্ট বান্ডেল এক্সপোর্ট করা</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. সম্পর্কিত নথিপত্র
@@ -1585,4 +1702,4 @@ Continual এবং Occasional USB NVMe ব্যাকআপ ড্রাইভ
 
 ---
 
-নথির ভিত্তি: OSCAR 4.5.0 (Gelato) সোর্স আচরণ, পর্যালোচিত 2026-12-06। পরবর্তী কোনো রিলিজে ফিল্ড বা কার্যপ্রবাহ পরিবর্তিত হলে, ইংরেজি ক্যানোনিক্যাল ম্যানুয়াল এবং সমস্ত স্থানীয়কৃত অনুবাদ একত্রে আপডেট করুন।
+নথির ভিত্তি: OSCAR 4.5.5 (Gelato) সোর্স আচরণ, পর্যালোচিত 2026-12-06। পরবর্তী কোনো রিলিজে ফিল্ড বা কার্যপ্রবাহ পরিবর্তিত হলে, ইংরেজি ক্যানোনিক্যাল ম্যানুয়াল এবং সমস্ত স্থানীয়কৃত অনুবাদ একত্রে আপডেট করুন।

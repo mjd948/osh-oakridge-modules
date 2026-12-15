@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.impl.utils.rad.eml.EmlArchiveExtractor;
+import org.sensorhub.impl.utils.rad.eml.EmlLoadedRuntime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -336,15 +337,28 @@ public final class OcrRuntimeRegistry {
                     ? manifestJson.get("packId").getAsString().trim()
                     : "";
 
-            // Check Tier 2 first: Java SPI OcrEngine (.jar or archive with JARs)
+            // Check Tier 2 first: Java SPI OcrEngine (.jar or archive with JARs).
+            // Never load loose .class bytecode directly from extractDir — all executable
+            // bytecode must come from verified JAR files.
+            boolean isDirectJar = fileName.toLowerCase(Locale.ROOT).endsWith(".jar");
             List<Path> candidateJars = new ArrayList<>(bundle.jarFiles());
-            if (fileName.toLowerCase(Locale.ROOT).endsWith(".jar") && candidateJars.isEmpty()) {
+            if (isDirectJar && candidateJars.isEmpty()) {
                 candidateJars.add(archiveFile);
             }
+            if (!isDirectJar && EmlArchiveExtractor.containsLooseClassFiles(extractDir)) {
+                throw new SecurityException(
+                        "OCR extension archive '" + fileName
+                                + "' contains loose .class files outside a JAR; package compiled classes in a JAR file.");
+            }
             String spiClassName = discoverSpiClassName(extractDir, candidateJars);
-            if (spiClassName != null || !candidateJars.isEmpty()) {
-                List<URL> urls = new ArrayList<>();
-                urls.add(extractDir.toUri().toURL());
+            if (spiClassName != null && candidateJars.isEmpty()) {
+                throw new SecurityException(
+                        "OCR extension archive '" + fileName
+                                + "' declares an OcrEngine SPI service without a JAR file.");
+            }
+            if (!candidateJars.isEmpty()) {
+                EmlLoadedRuntime.verifyJarExtensionPolicy(candidateJars, fileName, sha256);
+                List<URL> urls = new ArrayList<>(candidateJars.size());
                 for (Path jar : candidateJars) {
                     urls.add(jar.toUri().toURL());
                 }

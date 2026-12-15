@@ -337,7 +337,7 @@ public class HlsStreamHandler extends DefaultObjectHandler {
 
     void releaseViewerLease(String bucketName, String objectKey, String viewerId, long now) {
         String streamKey = resolveStreamKey(bucketName, objectKey);
-        if (streamKey == null || viewerId == null) {
+        if (streamKey == null || viewerId == null || !activeStreams.containsKey(streamKey)) {
             return;
         }
         ConcurrentHashMap<String, Long> closedViewers = closedViewersByStream.computeIfAbsent(

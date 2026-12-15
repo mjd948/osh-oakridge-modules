@@ -251,6 +251,8 @@ public class N42Output<T extends IDataProducerModule<?>> extends AbstractSensorO
         return cleaned;
     }
 
+    public static final int MAX_EXPANDED_CHANNELS = 65_536;
+
     /**
      * Expands N42-2012 {@code CountedZeroes} run-length channel encoding ({@code 0 N -> N zeroes})
      * so downstream spectrum charts and gross-count sums operate on linear channel bins.
@@ -261,13 +263,14 @@ public class N42Output<T extends IDataProducerModule<?>> extends AbstractSensorO
         }
         List<Double> raw = channelData.getValue();
         if (channelData.getCompressionCode() == CompressionCodeSimpleType.COUNTED_ZEROES) {
-            List<Double> expanded = new ArrayList<>(Math.max(raw.size(), 1024));
-            for (int i = 0; i < raw.size(); i++) {
+            List<Double> expanded = new ArrayList<>(Math.min(MAX_EXPANDED_CHANNELS, Math.max(raw.size(), 1024)));
+            for (int i = 0; i < raw.size() && expanded.size() < MAX_EXPANDED_CHANNELS; i++) {
                 Double v = raw.get(i);
                 double val = v != null ? v : 0.0;
                 if (val == 0.0 && i + 1 < raw.size()) {
                     Double runObj = raw.get(++i);
-                    int runLen = runObj != null ? Math.max(0, Math.min(65536, (int) Math.round(runObj))) : 1;
+                    int remaining = MAX_EXPANDED_CHANNELS - expanded.size();
+                    int runLen = runObj != null ? Math.max(0, Math.min(remaining, (int) Math.round(runObj))) : Math.min(1, remaining);
                     for (int z = 0; z < runLen; z++) {
                         expanded.add(0.0);
                     }
@@ -277,8 +280,10 @@ public class N42Output<T extends IDataProducerModule<?>> extends AbstractSensorO
             }
             return expanded;
         }
-        List<Double> copy = new ArrayList<>(raw.size());
-        for (Double v : raw) {
+        int limit = Math.min(raw.size(), MAX_EXPANDED_CHANNELS);
+        List<Double> copy = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            Double v = raw.get(i);
             copy.add(v != null ? v : 0.0);
         }
         return copy;

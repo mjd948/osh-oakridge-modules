@@ -9,6 +9,7 @@ import com.botts.impl.service.oscar.OSCARServiceModule;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.sensorhub.api.ISensorHub;
@@ -72,8 +73,142 @@ public final class AdminModuleService {
 
     private static final Set<String> RETIRED_LEGACY_MODULE_CLASSES = Set.of(
             "org.sensorhub.ui.AdminUIModule",
-            "org.sensorhub.ui.AdminUIConfig"
+            "org.sensorhub.ui.AdminUIConfig",
+            "org.sensorhub.impl.service.video.VideoService",
+            "org.sensorhub.impl.service.video.VideoServiceConfig"
     );
+
+    private static final Map<String, Set<String>> LOCKED_INFRASTRUCTURE_FIELDS = Map.ofEntries(
+            Map.entry("org.sensorhub.impl.service.HttpServerConfig", Set.of(
+                    "xmlConfigFile",
+                    "staticDocsRootDir",
+                    "staticDocsRootUrl",
+                    "servletsRootUrl",
+                    "authMethod",
+                    "keyStorePath",
+                    "keyStorePassword",
+                    "keyAlias",
+                    "trustStorePath",
+                    "trustStorePassword",
+                    "securityConfig",
+                    "httpPort",
+                    "httpsPort"
+            )),
+            Map.entry("com.botts.impl.service.fileserver.FileServerConfig", Set.of(
+                    "staticDocsRootDir",
+                    "staticDocsRootUrl",
+                    "securityConfig",
+                    "endPoint"
+            )),
+            Map.entry("com.botts.impl.service.bucket.BucketServiceConfig", Set.of(
+                    "fileStoreRootDir",
+                    "security",
+                    "securityConfig",
+                    "endPoint"
+            )),
+            Map.entry("com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig", Set.of(
+                    "rootDirectory",
+                    "journalDirectory",
+                    "publicationDirectory"
+            )),
+            Map.entry("org.sensorhub.impl.database.system.SystemDriverDatabaseConfig", Set.of(
+                    "storagePath"
+            )),
+            Map.entry("org.sensorhub.impl.datastore.postgis.database.OscarTieredObsSystemDatabaseConfig", Set.of(
+                    "storagePath",
+                    "dbHost",
+                    "dbPort",
+                    "dbName",
+                    "login",
+                    "password"
+            )),
+            Map.entry("org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig", Set.of(
+                    "rootDirectory",
+                    "duckDbTemporaryDirectory"
+            )),
+            Map.entry("com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig", Set.of(
+                    "storagePath"
+            )),
+            Map.entry("org.sensorhub.impl.service.consys.ConSysApiServiceConfig", Set.of(
+                    "security",
+                    "securityConfig",
+                    "endPoint"
+            )),
+            Map.entry("org.sensorhub.impl.service.consys.mqtt.ConSysApiMqttServiceConfig", Set.of(
+                    "security",
+                    "securityConfig",
+                    "endPoint"
+            )),
+            Map.entry("org.sensorhub.impl.service.hivemq.MqttServerConfig", Set.of(
+                    "security",
+                    "securityConfig"
+            ))
+    );
+
+    static boolean isLockedInfrastructureField(String configClassName, String fieldName) {
+        if (configClassName == null || fieldName == null) {
+            return false;
+        }
+        Set<String> locked = LOCKED_INFRASTRUCTURE_FIELDS.get(configClassName);
+        return locked != null && locked.contains(fieldName);
+    }
+
+    static List<String> lockedInfrastructureFieldsFor(String configClassName) {
+        if (configClassName == null) {
+            return List.of();
+        }
+        Set<String> locked = LOCKED_INFRASTRUCTURE_FIELDS.get(configClassName);
+        if (locked == null || locked.isEmpty()) {
+            return List.of();
+        }
+        List<String> sorted = new ArrayList<>(locked);
+        sorted.sort(String::compareTo);
+        return sorted;
+    }
+
+    static String classifyCautionTier(IModule<?> mod, String modClassName, String cfgClassName) {
+        if (mod instanceof OSCARServiceModule) {
+            return "service";
+        }
+        if (LOCKED_INFRASTRUCTURE_FIELDS.containsKey(cfgClassName)
+                || AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName)
+                || AdminConfigSecretGuard.isProtectedSecurityConfigClass(cfgClassName)
+                || NON_STOPPABLE_RUNTIME_MODULES.contains(modClassName)) {
+            return "infrastructure";
+        }
+        String cat = classifyCategory(mod);
+        if ("storage".equals(cat) || "security".equals(cat) || "services".equals(cat)) {
+            return "infrastructure";
+        }
+        return "none";
+    }
+
+    JsonObject snapshotModuleConfigJsonSafe(String moduleId) {
+        try {
+            ResolvedModule resolved = resolveLoadedOrSubsystemModule(moduleId);
+            ModuleConfig cfg = resolved.module().getConfiguration();
+            return cfg != null ? AdminConfigJsonCodec.toJsonObject(cfg) : new JsonObject();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    String resolveModuleNameSafe(String moduleId) {
+        try {
+            return safeString(resolveLoadedOrSubsystemModule(moduleId).module().getName());
+        } catch (Exception ignored) {
+            return moduleId != null ? moduleId : "";
+        }
+    }
+
+    String resolveModuleConfigClassSafe(String moduleId) {
+        try {
+            ModuleConfig cfg = resolveLoadedOrSubsystemModule(moduleId).module().getConfiguration();
+            return cfg != null ? cfg.getClass().getSimpleName() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
 
     /**
      * Internal child-only processing modules managed automatically by {@code LaneSystem}
@@ -219,19 +354,28 @@ public final class AdminModuleService {
         JsonObject existingRaw = AdminConfigJsonCodec.toJsonObject(existingConfig);
         JsonObject safeIncoming = incomingConfig.deepCopy();
 
+        // Reject variable-expansion tokens (${...}) in any client-supplied config string.
+        rejectVariableExpansionTokens(safeIncoming, "");
+
         // Preserve immutable identity fields unless explicitly kept consistent.
         safeIncoming.addProperty("id", existingConfig.id);
         safeIncoming.addProperty("moduleClass", existingConfig.moduleClass);
         safeIncoming.addProperty(AdminConfigJsonCodec.OBJ_CLASS_FIELD, configClassName);
 
-        // Preserve schema-hidden / consolidated fields (such as LaneConfig.subsystems or
-        // OSCARServiceConfig.siteDiagramConfig / emlPluginPath / spreadsheetConfigPath)
-        // when omitted by the client so edits never silently wipe consolidated configuration.
+        // Unconditionally preserve schema-hidden / consolidated fields (such as LaneConfig.subsystems
+        // or OSCARServiceConfig.siteDiagramConfig / emlPluginPath / spreadsheetConfigPath) from live
+        // state so generic PUT requests can never overwrite or inject them.
         for (String hiddenKey : AdminConfigSchemaReflector.hiddenPreservedFieldsFor(existingConfig.getClass())) {
-            if (!safeIncoming.has(hiddenKey) && existingRaw.has(hiddenKey)) {
+            if (existingRaw.has(hiddenKey)) {
                 safeIncoming.add(hiddenKey, existingRaw.get(hiddenKey).deepCopy());
+            } else {
+                safeIncoming.remove(hiddenKey);
             }
         }
+
+        // Server-side lock filesystem and security-critical infrastructure fields while keeping
+        // benign fields (name, autoStart, tuning/timeouts) editable.
+        enforceLockedInfrastructureFields(existingRaw, safeIncoming, configClassName);
 
         // For BasicSessionConfig, strip any incoming secret mutations so OIDC/session secrets stay exclusively in /users.
         if (AdminConfigSecretGuard.isSessionSecurityConfigClass(configClassName)) {
@@ -466,6 +610,11 @@ public final class AdminModuleService {
         if (RETIRED_LEGACY_MODULE_CLASSES.contains(trimmedClass)) {
             throw new ForbiddenModuleOperationException("Legacy module class is no longer supported: " + trimmedClass);
         }
+        if (isBlockedFromGenericCreate(null, trimmedClass, trimmedClass)) {
+            throw new ForbiddenModuleOperationException(
+                    "Module type cannot be created via generic Add Module (managed by OSCAR architecture): "
+                            + trimmedClass);
+        }
 
         ModuleRegistry registry = requireRegistry();
         IModuleProvider matchedProvider = null;
@@ -507,15 +656,23 @@ public final class AdminModuleService {
             template.autoStart = autoStart;
         }
 
+        if (name != null && containsVariableExpansion(name)) {
+            throw new IllegalArgumentException("Variable expansion syntax (${...}) is not allowed in module name");
+        }
         ModuleConfig finalConfig = template;
         if (initialConfig != null && !initialConfig.entrySet().isEmpty()) {
+            rejectVariableExpansionTokens(initialConfig, "");
             JsonObject templateJson = AdminConfigJsonCodec.toJsonObject(template);
             JsonObject merged = templateJson.deepCopy();
+            Set<String> hiddenFields = AdminConfigSchemaReflector.hiddenPreservedFieldsFor(template.getClass());
+            String templateClassName = template.getClass().getName();
             for (Map.Entry<String, JsonElement> entry : initialConfig.entrySet()) {
                 String key = entry.getKey();
                 if ("id".equals(key) || "moduleClass".equals(key) || AdminConfigJsonCodec.OBJ_CLASS_FIELD.equals(key)
                         || AdminConfigSecretGuard.SECRETS_META_KEY.equals(key)
-                        || AdminConfigSecretGuard.CLEAR_SECRETS_KEY.equals(key)) {
+                        || AdminConfigSecretGuard.CLEAR_SECRETS_KEY.equals(key)
+                        || hiddenFields.contains(key)
+                        || isLockedInfrastructureField(templateClassName, key)) {
                     continue;
                 }
                 merged.add(key, entry.getValue().deepCopy());
@@ -526,6 +683,7 @@ public final class AdminModuleService {
             if (autoStart != null) {
                 merged.addProperty("autoStart", autoStart);
             }
+            enforceLockedInfrastructureFields(templateJson, merged, templateClassName);
             finalConfig = AdminConfigJsonCodec.fromModuleConfigJson(merged, template.getClass());
             finalConfig.id = template.id;
             finalConfig.moduleClass = template.moduleClass;
@@ -649,6 +807,8 @@ public final class AdminModuleService {
         map.put("hasReadme", ModuleI18nResolver.hasReadme(cfgClass));
         map.put("isProtectedSecurityModule", AdminConfigSecretGuard.isProtectedSecurityConfigClass(cfgClassName));
         map.put("isProtectedCoreModule", AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName));
+        map.put("cautionTier", classifyCautionTier(mod, modClassName, cfgClassName));
+        map.put("lockedFields", lockedInfrastructureFieldsFor(cfgClassName));
         map.put("canStop", !NON_STOPPABLE_RUNTIME_MODULES.contains(modClassName)
                 && !(mod instanceof OSCARServiceModule));
         map.put("canDelete", !AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName)
@@ -1070,6 +1230,152 @@ public final class AdminModuleService {
                     // Best-effort check
                 }
             }
+        }
+        return false;
+    }
+
+    static boolean containsVariableExpansion(String value) {
+        return value != null && value.contains("${");
+    }
+
+    static void rejectVariableExpansionTokens(JsonElement element, String path) {
+        if (element == null || element.isJsonNull()) {
+            return;
+        }
+        if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+            if (containsVariableExpansion(element.getAsString())) {
+                String loc = (path == null || path.isEmpty()) ? "configuration" : "field '" + path + "'";
+                throw new IllegalArgumentException(
+                        "Variable expansion syntax (${...}) is not permitted in " + loc);
+            }
+            return;
+        }
+        if (element.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+                String key = entry.getKey();
+                if (AdminConfigSecretGuard.SECRETS_META_KEY.equals(key)
+                        || AdminConfigSecretGuard.CLEAR_SECRETS_KEY.equals(key)) {
+                    continue;
+                }
+                String childPath = (path == null || path.isEmpty()) ? key : path + "." + key;
+                rejectVariableExpansionTokens(entry.getValue(), childPath);
+            }
+            return;
+        }
+        if (element.isJsonArray()) {
+            JsonArray arr = element.getAsJsonArray();
+            for (int i = 0; i < arr.size(); i++) {
+                rejectVariableExpansionTokens(arr.get(i), path + "[" + i + "]");
+            }
+        }
+    }
+
+    static void enforceLockedInfrastructureFields(
+            JsonObject existingObj,
+            JsonObject incomingObj,
+            String defaultClassName
+    ) {
+        if (incomingObj == null) {
+            return;
+        }
+        String effectiveClass = extractObjClass(existingObj);
+        if (effectiveClass == null || effectiveClass.isBlank()) {
+            effectiveClass = defaultClassName;
+        }
+        if (effectiveClass != null && LOCKED_INFRASTRUCTURE_FIELDS.containsKey(effectiveClass)) {
+            String incomingClass = extractObjClass(incomingObj);
+            if (incomingClass != null && !incomingClass.isBlank() && !effectiveClass.equals(incomingClass)) {
+                throw new IllegalArgumentException(
+                        "Infrastructure configuration class cannot be changed via the web console: " + effectiveClass);
+            }
+            Set<String> lockedKeys = LOCKED_INFRASTRUCTURE_FIELDS.get(effectiveClass);
+            for (String lockedKey : lockedKeys) {
+                JsonElement prevVal = existingObj != null ? existingObj.get(lockedKey) : null;
+                if (incomingObj.has(lockedKey)) {
+                    JsonElement inVal = incomingObj.get(lockedKey);
+                    if (!jsonValuesEquivalentForLockedField(lockedKey, prevVal, inVal)) {
+                        String simpleName = effectiveClass.substring(effectiveClass.lastIndexOf('.') + 1);
+                        throw new IllegalArgumentException(
+                                "Field '" + lockedKey + "' on " + simpleName
+                                        + " is host-managed and cannot be modified via the web console");
+                    }
+                }
+                if (prevVal != null) {
+                    incomingObj.add(lockedKey, prevVal.deepCopy());
+                } else {
+                    incomingObj.remove(lockedKey);
+                }
+            }
+        }
+
+        if (existingObj != null) {
+            for (Map.Entry<String, JsonElement> entry : existingObj.entrySet()) {
+                String key = entry.getKey();
+                if (AdminConfigSecretGuard.SECRETS_META_KEY.equals(key)
+                        || AdminConfigSecretGuard.CLEAR_SECRETS_KEY.equals(key)) {
+                    continue;
+                }
+                JsonElement prevChild = entry.getValue();
+                if (prevChild == null || !prevChild.isJsonObject()) {
+                    continue;
+                }
+                String nestedDefault = extractObjClass(prevChild.getAsJsonObject());
+                if (nestedDefault == null && "storagePressureRetentionConfig".equals(key)) {
+                    nestedDefault = "com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig";
+                } else if (nestedDefault == null && "archive".equals(key)) {
+                    nestedDefault = "org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig";
+                }
+                JsonElement inChild = incomingObj.get(key);
+                if (inChild != null && inChild.isJsonObject()) {
+                    enforceLockedInfrastructureFields(
+                            prevChild.getAsJsonObject(), inChild.getAsJsonObject(), nestedDefault);
+                } else if (incomingObj.has(key) && nestedDefault != null
+                        && LOCKED_INFRASTRUCTURE_FIELDS.containsKey(nestedDefault)) {
+                    throw new IllegalArgumentException(
+                            "Host-managed configuration section '" + key + "' cannot be cleared via the web console");
+                }
+            }
+        }
+    }
+
+    private static String extractObjClass(JsonObject obj) {
+        if (obj == null || !obj.has(AdminConfigJsonCodec.OBJ_CLASS_FIELD)) {
+            return null;
+        }
+        JsonElement el = obj.get(AdminConfigJsonCodec.OBJ_CLASS_FIELD);
+        return (el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isString())
+                ? el.getAsString().trim()
+                : null;
+    }
+
+    private static boolean jsonValuesEquivalentForLockedField(String fieldName, JsonElement prev, JsonElement incoming) {
+        if (isJsonEmptyOrNull(prev) && isJsonEmptyOrNull(incoming)) {
+            return true;
+        }
+        // Secret locked fields (e.g. keyStorePassword, db password) are blanked on GET;
+        // submitting blank/redacted back means "unchanged".
+        if (AdminConfigSecretGuard.isSecretKeyName(fieldName) && isJsonEmptyOrNull(incoming)) {
+            return true;
+        }
+        if (prev == null || incoming == null) {
+            return false;
+        }
+        if (prev.isJsonPrimitive() && incoming.isJsonPrimitive()) {
+            if (prev.getAsJsonPrimitive().isString() && incoming.getAsJsonPrimitive().isString()) {
+                return prev.getAsString().equals(incoming.getAsString());
+            }
+            return prev.equals(incoming);
+        }
+        return prev.equals(incoming);
+    }
+
+    private static boolean isJsonEmptyOrNull(JsonElement el) {
+        if (el == null || el.isJsonNull()) {
+            return true;
+        }
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+            String s = el.getAsString();
+            return s.isEmpty() || com.botts.impl.service.oscar.diagnostics.SupportBundleRedactor.REDACTED.equals(s);
         }
         return false;
     }

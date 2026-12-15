@@ -16,10 +16,10 @@ The detector appears in the OSCAR Viewer with live GPS map tracking, real-time a
 ## Configuration Reference
 
 - **Module Name**: Display name for the mobile detector (12 characters or fewer).
-- **Unique ID**: Unique identifier suffix (for example `backpack-01`), mapped to `urn:osh:system:lane:<uniqueID>`.
+- **Unique ID**: Unique identifier suffix (for example `backpack-01`), mapped to `urn:osh:system:lane:<uniqueID>`. The admin console's **Mobile Detectors** tab makes it from the name when you add a detector ("Phone 1" becomes `phone-1`), and for a phone shows it as the **lane key** to enter in OSCAR-MIKE.
 - **Operational View Keys**: Optional lowercase tags scoping which operators see this mobile unit.
 - **Detector Connection**: Select **RS-350 Backpack** or **Kromek D5**, then enter **Remote Host** and **Remote Port**; or select **OSCAR-MIKE Phone** (no host or port) and set **Allowed Users**, **Silence Timeout** and, optionally, **Automatic Web-ID**.
 
 ## OSCAR-MIKE Phone
 
-The phone posts to `/sensorhub/buckets/mobile/<uniqueID>`, signing in with an account that has only the `mobile-ingest` role (create it in the SensorHub admin console; the viewer's Users page offers only admin, operator and viewer). List that account under **Allowed Users**. Each phone alarm becomes an event at the place it began, with its spectrum in Event Details when the detector has one, and the lane goes offline after the **Silence Timeout** without a live upload. The phone driver is `urn:osh:sensor:phone:<uniqueID>`; it needs no occupancy process. See `docs/PHONE_DETECTORS.md` in the OSCAR repository.
+The phone posts to `/sensorhub/buckets/mobile/<uniqueID>`, signing in with an account that has only the `mobile-ingest` role (on the viewer's Users page pick the **OSCAR-MIKE Phone Upload** role; the account gets no operational views and is never asked to change its password, which the phone could not do). List that account under **Allowed Users**. Each phone alarm becomes an event at the place it began, with its spectrum in Event Details when the detector has one, and the lane goes offline after the **Silence Timeout** without a live upload. The phone driver is `urn:osh:sensor:phone:<uniqueID>`; it needs no occupancy process. See `docs/PHONE_DETECTORS.md` in the OSCAR repository.

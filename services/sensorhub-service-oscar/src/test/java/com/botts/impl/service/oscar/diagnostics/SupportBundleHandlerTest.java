@@ -492,6 +492,54 @@ public class SupportBundleHandlerTest {
         }
     }
 
+    @Test
+    public void embedsAdminSettingsAuditLogWithRedaction() throws Exception {
+        Path stateDir = temporaryFolder.newFolder("audit-state").toPath();
+        String prevState = System.getProperty("oscar.state.dir");
+        try {
+            System.setProperty("oscar.state.dir", stateDir.toString());
+            org.sensorhub.impl.security.session.OscarSettingsAuditLog.defaultLog().record(
+                    "admin",
+                    "session",
+                    "192.0.2.42",
+                    "lane",
+                    "update",
+                    "LaneConfig",
+                    "lane-7",
+                    "Lane 7",
+                    "success",
+                    200,
+                    List.of(new org.sensorhub.impl.security.session.OscarSettingsAuditLog.FieldChange(
+                            "laneName", "Old Lane", "Lane 7")),
+                    "Updated lane settings for admin@ornl.gov token=AuditBundleSecret123"
+            );
+
+            HttpClient client = HttpClient.newHttpClient();
+            HttpResponse<byte[]> resp = client.send(HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint + BUNDLE_PATH + "?tailLines=100"))
+                    .header("Authorization", basicAuthorization())
+                    .GET()
+                    .build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, resp.statusCode());
+            Map<String, String> entries = unzipUtf8Entries(resp.body());
+            assertTrue("Bundle must include backend/admin-settings-audit.jsonl",
+                    entries.containsKey("backend/admin-settings-audit.jsonl"));
+            String auditText = entries.get("backend/admin-settings-audit.jsonl");
+            assertTrue(auditText.contains("\"category\":\"lane\""));
+            assertTrue(auditText.contains("\"targetName\":\"Lane 7\""));
+            assertFalse("Raw token must not leak into support bundle audit entry",
+                    auditText.contains("AuditBundleSecret123"));
+            assertFalse("Email must be masked by SupportBundleRedactor",
+                    auditText.contains("admin@ornl.gov"));
+        } finally {
+            if (prevState == null) {
+                System.clearProperty("oscar.state.dir");
+            } else {
+                System.setProperty("oscar.state.dir", prevState);
+            }
+        }
+    }
+
     private static Map<String, String> unzipUtf8Entries(byte[] zipBytes) throws Exception {
         Map<String, String> map = new LinkedHashMap<>();
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {

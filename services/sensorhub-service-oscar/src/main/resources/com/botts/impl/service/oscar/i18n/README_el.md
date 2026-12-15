@@ -1,4 +1,4 @@
-# Εγχειρίδιο διαχείρισης και λειτουργίας OSCAR 4.5.0 (Gelato)
+# Εγχειρίδιο διαχείρισης και λειτουργίας OSCAR 4.5.5 (Gelato)
 
 Το εγχειρίδιο καλύπτει αρχική χρήση και πλήρη λειτουργία: πιστοποιητικό, σύνδεση, γεωαναφερμένο διάγραμμα, εισαγωγή/δημιουργία λωρίδων, κρίση και αποδεικτικά στοιχεία, συμβάντα, εθνικά στατιστικά, αναφορές και ομοσπονδία κόμβων.
 
@@ -39,7 +39,7 @@
 
 Χρειάζεστε:
 
-- εγκατεστημένη και ενεργή έκδοση OSCAR 4.5.0,
+- εγκατεστημένη και ενεργή έκδοση OSCAR 4.5.5,
 - τη διεύθυνση OSCAR, συνήθως `https://oscar.local/`, εκτός αν επιλέχθηκε άλλο όνομα,
 - λογαριασμό διαχειριστή για το `/admin/`,
 - την εγκεκριμένη εικόνα της εγκατάστασης και τις συντεταγμένες της κάτω αριστερής και άνω δεξιάς γωνίας,
@@ -72,7 +72,7 @@
 | **Ημερήσιο αρχείο & κωδικοί (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Το ημερήσιο αρχείο CSV ανά λωρίδα με τα ακατέργαστα μηνύματα RPM που καταγράφονται σύγχρονα στο ανθεκτικό ημερολόγιο (χωρίς διπλοεγγραφή σε PostgreSQL ή Parquet) και εξυπηρετούνται απρόσκοπτα τόσο για τη σημερινή δραστηριότητα όσο και για ολοκληρωμένες ημέρες. Κύριοι κωδικοί: `GB`/`NB` = υπόβαθρο γάμμα/νετρονίων, `GS` = έναρξη διέλευσης, `GC`/`NC` = προφίλ μετρήσεων, `GA`/`NA`/`NS` = συναγερμός γάμμα/νετρονίων, `GX` = λήξη διέλευσης, `TT`/`TC` = βλάβη/αποκατάσταση παραβίασης, και `SG1`–`SG3`/`SN1`–`SN2` = ημερήσιες παράμετροι υλικού (εφαρμόζονται αυτόματα στον οδηγό Rapiscan). |
 | **UUID συμβάντος (`Event UUID`)** | Παγκοσμίως μοναδικό αναγνωριστικό για κάθε συμβάν διέλευσης ώστε να αναζητείται, να εξάγεται σε QR και να εντοπίζεται σε αναφορές και ομοσπονδιακούς κόμβους. |
 | **Λειτουργική προβολή (`Operational View`)** | Επώνυμο φίλτρο επιλέξιμο από το αναπτυσσόμενο μενού **Λειτουργική προβολή** της επάνω γραμμής (ή μέσω URL `?view=<κλειδί>` / `/view/<κλειδί>`) που περιορίζει τον Πίνακα, τα Συμβάντα, την Κατάσταση υγείας, τον Χάρτη και τις Αναφορές σε συγκεκριμένη ομάδα λωρίδων βάσει των δικαιωμάτων προβολής κάθε χρήστη. |
-| **Ψυχρό επίπεδο Parquet (`PARQUET_PRIMARY`)** | Η μοναδική λειτουργία αποθήκευσης του OSCAR 4.5.0 σε PostgreSQL και PostGIS. Η PostgreSQL διατηρεί ενεργό παράθυρο 30 λεπτών πριν η αρχειοθέτηση παρασκηνίου εξάγει αυτόματα τα ολοκληρωμένα τμήματα σε συμπιεσμένα αρχεία Apache Parquet —διαχωρίζοντας την τηλεμετρία μίας εγγραφής από τα συμπυκνωμένα, αναζητήσιμα αρχεία συμβάντων— ενώ το ημερήσιο αρχείο ρέει απευθείας στο ημερολόγιο χωρίς τριπλή αποθήκευση. |
+| **Ψυχρό επίπεδο Parquet (`PARQUET_PRIMARY`)** | Η μοναδική λειτουργία αποθήκευσης του OSCAR 4.5.5 σε PostgreSQL και PostGIS. Η PostgreSQL διατηρεί ενεργό παράθυρο 30 λεπτών πριν η αρχειοθέτηση παρασκηνίου εξάγει αυτόματα τα ολοκληρωμένα τμήματα σε συμπιεσμένα αρχεία Apache Parquet —διαχωρίζοντας την τηλεμετρία μίας εγγραφής από τα συμπυκνωμένα, αναζητήσιμα αρχεία συμβάντων— ενώ το ημερήσιο αρχείο ρέει απευθείας στο ημερολόγιο χωρίς τριπλή αποθήκευση. |
 | **Διατηρούμενα πολυμέσα 5 καρέ** | Για κάθε διέλευση με συναγερμό, το OSCAR εξάγει 5 στιγμιότυπα JPEG (`frame-01.jpg` έως `frame-05.jpg`). Μετά από 30 ημέρες, τα δευτερεύοντα καρέ (`01`, `02`, `04`, `05`) διαγράφονται και διατηρείται το κεντρικό καρέ (`frame-03.jpg`). |
 | **OCR εμπορευματοκιβωτίων & πινακίδων (`OCR οχημάτων`)** | Προαιρετική ασύγχρονη αναγνώριση ανά λωρίδα (απενεργοποιημένη από προεπιλογή) που διαβάζει κωδικούς εμπορευματοκιβωτίων ISO 6346 (με ψηφίο ελέγχου) και πινακίδες ανάλογα με τους διαθέσιμους πόρους του διακομιστή. Διατηρεί αποκόμματα JPEG οργανωμένα ανά ημερομηνία μαζί με το `frame-03.jpg` (προεπιλογή 365 ημέρες) και συμπληρώνει αυτόματα το **ID οχήματος** για έγκυρα εμπορευματοκιβώτια ή πινακίδες `>= 85%`· όταν απενεργοποιείται το **Μόνο συναγερμοί**, τα κλιπ χωρίς συναγερμό σαρώνονται και διαγράφονται αμέσως. |
 | **Φορτίο NII (`WCO UFF 2.0` & `3.0.0`)** | Προαιρετική ενοποίηση (απενεργοποιημένη από προεπιλογή) για αρχεία ακτινογραφικού ελέγχου φορτίου (`.uff`). Οι χειριστές μπορούν να μεταφορτώνουν τοπικά αρχεία `.uff` στη **Δευτερεύουσα επιθεώρηση** ανά πάσα στιγμή, ή οι διαχειριστές να συνδέσουν κοινόχρηστο πόρο δικτύου μόνο ανάγνωσης με ασύγχρονη κατακερματισμένη ευρετηρίαση (νεότερα πρώτα), προβολή ακτινογραφιών 16-bit και ακριβή ή ασαφή συσχέτιση 1 χαρακτήρα. |
@@ -85,7 +85,7 @@
 | **Φώτα και ήχος RPM (`WebRelay-Quad`)** | Προαιρετική δικτυακή ενσωμάτωση ρελέ ανά λωρίδα (απενεργοποιημένη από προεπιλογή) για κύρια και βοηθητική μονάδα ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`). Υποστηρίζει **Αυτόματη λειτουργία (`AUTO`)** (καταστολή φώτων και σειρήνας σε `Code 9999: EML Non-Threat` και προαιρετικά `Code 9998`, παλμό ενδείξεων γάμμα/νετρονίων σε πραγματικούς συναγερμούς και ασφαλή επαναφορά κατά τη διακοπή), **Άμεση διέλευση (`PASS_THROUGH`)**, **Σίγαση (`MUTED`)** και ζωντανό χειροκίνητο έλεγχο διαχειριστή. |
 | **Διαμεσολαβητής άκρου RPM για παράλληλη λειτουργία με CAS (`oscar-rpm-proxy`)** | Προαιρετική απομονωμένη υπηρεσία κοντέινερ (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) για παράλληλη λειτουργία του OSCAR με υπάρχοντα Κεντρικό Σταθμό Συναγερμών (CAS). Διανέμει `1–50` ροές TCP Rapiscan RPM σε πραγματικό χρόνο (`< 1 ms`) μέσω χαρτογραφημένων θυρών (`11601..11650`) ή διαφανούς εικονικής IP `:1600`, αναπαράγει αποθηκευμένα πλαίσια ρυθμίσεων, διατηρεί τον CAS συνδεδεμένο σε επανεκκινήσεις/αναβαθμίσεις και μεταδίδει φυσικές αποσυνδέσεις σε `<= 4,0 s`. |
 | **Προσαρμοσμένοι πίνακες (`/dashboards`)** | Προαιρετικός χώρος εργασίας πολλαπλών γραφικών στοιχείων στο αριστερό μενού που αφήνει αμετάβλητες όλες τις τυπικές σελίδες του OSCAR. Διαθέτει αρχικά πρότυπα (**Πίνακας πολλαπλών λωρίδων**, **Επισκόπηση συναγερμών & χάρτη**, **Επισκόπηση στατιστικών**, **Πίνακας ελέγχου** και **Κενός πίνακας**), απομόνωση ανά χειριστή και λειτουργική προβολή, επικυρωμένη εισαγωγή/εξαγωγή JSON (`<= 512 KiB`), καθολική ηχητική ειδοποίηση συναγερμών και όρια απόδοσης για 50 λωρίδες (`<= 4` ζωντανά βίντεο, `<= 6` ζωντανά γραφήματα και αυτόματη ανανέωση στατιστικών `>= 60 s`). |
-| **Σύστημα φορητού ανιχνευτή** | Εξειδικευμένη μονάδα στο SensorHub Admin για φορητούς ανιχνευτές **σακίδιο RS-350** (φάσματα 1.024 καναλιών + `WebID`) και χειρός **Kromek D5** (φάσματα 4.096 καναλιών), διαχωρισμένη από τις σταθερές πύλες οχημάτων. Προβάλλει ίχνη GPS και σημεία συναγερμών στον **Χάρτη (`/map`)**, διατηρεί ζωντανή ένδειξη σε εσωτερικούς χώρους χωρίς GPS στην **Κατάσταση υγείας (`/health`)** και εμφανίζει φάσματα πραγματικού χρόνου στην **Προβολή λωρίδας (`/lane-view`)**. |
+| **Σύστημα φορητού ανιχνευτή** | Εξειδικευμένη μονάδα στην Κονσόλα Διαχείρισης (`/admin/`) για φορητούς ανιχνευτές **σακίδιο RS-350** (φάσματα 1.024 καναλιών + `WebID`) και χειρός **Kromek D5** (φάσματα 4.096 καναλιών), διαχωρισμένη από τις σταθερές πύλες οχημάτων. Προβάλλει ίχνη GPS και σημεία συναγερμών στον **Χάρτη (`/map`)**, διατηρεί ζωντανή ένδειξη σε εσωτερικούς χώρους χωρίς GPS στην **Κατάσταση υγείας (`/health`)** και εμφανίζει φάσματα πραγματικού χρόνου στην **Προβολή λωρίδας (`/lane-view`)**. |
 | **UPS & ελεγχόμενος ασφαλής τερματισμός** | Προαιρετική εγγενής παρακολούθηση τροφοδοσίας του κεντρικού υπολογιστή (`oscar.sh ups` σε Linux· `oscar.bat ups` σε Windows 11), κρυμμένη όταν δεν έχει διαμορφωθεί. Όταν ενεργοποιηθεί, η **Κατάσταση υγείας (`/health`)** δείχνει φόρτιση μπαταρίας, αυτονομία και φορτίο σε πραγματικό χρόνο, εμφανίζεται επάνω λωρίδα **Ειδοποίηση τροφοδοσίας UPS** σε διακοπή ρεύματος ή βλάβη, και στα όρια χαμηλής μπαταρίας εκτελείται διατεταγμένος, ασφαλής για τη βάση τερματισμός (εκκένωση του OSCAR και `CHECKPOINT` της PostgreSQL πριν την απενεργοποίηση). |
 | **Μακροπρόθεσμη Κατάσταση Υγείας (Προγνωστική υγεία υποσυστημάτων)** | Μηχανισμός περιορισμένης μνήμης `O(1)` ωριαίων συνόψεων και πολυμηνιαίων τάσεων που παρακολουθεί ανιχνευτές πυλών, κάμερες, OCR, φορητές μονάδες, δίκτυο, αποθήκευση/θερμοκρασία διακομιστή, UPS και ελεγκτές σε συμπιεσμένα μηνιαία τμήματα (`<stateDir>/subsystem-health/`), με μηδέν αυξανόμενα ευρετήρια SQL και μηδέν ερωτήματα DuckDB στα αιτήματα διεπαφής. |
 | **Δείκτης συντήρησης (`DTC`)** | Δομημένος διαγνωστικός κωδικός (`DIAG-...`) σε επίπεδο `ADVISORY`, `MAINTENANCE` ή `CRITICAL` όταν η διαρκής τηλεμετρία υπερβαίνει βαθμονομημένους κανόνες. Κάθε κάρτα εμφανίζει παρατηρούμενα στοιχεία, λειτουργικό αντίκτυπο, πιθανές αιτίες, ελέγχους πεδίου και προέλευση κανόνα (`Diagnosed by:` / `ruleId@version`), με έξυπνη επανενεργοποίηση (**Αναβολή**, **Απόρριψη**, **Σήμανση ως επιλυμένο**). |
@@ -162,15 +162,41 @@
 
 ### 3.1 Γλώσσα
 
-Χρησιμοποιήστε τον επιλογέα γλώσσας (ή τις **Ρυθμίσεις**, που επισημαίνονται με το **εικονίδιο γραναζιού**) στην κορυφή της διαχείρισης ή του OSCAR Viewer. Σε στενές οθόνες κινητών (`< 900 px`), η επάνω γραμμή του OSCAR Viewer εμφανίζει ένα συμπαγές κουμπί υδρογείου και κωδικού γλώσσας (π.χ. `EL`) που ανοίγει το πλήρες μενού γλωσσών, ενώ ο επιλογέας παραμένει διαθέσιμος στο συρτάρι πλοήγησης και στις **Ρυθμίσεις**. Υποστηρίζονται αγγλικά, ισπανικά, γαλλικά και ελληνικά. Η επιλογή είναι κοινή στις δύο διεπαφές και εφαρμόζεται κατά τη φόρτωση ή ανανέωση. Η καρτέλα README ανοίγει αυτόματα το αντίστοιχο εγχειρίδιο, ενώ και οι 40 ενσωματωμένοι βιντεοοδηγοί εκτός σύνδεσης `1080p` στα `30 fps` διαθέτουν εγγενείς υπότιτλους στα αγγλικά (`en`), ισπανικά (`es`), γαλλικά (`fr`) και ελληνικά (`el`) που εναλλάσσονται αυτόματα ανάλογα με την επιλεγμένη γλώσσα. Μετά από κάθε αναβάθμιση του OSCAR, ανοίξτε **Βοήθεια (`?`) → Τι νέο υπάρχει** για να δείτε ενημερωμένους ελέγχους και άμεσους συνδέσμους προς τη βοήθεια και τους βιντεοοδηγούς.
+Χρησιμοποιήστε τον επιλογέα γλώσσας (ή τις **Ρυθμίσεις**, που επισημαίνονται με το **εικονίδιο γραναζιού**) στην κορυφή της διαχείρισης ή του OSCAR Viewer. Σε στενές οθόνες κινητών (`< 900 px`), η επάνω γραμμή του OSCAR Viewer εμφανίζει ένα συμπαγές κουμπί υδρογείου και κωδικού γλώσσας (π.χ. `EL`) που ανοίγει το πλήρες μενού γλωσσών, ενώ ο επιλογέας παραμένει διαθέσιμος στο συρτάρι πλοήγησης και στις **Ρυθμίσεις**. Υποστηρίζονται αγγλικά, ισπανικά, γαλλικά και ελληνικά. Η επιλογή είναι κοινή στις δύο διεπαφές και εφαρμόζεται κατά τη φόρτωση ή ανανέωση. Η καρτέλα README ανοίγει αυτόματα το αντίστοιχο εγχειρίδιο, ενώ και οι 44 ενσωματωμένοι βιντεοοδηγοί εκτός σύνδεσης `1080p` στα `30 fps` διαθέτουν εγγενείς υπότιτλους στα αγγλικά (`en`), ισπανικά (`es`), γαλλικά (`fr`) και ελληνικά (`el`) που εναλλάσσονται αυτόματα ανάλογα με την επιλεγμένη γλώσσα. Μετά από κάθε αναβάθμιση του OSCAR, ανοίξτε **Βοήθεια (`?`) → Τι νέο υπάρχει** για να δείτε ενημερωμένους ελέγχους και άμεσους συνδέσμους προς τη βοήθεια και τους βιντεοοδηγούς.
 
-### 3.2 Τρεις διαφορετικές ενέργειες
+### 3.2 Ενοποιημένη Κονσόλα Διαχείρισης (`/admin/`), Ειδοποιήσεις Προσοχής, Ζώνη Κινδύνου &amp; Αρχείο Ελέγχου
 
-- **Μεταφόρτωση** στέλνει αμέσως το αρχείο· για CSV δημιουργεί τις λωρίδες στο ενεργό μητρώο μονάδων στη μνήμη. Δεν γράφει τη μόνιμη διαμόρφωση των μονάδων.
-- **Εφαρμογή αλλαγών** δεσμεύει τη φόρμα της εμφανιζόμενης μονάδας και ενημερώνει τη διαμόρφωσή της σε λειτουργία.
-- **Αποθήκευση** στην κεφαλίδα ανοίγει παράθυρο επιβεβαίωσης. Επιλέξτε **Ναι** και περιμένετε το μήνυμα **Η διαμόρφωση του SensorHub αποθηκεύτηκε**· μόνο τότε γράφεται ολόκληρη η διαμόρφωση ώστε να επιβιώσει από επανεκκίνηση.
+Το OSCAR `4.5.0+` αντικαθιστά την παλαιά διεπαφή Vaadin `/sensorhub/admin` (`302 -> /admin/`) με την εγγενή **Κονσόλα Διαχείρισης** Next.js σε 11 γλώσσες (`/admin/`). Κάθε αποθήκευση εφαρμόζεται ατομικά στο `config.json` με ένα βήμα (**Αποθήκευση &amp; εφαρμογή**):
 
-Μετά τη ρύθμιση, χρησιμοποιήστε **Εφαρμογή αλλαγών** όπου υπάρχει και μετά **Αποθήκευση**. Το μήνυμα επιτυχούς μεταφόρτωσης αποδεικνύει ότι έγινε δεκτό το αρχείο, όχι ότι συνδέθηκαν όλες οι συσκευές ή ότι αποθηκεύτηκαν όλες οι αλλαγές.
+- **Διαχείριση σε καρτέλες:** Διαχειριστείτε **Λωρίδες &amp; CSV**, **Υπηρεσία OSCAR**, **Φορητοί Ανιχνευτές** (`RS-350`, `Kromek D5` και `Τηλέφωνο OSCAR-MIKE`), **Διάγραμμα Εγκατάστασης**, **Όλες οι Ενότητες**, **Αναφορά Εγκατάστασης** και **Αρχείο Ελέγχου**.
+- **Απόκρυψη μυστικών (`hasSecret`):** Οι αποθηκευμένοι κωδικοί δεν επιστρέφονται ποτέ στον περιηγητή.
+- **Ειδοποιήσεις Προσοχής, Ζώνη Κινδύνου &amp; Κλειδωμένα Πεδία (`4.5.5+`):** Οι ευαίσθητες ρυθμίσεις και οι καταστροφικές ενέργειες εμφανίζουν προειδοποιήσεις και κόκκινη **Ζώνη Κινδύνου**, ενώ οι διαδρομές αρχείων και θύρες υποδομής κλειδώνονται στον διακομιστή.
+- **Αρχείο Ελέγχου Ρυθμίσεων (`/admin?tab=auditLog`):** Κάθε διαχειριστική αλλαγή καταγράφεται σε περιορισμένο αρχείο JSONL (`<= 10 MiB`, χωρίς κωδικούς) με φίλτρα, διαφορές πριν/μετά, εξαγωγή CSV/JSON και ενσωμάτωση στο **Πακέτο Υποστήριξης**.
+
+![Ζώνη Κινδύνου, Ειδοποιήσεις Προσοχής και Κλειδωμένα Πεδία στο /admin](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Αρχείο Ελέγχου Ρυθμίσεων στο /admin?tab=auditLog](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>Βιντεοοδηγός (#44): Ειδοποιήσεις Προσοχής, Ζώνη Κινδύνου, Κλειδωμένα Πεδία &amp; Αρχείο Ελέγχου</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά" default>
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 Χρήστες & πρόσβαση (`/users`), κλειδιά Passkey εκτός σύνδεσης, μόνιμες συνεδρίες & μαζική εγγραφή με QR
 
@@ -194,6 +220,7 @@
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#19, 24.4s): Διαχείριση χρηστών, μαζικών προσκλήσεων QR, Passkeys εκτός σύνδεσης &amp; διακριτικών ομοσπονδίας</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English">
@@ -201,6 +228,7 @@
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 3.4 Ενσωματωμένη Αναφορά Αρχιτεκτονικής & Δικτύου 4 Επιπέδων χωρίς Μυστικά (`/admin?tab=siteReference`)
@@ -216,7 +244,7 @@
 
 ## 4. Διαμόρφωση της Μονάδας υπηρεσίας OSCAR
 
-Στην αριστερή πλοήγηση, ανοίξτε **Υπηρεσίες > Μονάδα υπηρεσίας OSCAR**.
+Ανοίξτε το **`/admin/`** και επιλέξτε την καρτέλα **Υπηρεσία OSCAR**.
 
 ![Γενική διαμόρφωση υπηρεσίας OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -319,6 +347,7 @@
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#04, 12.3s): Ρύθμιση διατήρησης Υπηρεσίας OSCAR &amp; προσαρμοσμένων κωδικών διάθεσης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English">
@@ -326,10 +355,12 @@
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#07, 11.8s): Μεταφόρτωση εξωτερικού προσθέτου EML VM-250 &amp; ενεργοποίηση EML ανά λωρίδα</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English">
@@ -337,6 +368,7 @@
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 5. Δημιουργία και μεταφόρτωση γεωαναφερμένου διαγράμματος
@@ -403,6 +435,7 @@
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#06, 14.9s): Ρύθμιση συστήματος λωρίδας &amp; γεωαναφερθέντος διαγράμματος εγκατάστασης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English">
@@ -410,6 +443,7 @@
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 6. Εισαγωγή ή εξαγωγή λωρίδων με `config.csv`
@@ -437,6 +471,7 @@
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#05, 10.6s): Συγχρονισμός υπολογιστικού φύλλου πολλαπλών λωρίδων (config.csv)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English">
@@ -444,6 +479,7 @@
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 6.2 Ακριβές σχήμα
@@ -528,15 +564,14 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 Η χειροκίνητη δημιουργία είναι χρήσιμη για μία λωρίδα, ασυνήθιστο υλικό ή διάγνωση. Σε μεγάλη εγκατάσταση, εισαγάγετε CSV και ελέγξτε κάθε λωρίδα.
 
-### 7.1 Επιλογή σωστής ενέργειας
+### 7.1 Προσθήκη, ρύθμιση ή απόσυρση λωρίδας στο `/admin/`
 
-Κάντε δεξί κλικ στους **Αισθητήρες** ή χρησιμοποιήστε την ενέργεια προσθήκης:
+Στην **Κονσόλα Διαχείρισης** (`/admin/`), ανοίξτε **Λωρίδες &amp; CSV** και πατήστε **Προσθήκη λωρίδας** (ή **Όλες οι Ενότητες** → **Προσθήκη ενότητας**):
 
-- **Προσθήκη νέας μονάδας** δημιουργεί μονάδα ανώτερου επιπέδου. Χρησιμοποιήστε την για νέο **Σύστημα λωρίδας**.
-- **Προσθήκη υπομονάδας** δημιουργεί παιδί του επιλεγμένου συστήματος. Χρησιμοποιήστε την για χειροκίνητη σύνδεση προγράμματος οδήγησης σε υπάρχουσα λωρίδα. Μην ενθέτετε Σύστημα λωρίδας μέσα σε άλλο χωρίς συγκεκριμένη πρόθεση.
-- **Επανεκκίνηση**, **Διακοπή** και **Εξαναγκασμένη αρχικοποίηση** ελέγχουν την επιλεγμένη μονάδα.
-- **Αφαίρεση μονάδας** αφαιρεί τη διαμόρφωσή της. Με ενεργό **Διαγραφή δεδομένων κατά την αφαίρεση λωρίδας**, διαγράφονται και οι παρατηρήσεις, οι ροές και οι εγγραφές της λωρίδας.
-- **Επιλογή/Αποεπιλογή όλων** αλλάζει μόνο την επιλογή στο δέντρο.
+- **Προσθήκη λωρίδας / ενότητας** δημιουργεί τη μονάδα και αποθηκεύει ατομικά το `config.json`.
+- **Εκκίνηση / Διακοπή / Επανεκκίνηση** ελέγχει τη ζωντανή εκτέλεση απευθείας από τη γραμμή.
+- **Επεξεργασία** ανοίγει τη φόρμα διαμόρφωσης με απόκρυψη μυστικών, ειδοποιήσεις προσοχής, **Ζώνη Κινδύνου** και τεκμηρίωση.
+- **Απόσυρση / Διαγραφή λωρίδας (`4.5.5+`):** Η διαγραφή λωρίδας την αποκρύπτει αμέσως από τον ζωντανό **Χάρτη** (`/map`), τον **Πίνακα Ελέγχου** (`/`) και την **Κατάσταση Υγείας** (`/health`), διατηρώντας το 100% των ιστορικών συμβάντων, συναγερμών, N42 και αναφορών στο **Αρχείο Συμβάντων**.
 
 ![Μενού περιβάλλοντος αισθητήρα](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -578,7 +613,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Κλειδιά λειτουργικής προβολής | Προαιρετική λίστα κλειδιών σταθμού εργασίας που επιτρέπεται να εμφανίζουν τη λωρίδα. Προσθέστε κάθε κλειδί χωριστά· χρησιμοποιήστε 1–63 πεζά γράμματα ASCII (`a`–`z`), αριθμούς ή παύλες, χωρίς αρχική ή τελική παύλα. Αφήστε κενό αν η λωρίδα δεν πρέπει να ανήκει σε οριοθετημένη προβολή. |
 | Όριο παρατεταμένης διέλευσης (λεπτά) | Διάρκεια σε λεπτά (`1`–`1440`, προεπιλογή `1`) πριν μια ενεργή διέλευση δημοσιεύσει `Fault - Extended Occupancy` και αυξήσει τον μετρητή βλαβών `Ext-Occ`. Όταν μια παρατεταμένη διέλευση ολοκληρωθεί με συναγερμό μόνο γάμμα (χωρίς συναγερμό νετρονίων), το OSCAR τον αποκρύπτει από τον ενεργό πίνακα και τον κρίνει αυτόματα ως **Κωδικός 9998: Συναγερμός γάμμα παρατεταμένης διέλευσης**. |
 | OCR οχημάτων | Προαιρετική αναγνώριση εμπορευματοκιβωτίων και πινακίδων ανά λωρίδα (απενεργοποιημένη από προεπιλογή, χωρίς επιβάρυνση όταν είναι ανενεργή). Βλ. ενότητα 7.5 για τις παραμέτρους ρύθμισης. |
-| Φώτα και ήχος RPM (`WebRelay-Quad`) | Προαιρετικές ρυθμίσεις ανά λωρίδα για ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, απενεργοποιημένο από προεπιλογή): λειτουργίες `AUTO`, `PASS_THROUGH` και `MUTED`, προαιρετική καταστολή `Code 9998`, σύνδεση και χρόνοι κύριας/βοηθητικής μονάδας, χειροκίνητοι έλεγχοι **Φώτα και ήχος** (**εικονίδιο τηλεβόα**) σε SensorHub Admin και Viewer, και διατήρηση στο `config.csv`. |
+| Φώτα και ήχος RPM (`WebRelay-Quad`) | Προαιρετικές ρυθμίσεις ανά λωρίδα για ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, απενεργοποιημένο από προεπιλογή): λειτουργίες `AUTO`, `PASS_THROUGH` και `MUTED`, προαιρετική καταστολή `Code 9998`, σύνδεση και χρόνοι κύριας/βοηθητικής μονάδας, χειροκίνητοι έλεγχοι **Φώτα και ήχος** (**εικονίδιο τηλεβόα**) σε Admin Console (`/admin/`) και Viewer, και διατήρηση στο `config.csv`. |
 | Διαγραφή δεδομένων κατά την αφαίρεση λωρίδας | Ενεργή από προεπιλογή. Η αφαίρεση διαγράφει τα δεδομένα. Απενεργοποιήστε αν πρέπει να διατηρηθεί ιστορικό. |
 | Πληροφορίες προέλευσης δεδομένων | Προαιρετικά κληρονομημένα μεταδεδομένα, μόνο αν τα απαιτεί το SensorML της εγκατάστασης. |
 
@@ -586,6 +621,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#29): Ρύθμιση &amp; έλεγχος φυσικών φώτων και ήχου RPM ανά λωρίδα (WebRelay-Quad)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English">
@@ -593,6 +629,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 7.3 Καρτέλα Σταθερή τοποθεσία
@@ -664,6 +701,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#17, 32.4s): Ρύθμιση OCR οχημάτων, σύγκριση πολλαπλών διελεύσεων &amp; αξιολόγηση</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English">
@@ -671,6 +709,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 7.7 Δημιουργία Συστήματος φορητού ανιχνευτή (σακίδιο `RS-350` &amp; `Kromek D5`)
@@ -686,6 +725,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#33): Ρύθμιση &amp; παρακολούθηση φορητών ανιχνευτών ακτινοβολίας (σακίδιο RS-350 &amp; Kromek D5)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English">
@@ -693,6 +733,35 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
+</details>
+
+
+#### Φορητοί Ανιχνευτές Τηλεφώνου Android OSCAR-MIKE (`4.5.5+`) &amp; Ρόλος `mobile-ingest`
+
+Στο `/admin/` → **Φορητοί Ανιχνευτές** → **Προσθήκη φορητού ανιχνευτή**, επιλέξτε **Τηλέφωνο OSCAR-MIKE** (χωρίς κεντρικό υπολογιστή ή θύρα· το τηλέφωνο αποστέλλει μετρήσεις HTTPS στο `/sensorhub/buckets/mobile/<laneKey>`). Δημιουργήστε αποκλειστικό λογαριασμό **`mobile-ingest`** στο `/users` (μόνο μεταφόρτωση, χωρίς πρόσβαση στο web UI) και προσθέστε τον στους επιτρεπόμενους χρήστες. Σε κόμβους **Federation Hub**, ενεργοποιήστε προαιρετικά τη διαδρομή L7 με `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on`.
+
+![Τηλέφωνο OSCAR-MIKE στο /admin και ζωντανή τηλεμετρία στον /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>Βιντεοοδηγός (#43): Τηλέφωνα OSCAR-MIKE, Ρόλος mobile-ingest &amp; Διαδρομή Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά" default>
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. Λειτουργία του OSCAR Viewer
@@ -739,6 +808,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#09, 12.9s): Παρακολούθηση ζωντανού πίνακα 50 λωρίδων &amp; επιθεώρηση συναγερμών</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English">
@@ -746,6 +816,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.2 Γρήγορη κρίση στον πίνακα
@@ -784,6 +855,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#12, 27.0s): Φιλτράρισμα ιστορικού συμβάντων ανά κατηγορίες UpSet, όχημα, κωδικό αξιολόγησης &amp; UUID</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English">
@@ -791,6 +863,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.4 Λεπτομέρειες συμβάντος
@@ -816,6 +889,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#13, 19.4s): Έλεγχος διατηρούμενων 5 καρέ, ημερήσιου αρχείου &amp; υποβολή αξιολόγησης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English">
@@ -823,6 +897,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.5 Πλήρης κρίση και αποδεικτικά στοιχεία
@@ -895,6 +970,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#14, 25.2s): Εξαγωγή υπογεγραμμένου QR συναγερμού &amp; επαλήθευση εκτός δικτύου</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English">
@@ -902,6 +978,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.7 Παρακολούθηση Κατάστασης υγείας
@@ -914,7 +991,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - Η **Τελευταία ενημέρωση** χρησιμοποιεί την τοπική ώρα του προγράμματος περιήγησης για την πιο πρόσφατη ενημέρωση σύνδεσης ή βλάβης.
 - Η **Ειδοποίηση λήξης πιστοποιητικού TLS πύλης** εμφανίζεται αυτόματα στο επάνω μέρος του `/health` (μέσω `GET /sensorhub/oscar/diagnostics/tls-status`) μόνο όταν το ενεργό πιστοποιητικό HTTPS λήγει εντός `30 ημερών` (προειδοποίηση), εντός `7 ημερών` (κρίσιμο) ή έχει λήξει, καθοδηγώντας τους διαχειριστές να το ανανεώσουν με `sudo bash oscar.sh refresh-tls` (Ubuntu) ή `.\oscar.bat refresh-tls` (Windows 11).
 
-Κάθε λωρίδα διαμορφώνει ένα **Όριο παρατεταμένης διέλευσης (λεπτά)** στον διακομιστή (`extendedOccupancyThresholdMinutes`, από `1` έως `1440` λεπτά, προεπιλογή `1` λεπτό) στο SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Όταν ένα όχημα παραμένει σε λωρίδα τουλάχιστον για αυτό το όριο, η λωρίδα δημοσιεύει `Fault - Extended Occupancy` στο `occupancyStatus`, ενεργοποιεί την ένδειξη **Παρατεταμένη διέλευση** και αυξάνει τον μετρητή βλαβών `Ext-Occ` στα Εθνικά στατιστικά και στις Αναφορές λωρίδας έως ότου ελευθερωθεί η λωρίδα. Αν η παρατεταμένη διέλευση ολοκληρωθεί με **συναγερμό μόνο γάμμα** (`gammaAlarm = true`, `neutronAlarm = false`), το OSCAR τον αποκρύπτει από την ενεργή ουρά του πίνακα και τον κρίνει αυτόματα ως **Κωδικός 9998: Συναγερμός γάμμα παρατεταμένης διέλευσης** (`username = "AUTO"`), ενώ κάθε παρατεταμένη διέλευση με συναγερμό νετρονίων παραμένει ενεργή για κρίση από τον χειριστή. Στο `/health`, μπορείτε επίσης να εισαγάγετε από 1 έως 1440 λεπτά στο **Όριο παρατεταμένης διέλευσης** για επανεκτίμηση της εμφάνισης σε αυτό το πρόγραμμα περιήγησης χωρίς αλλαγή των παρατηρήσεων, των κρίσεων ή των αναφορών του διακομιστή.
+Κάθε λωρίδα διαμορφώνει ένα **Όριο παρατεταμένης διέλευσης (λεπτά)** στον διακομιστή (`extendedOccupancyThresholdMinutes`, από `1` έως `1440` λεπτά, προεπιλογή `1` λεπτό) στο Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Όταν ένα όχημα παραμένει σε λωρίδα τουλάχιστον για αυτό το όριο, η λωρίδα δημοσιεύει `Fault - Extended Occupancy` στο `occupancyStatus`, ενεργοποιεί την ένδειξη **Παρατεταμένη διέλευση** και αυξάνει τον μετρητή βλαβών `Ext-Occ` στα Εθνικά στατιστικά και στις Αναφορές λωρίδας έως ότου ελευθερωθεί η λωρίδα. Αν η παρατεταμένη διέλευση ολοκληρωθεί με **συναγερμό μόνο γάμμα** (`gammaAlarm = true`, `neutronAlarm = false`), το OSCAR τον αποκρύπτει από την ενεργή ουρά του πίνακα και τον κρίνει αυτόματα ως **Κωδικός 9998: Συναγερμός γάμμα παρατεταμένης διέλευσης** (`username = "AUTO"`), ενώ κάθε παρατεταμένη διέλευση με συναγερμό νετρονίων παραμένει ενεργή για κρίση από τον χειριστή. Στο `/health`, μπορείτε επίσης να εισαγάγετε από 1 έως 1440 λεπτά στο **Όριο παρατεταμένης διέλευσης** για επανεκτίμηση της εμφάνισης σε αυτό το πρόγραμμα περιήγησης χωρίς αλλαγή των παρατηρήσεων, των κρίσεων ή των αναφορών του διακομιστή.
 
 Τα μηνύματα παραβίασης Rapiscan δηλώνουν μεταβάσεις και όχι ένα στιγμιότυπο που επαναλαμβάνεται περιοδικά. Ο [οδηγός συντήρησης Rapiscan του DOE/PNNL](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) ορίζει ότι το RPM στέλνει `TT` μία φορά όταν αρχίζει η παραβίαση και `TC` μία φορά όταν αποκαθίσταται η κανονική κατάσταση. Σύμφωνα με την πολιτική του OSCAR, κάθε νέα σύνδεση Rapiscan δημοσιεύει αρχική κατάσταση παραβίασης **Κανονικό** πριν από την επεξεργασία μηνυμάτων της συσκευής. Ένα επόμενο `TT` την αλλάζει αμέσως σε **Βλάβη** και ένα επόμενο `TC` επαναφέρει το **Κανονικό**. Ροή παραβίασης που λείπει ή δεν διαβάζεται παραμένει **Άγνωστο**.
 
@@ -922,6 +999,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#15, 10.2s): Παρακολούθηση Κατάστασης υγείας RPM/καμερών &amp; Χάρτη εγκατάστασης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English">
@@ -929,6 +1007,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 #### Προγνωστική υγεία υποσυστημάτων («Μακροπρόθεσμη Κατάσταση Υγείας»)
@@ -988,6 +1067,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#37, 71s): Αξιολόγηση προγνωστικής υγείας υποσυστημάτων, επαλήθευση μετά τη συντήρηση &amp; πίνακας στόλου</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English">
@@ -995,6 +1075,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 #### Εγγενής παρακολούθηση UPS &amp; ενεργές ειδοποιήσεις διακοπής ρεύματος
@@ -1011,6 +1092,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#36): Διαμόρφωση εγγενούς παρακολούθησης UPS, ειδοποιήσεων διακοπής ρεύματος &amp; ελεγχόμενου τερματισμού</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English">
@@ -1018,6 +1100,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.8 Χρήση σταθμού εργασίας με λειτουργική προβολή
@@ -1028,6 +1111,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#10, 11.4s): Περιορισμός λωρίδων σταθμού εργασίας με ασφαλείς Λειτουργικές Προβολές</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English">
@@ -1035,6 +1119,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.9 Προβολή ζωντανού βίντεο λωρίδας
@@ -1051,6 +1136,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#11, 12.0s): Επιθεώρηση ζωντανού βίντεο λωρίδας &amp; καμπυλών γάμμα/νετρονίων</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English">
@@ -1058,6 +1144,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 8.10 Προαιρετικοί προσαρμοσμένοι πίνακες εργαλείων (`/dashboards`)
@@ -1072,6 +1159,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#32): Δημιουργία, οριοθέτηση &amp; εξαγωγή Προσαρμοσμένων πινάκων εργαλείων (/dashboards)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English">
@@ -1079,6 +1167,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 9. Εθνικά στατιστικά
@@ -1102,6 +1191,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#38, 44s): Έλεγχος αξιολόγησης χειριστών, δικλίδων μαζικής κρίσης &amp; αναφορών εποπτείας</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English">
@@ -1109,6 +1199,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ![Καρτέλα Λειτουργική αναλυτική στην Εθνική προβολή με δεκαετή προβολή 120 μηνών, συνολικές διελεύσεις και ποσοστό συναγερμών, SLA διαθεσιμότητας RPM και καμερών, και το γράφημα τάσης κίνησης και ποσοστού συναγερμών (2017-01 έως 2026-12)](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1117,6 +1208,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#39, 51.5s): Ανάλυση πολυετούς λειτουργικής αναλυτικής, SLA διαθεσιμότητας &amp; διασταθμικής αξιολόγησης στόλου</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English">
@@ -1124,6 +1216,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 10. Δημιουργία αναφορών
@@ -1157,6 +1250,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#16, 19.6s): Ανάλυση εθνικών στατιστικών &amp; δημιουργία αναφορών πολλαπλών μορφών</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English">
@@ -1164,6 +1258,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 11. Ομοσπονδία κόμβων
@@ -1196,6 +1291,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#08, 16.9s): Σύνδεση στο OSCAR Viewer, αλλαγή γλώσσας &amp; διαχείριση κόμβων</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English">
@@ -1203,6 +1299,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### 11.3 Αναζήτηση οχημάτων πολλαπλών κόμβων, ενιαίες αναφορές &amp; ανάκληση χρηστών SSO
@@ -1218,6 +1315,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#20, 28.4s): Ομοσπονδοποίηση κόμβων, αναζήτηση οχημάτων σε πολλαπλές πύλες &amp; ενιαίες αναφορές</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English">
@@ -1225,10 +1323,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#21, 24.0s): Εγγραφή χρηστών SSO Passkey στο Authentik &amp; πλήρης ανάκληση πρόσβασης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English">
@@ -1236,13 +1336,14 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 12. Διατήρηση δεδομένων και αποθήκευση
 
-Το OSCAR 4.5.0 (Gelato) χρησιμοποιεί κλιμακωτή αρχιτεκτονική αποθήκευσης σε PostgreSQL 19.0 + PostGIS 3.7.0 και Apache Parquet V2, σχεδιασμένη για 10ετή συνεχή λειτουργία 50 λωρίδων:
+Το OSCAR 4.5.5 (Gelato) χρησιμοποιεί κλιμακωτή αρχιτεκτονική αποθήκευσης σε PostgreSQL 19.0 + PostGIS 3.7.0 και Apache Parquet V2, σχεδιασμένη για 10ετή συνεχή λειτουργία 50 λωρίδων:
 
-- **Κλιμακωτή αποθήκευση PostgreSQL &amp; Parquet (`PARQUET_PRIMARY`):** Το `PARQUET_PRIMARY` είναι η μοναδική λειτουργία αποθήκευσης του OSCAR 4.5.0 (και το προσωρινό περιβάλλον εκπαίδευσης λειτουργεί σε `PARQUET_PRIMARY` με απενεργοποιημένη ψυχρή αρχειοθέτηση). Οι λειτουργικές, αποδεικτικές και φορητές εκροές εισέρχονται σε ενεργά παράθυρα 30 λεπτών στην PostgreSQL και αρχειοθετούνται αυτόματα σε συμπιεσμένα αρχεία Apache Parquet V2 πέντε λεπτά μετά το κλείσιμο κάθε παραθύρου —διαχωρίζοντας την τηλεμετρία μίας εγγραφής από τα συμπυκνωμένα, αναζητήσιμα αρχεία συμβάντων (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Μετά από ακριβή επαλήθευση γραμμών και ακεραιότητας, τα προσωρινά τμήματα διαγράφονται αυτόματα ώστε η βάση να παραμένει συμπαγής. Οι κρίσεις και επαναξιολογήσεις αρχειοθετημένων συμβάντων εφαρμόζονται χωρίς επανεγγραφή ιστορικών αρχείων Parquet, και κάθε διαγραφή ελέγχει εκ των προτέρων ιδιοκτησία, ακεραιότητα και ενεργές νομικές δεσμεύσεις με ασφαλή αποτυχία.
+- **Κλιμακωτή αποθήκευση PostgreSQL &amp; Parquet (`PARQUET_PRIMARY`):** Το `PARQUET_PRIMARY` είναι η μοναδική λειτουργία αποθήκευσης του OSCAR 4.5.5 (και το προσωρινό περιβάλλον εκπαίδευσης λειτουργεί σε `PARQUET_PRIMARY` με απενεργοποιημένη ψυχρή αρχειοθέτηση). Οι λειτουργικές, αποδεικτικές και φορητές εκροές εισέρχονται σε ενεργά παράθυρα 30 λεπτών στην PostgreSQL και αρχειοθετούνται αυτόματα σε συμπιεσμένα αρχεία Apache Parquet V2 πέντε λεπτά μετά το κλείσιμο κάθε παραθύρου —διαχωρίζοντας την τηλεμετρία μίας εγγραφής από τα συμπυκνωμένα, αναζητήσιμα αρχεία συμβάντων (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Μετά από ακριβή επαλήθευση γραμμών και ακεραιότητας, τα προσωρινά τμήματα διαγράφονται αυτόματα ώστε η βάση να παραμένει συμπαγής. Οι κρίσεις και επαναξιολογήσεις αρχειοθετημένων συμβάντων εφαρμόζονται χωρίς επανεγγραφή ιστορικών αρχείων Parquet, και κάθε διαγραφή ελέγχει εκ των προτέρων ιδιοκτησία, ακεραιότητα και ενεργές νομικές δεσμεύσεις με ασφαλή αποτυχία.
 - **Άμεσο ημερολόγιο ημερήσιων αρχείων:** Κάθε οδηγός RPM καταγράφει σύγχρονα τα ακατέργαστα μηνύματα σε ανθεκτικό δυαδικό ημερολόγιο και δημοσιεύει κάθε ολοκληρωμένη ημέρα ως αμετάβλητο CSV με μανιφέστο SHA-256. Το ημερήσιο αρχείο ρέει απευθείας στο ημερολόγιο χωρίς τριπλή αποθήκευση σε PostgreSQL ή Parquet, ενώ οι **Λεπτομέρειες συμβάντος** και η **Προβολή λωρίδας** εξυπηρετούν απρόσκοπτα τόσο το σημερινό ημερολόγιο όσο και τα δημοσιευμένα CSV (συμπεριλαμβανομένων παραθύρων που διασχίζουν τα μεσάνυχτα). Τα σφραγισμένα τμήματα διατηρούνται 30 ημέρες μετά την επαληθευμένη δημοσίευση, με προαιρετικό έλεγχο επιβεβαίωσης αντιγράφου (`requireBackupBeforeSealedJournalDeletion`). Η διατήρηση βάσης δεν αντικαθιστά ποτέ αυτό το ημερολόγιο.
 - **Διατηρούμενο βίντεο συναγερμών &amp; πολυμέσα 5 καρέ:** Κάθε καταγραφή συνδέεται με την ακριβή λωρίδα, κάμερα, χρονική σήμανση και γενιά· αποτυχημένες, μη συναγερμού ή μερικές καταγραφές αφαιρούνται καθαρά αντί να επαναχρησιμοποιούνται. Τα επιλέξιμα κλιπ συναγερμού μετατρέπονται ασύγχρονα σε πέντε επαληθευμένα JPEG (βλ. ενότητες 4.3 και 4.4 για χρόνους και όρια πίεσης), διατηρούν το πηγαίο MP4 για 24 ώρες χάριτος και αφαιρούν τα δευτερεύοντα καρέ μετά από 30 ημέρες διατηρώντας το κεντρικό καρέ (`frame-03.jpg`). Η εκκαθάριση πίεσης αφαιρεί μόνο πλήρη επιλέξιμα σύνολα πολυμέσων και δεν διαγράφει ποτέ ημερήσια αρχεία, αναφορές, κρίσεις, νομικές δεσμεύσεις ή αρχεία Parquet.
 - **Συνόψεις προγνωστικής υγείας, χειριστών &amp; αναλυτικής (`<stateDir>/subsystem-health/`):** Οι ωριαίες συνόψεις περιορισμένης μνήμης `O(1)`, η κρυφή μνήμη μηνιαίας λειτουργικής αναλυτικής (`operational-analytics-cache.v1.json.gz`), οι συμπαγείς μηνιαίες συνόψεις χειριστών, οι σημειώσεις συντήρησης και η κατάσταση δεικτών αποθηκεύονται ως ατομικά αρχεία JSON και συμπιεσμένα μηνιαία τμήματα NDJSON (`YYYY-MM.ndjson.gz`), με μηδέν αυξανόμενα ευρετήρια SQL και μηδέν συνεδρίες DuckDB σε διαδραστικά αιτήματα ή αναφορές.
@@ -1253,6 +1354,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#01, 11.2s): Αρχικοποίηση εγκατάστασης OSCAR, διαπιστευτηρίων διαχειριστή &amp; TLS</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English">
@@ -1260,10 +1362,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#02, 12.8s): Αναβάθμιση του OSCAR σε καθαρό κατάλογο έκδοσης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English">
@@ -1271,10 +1375,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#03, 11.4s): Επαλήθευση ψυχρών αρχείων Parquet &amp; αντιγράφου ασφαλείας στιγμιοτύπου</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English">
@@ -1282,6 +1388,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 Ανοίξτε τα **Αντίγραφα USB** (`/usb-backups`, με το **εικονίδιο τρίαινας USB**) για έλεγχο των συνεχών και περιστασιακών μονάδων USB NVMe και ασφαλή εξαγωγή. Ανοίξτε τις **Επεκτάσεις εκτέλεσης** (`/extensions`, **εικονίδιο κομματιού παζλ**) για πακέτα OCR, τοπικούς χάρτες `.pmtiles` στον **Χάρτη** (`/map`, **εικονίδιο πινέζας χάρτη**), κοινόχρηστους πόρους Φορτίου NII και πακέτα `.json` ή πρόσθετα SPI `.jar`/`.zip` **Προγνωστικής συντήρησης**. Μπορείτε επίσης να ρυθμίσετε οπτικά τους 20 κανόνες στον **Οπτικό επεξεργαστή κατωφλιών των 20 κανόνων** (`/extensions?tab=diagnostics`, αποθηκευμένο στο `/var/lib/oscar/extensions/diagnostics/` με επαναφορά 1 κλικ).
@@ -1292,6 +1399,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#24, 16.7s): Διαχείριση συνεχών &amp; περιστασιακών αντιγράφων USB NVMe &amp; ασφαλής εξαγωγή</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English">
@@ -1299,6 +1407,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ![Κέντρο επεκτάσεων εκτέλεσης &amp; τοπικών πακέτων](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1307,6 +1416,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#25, 20.7s): Εναλλαγή πακέτων OCR &amp; τοπικών χαρτών .pmtiles εκτός δικτύου</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English">
@@ -1314,6 +1424,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ![Οπτικός επεξεργαστής κανόνων και κατωφλιών προγνωστικής συντήρησης στις Επεκτάσεις εκτέλεσης με τους 20 ενσωματωμένους κανόνες, διακόπτες ενεργοποίησης ανά κανόνα και πεδία παραμέτρων με όρια](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1322,6 +1433,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#40, 68.5s): Οπτική ρύθμιση κανόνων προγνωστικής συντήρησης &amp; εκτέλεση διαχείρισης συστήματος χωρίς SSH</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English">
@@ -1329,12 +1441,14 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ![Γραφικό περιβάλλον του Εργαλείου Συντήρησης OSCAR στα Windows 11 με ανάθεση Multi-Admin S4U Broker χωρίς κοινόχρηστο κωδικό, ζωντανή κατάσταση επισκέπτη OSCAR-Linux και ανακτήσιμο χώρο VHDX, πλαίσιο WAITING_FOR_BACKUP με Ακύρωση αναμονής, τα οκτώ καθοδηγούμενα κουμπιά και ζωντανή έξοδο κονσόλας](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>Οδηγός βίντεο (#23, 53s): Προετοιμασία συστημάτων Windows 11 WSL 2, χρήση γραφικού εργαλείου συντήρησης και διαστασιολόγηση OCR 100%</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1342,10 +1456,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#26, 15.6s): Προετοιμασία Ubuntu 24.04 εκτός σταθμού &amp; μετάβαση σε απομονωμένο υποδίκτυο πύλης</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English">
@@ -1353,6 +1469,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### Μη επεμβατική επιθεώρηση φορτίου (WCO UFF 2.0 &amp; 3.0) &amp; ακτινογραφίες 16-bit
@@ -1374,6 +1491,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#27, 24.5s): Σύνδεση SMB UFF φορτίου, αναζήτηση μέσω UUID &amp; επιθεώρηση ακτινογραφιών 16-bit</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English">
@@ -1381,6 +1499,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 13. Λίστα ελέγχου
@@ -1395,7 +1514,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 - [ ] Μοναδικό ID κόμβου· βάση, Web ID, στατιστικά και αυτόματη εκκίνηση ελέγχθηκαν.
 - [ ] Η διατήρηση βίντεο και πίεσης ελέγχθηκε πριν την εκκαθάριση.
-- [ ] Χρησιμοποιήθηκε νέα βάση/διαμόρφωση OSCAR 4.5.0 ή εγκεκριμένη επιτόπου αναβάθμιση 4.x· η κατάσταση και η ακεραιότητα του αρχείου είναι έγκυρες.
+- [ ] Χρησιμοποιήθηκε νέα βάση/διαμόρφωση OSCAR 4.5.5 ή εγκεκριμένη επιτόπου αναβάθμιση 4.x· η κατάσταση και η ακεραιότητα του αρχείου είναι έγκυρες.
 - [ ] Η λειτουργία αντιγράφων ασφαλείας έχει καταγραφεί. Η απενεργοποιημένη λειτουργία δεν δημιουργεί αντίγραφο διαχειριζόμενο από το OSCAR· αν είναι ενεργό το `single`, επαληθεύεται το τρέχον στιγμιότυπο, το εξωτερικό κλειδί φυλάσσεται χωριστά και έχει ολοκληρωθεί απομονωμένη δοκιμή επαναφοράς.
 - [ ] Δοκιμαστική λωρίδα δημοσιεύει CSV/μανιφέστο από το ημερολόγιο· διατηρημένα συμβάντα δείχνουν πέντε JPEG και τα παλαιά συνεχίζουν να αναπαράγονται.
 - [ ] Οι Υπηρεσίες κάδου και OSCAR έχουν εκκινήσει.
@@ -1442,10 +1561,11 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 ![Εκπαιδευτικός καθοδηγητής και άσκηση χειριστή στο απομονωμένο περιβάλλον](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![Διαιρεμένη προβολή SensorHub Admin και εκπαιδευτικού καθοδηγητή](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![Διαιρεμένη προβολή Admin Console (`/admin/`) και εκπαιδευτικού καθοδηγητή](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#28): Ασφαλής εξάσκηση στο προσωρινό περιβάλλον εκπαίδευσης και καθοδηγούμενη ακαδημία (:8444)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English">
@@ -1453,6 +1573,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ### Ενημέρωση συστήματος χωρίς λογαριασμό GitHub &amp; δημιουργός USB αυτόματης εγκατάστασης
@@ -1467,6 +1588,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#30): Ενημέρωση OSCAR από το GUI χωρίς σύνδεση GitHub (GitHub &amp; .zip εκτός σύνδεσης)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English">
@@ -1474,6 +1596,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 Για νέες παραγωγικές εγκαταστάσεις, η **αυτόματη εγκατάσταση σε φυσικό διακομιστή Ubuntu Server 24.04 ή 26.04 LTS μέσω USB (Bare-Metal Autoinstall USB)** είναι η **προτιμώμενη και συνιστώμενη μέθοδος ανάπτυξης** (με τη χειροκίνητη εγκατάσταση Docker σε Ubuntu Server μέσω `oscar.sh` και τα Windows 11 + WSL 2 μέσω `oscar.bat` ως υποστηριζόμενες εναλλακτικές). Κατεβάστε το **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) μαζί με το ISO του Ubuntu Server και το `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (χωρίς να αποσυμπιέσετε το πακέτο εκτός σύνδεσης):
@@ -1486,6 +1609,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#31): Δημιουργία USB αυτόματης εγκατάστασης Ubuntu 24.04 εκτός δικτύου (GUI, TUI &amp; CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English">
@@ -1493,6 +1617,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 14. Αντιμετώπιση προβλημάτων
@@ -1507,7 +1632,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | OSM 403/αποκλεισμένο | Μην χρησιμοποιείτε εθελοντικούς διακομιστές αντίθετα με την πολιτική τους. Ρυθμίστε εγκεκριμένο πάροχο/proxy OSM ή χρησιμοποιήστε Esri μέχρι τη διόρθωση. |
 | Απόρριψη CSV | Ελέγξτε ακριβή κεφαλίδα/σειρά, ομάδες έξι, διαδοχικούς δείκτες, πλήθος κελιών, αριθμούς, κενά χωρίς εισαγωγικά και απουσία εσωτερικών κομμάτων. |
 | Λείπει λωρίδα μετά CSV | Ελέγξτε ήδη φορτωμένο UniqueID, όνομα πάνω από 12, σφάλματα παιδιών και ολοκλήρωση ασύγχρονης φόρτωσης. |
-| Οι **Αισθητήρες** είναι κενοί μετά από επανεκκίνηση που ακολούθησε μεταφόρτωση CSV | Η μεταφόρτωση δημιούργησε μονάδες στη μνήμη, αλλά η πλήρης διαμόρφωση δεν αποθηκεύτηκε μόνιμα. Μεταφορτώστε ξανά αν χρειάζεται, περιμένετε όλες τις λωρίδες και τα παιδιά, χρησιμοποιήστε την καθολική **Αποθήκευση**, επανεκκινήστε το OSCAR και ελέγξτε ξανά τους **Αισθητήρες**. Αν ένας κόμβος OSCAR 4.5.0 εξακολουθεί να χάνει τις λωρίδες, ελέγξτε τα αρχεία καταγραφής OSCAR και επαληθεύστε ότι ο κτήτορας μπορεί να γράφει στο `/var/lib/oscar/config.json`. |
+| Οι **Αισθητήρες** είναι κενοί μετά από επανεκκίνηση που ακολούθησε μεταφόρτωση CSV | Η μεταφόρτωση δημιούργησε μονάδες στη μνήμη, αλλά η πλήρης διαμόρφωση δεν αποθηκεύτηκε μόνιμα. Μεταφορτώστε ξανά αν χρειάζεται, περιμένετε όλες τις λωρίδες και τα παιδιά, χρησιμοποιήστε την καθολική **Αποθήκευση**, επανεκκινήστε το OSCAR και ελέγξτε ξανά τους **Αισθητήρες**. Αν ένας κόμβος OSCAR 4.5.5 εξακολουθεί να χάνει τις λωρίδες, ελέγξτε τα αρχεία καταγραφής OSCAR και επαληθεύστε ότι ο κτήτορας μπορεί να γράφει στο `/var/lib/oscar/config.json`. |
 | Η λειτουργική προβολή είναι κενή ή απορρίπτει το κλειδί | Επιβεβαιώστε ότι τα **Κλειδιά λειτουργικής προβολής** της λωρίδας περιέχουν ακριβώς το πεζό κλειδί, εφαρμόστε και αποθηκεύστε καθολικά, επανεκκινήστε τη λωρίδα αν χρειάζεται και χρησιμοποιήστε `?view=<κλειδί>` ή `/view/<κλειδί>`. Κενή αντιστοίχιση δεν ταιριάζει ποτέ σε οριοθετημένη προβολή. |
 | RPM δεν ξεκινά | Ελέγξτε προσβασιμότητα host, θύρα, firewall, εύρος Aspect και συσκευή· δείτε το σφάλμα του παιδιού. |
 | Κάμερα δεν ξεκινά | Ελέγξτε RTSP/διαπιστευτήρια, αφαιρέστε `rtsp://` από host, μην διπλασιάζετε θύρα, ελέγξτε codec Axis ή διαδρομή Custom από τον host OSCAR. |
@@ -1520,7 +1645,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Η συγκριτική αξιολόγηση στόλου εκτός σύνδεσης απορρίπτει εξαγωγή με HTTP `422` | Η υποχρεωτική πύλη απορρήτου απέκλεισε εξαγωγή που περιείχε διεύθυνση IP, όνομα διακομιστή, συντεταγμένες GPS, διαδρομή πολυμέσων ή μη αποκαθαρμένο ελεύθερο κείμενο. Δημιουργήστε ξανά το αρχείο από την **Εξαγωγή αξιοπιστίας στόλου** και δοκιμάστε πάλι. |
 | Ένας αναβεβλημένος ή απορριφθείς δείκτης συντήρησης επανεμφανίστηκε, ή η συμπλήρωση συνεχίζεται | Η έξυπνη επανενεργοποίηση επαναφέρει σκόπιμα τον δείκτη όταν αυξάνεται η σοβαρότητα ή διπλασιάζεται ο ρυθμός σφαλμάτων (`>= 2.0x` της επιβεβαιωμένης βάσης). Κατά την πολυετή συμπλήρωση, τα διαγνωστικά 90 ημερών φορτώνουν πρώτα ενώ παλαιότεροι μήνες Parquet ευρετηριάζονται στο παρασκήνιο· οι διαχειριστές μπορούν να πατήσουν **Παύση**, **Συνέχιση** ή **Αναδόμηση ιστορικών συνόψεων** στο `/health`. |
 | Μια βλάβη ή η κατάσταση παραβίασης εμφανίζεται ως Άγνωστο | Επιβεβαιώστε ότι υπάρχει η ροή δεδομένων της και ότι είναι αναγνώσιμη η τελευταία παρατήρηση. Ένας τρέχων οδηγός Rapiscan δημοσιεύει αρχική κατάσταση Κανονικό σε κάθε σύνδεση· επιβεβαιώστε ότι ο οδηγός-παιδί επανασυνδέθηκε και ότι η παρατήρηση διαβάζεται. Ένα επόμενο `TT` από το υλικό πρέπει ακόμη να αλλάζει την κατάσταση σε Βλάβη. |
-| Δεν εμφανίζεται παρατεταμένη διέλευση | Επιβεβαιώστε ότι το Σύστημα λωρίδας δημοσιεύει `occupancyStatus`, ότι η είσοδος ημερήσιου αρχείου/κατάστασης του RPM αναφέρει είσοδο και έξοδο, ελέγξτε το **Όριο παρατεταμένης διέλευσης (λεπτά)** (`extendedOccupancyThresholdMinutes`, 1–1440 λεπτά) της λωρίδας στο SensorHub Admin καθώς και το όριο 1–1440 λεπτών σε αυτό το πρόγραμμα περιήγησης, και περιμένετε να ξεπεραστεί το όριο από τη σταθερή διάρκεια. |
+| Δεν εμφανίζεται παρατεταμένη διέλευση | Επιβεβαιώστε ότι το Σύστημα λωρίδας δημοσιεύει `occupancyStatus`, ότι η είσοδος ημερήσιου αρχείου/κατάστασης του RPM αναφέρει είσοδο και έξοδο, ελέγξτε το **Όριο παρατεταμένης διέλευσης (λεπτά)** (`extendedOccupancyThresholdMinutes`, 1–1440 λεπτά) της λωρίδας στο Admin Console (`/admin/`) καθώς και το όριο 1–1440 λεπτών σε αυτό το πρόγραμμα περιήγησης, και περιμένετε να ξεπεραστεί το όριο από τη σταθερή διάρκεια. |
 | Η μαζική κρίση αποτυγχάνει εν μέρει | Διατηρήστε επιλεγμένες τις αποτυχημένες γραμμές, ελέγξτε σύνδεση λωρίδας/κόμβου και ροή ελέγχου κρίσης και χρησιμοποιήστε **Επανάληψη αποτυχημένων**. Οι επιτυχημένες γραμμές δεν επανυποβάλλονται. |
 | Αποτυχία κρίσης | Επιλέξτε κωδικό και ελέγξτε κόμβο/λωρίδα, ροή εντολών και μεταφόρτωση. Μην επαναλάβετε πριν μάθετε το αρχικό αποτέλεσμα. |
 | WebID χωρίς DRF/αποτελέσματα | Ελέγξτε Full Spectrum, DRF, προσκήνιο/υπόβαθρο και στήλες προειδοποίησης/σφάλματος. Η απόφαση παραμένει ανθρώπινη. |
@@ -1540,6 +1665,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Βιντεοοδηγός (#18, 10.9s): Χρήση Γρήγορου οδηγού (?) &amp; εξαγωγή πακέτου υποστήριξης με απόκρυψη μυστικών</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English">
@@ -1547,6 +1673,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά" default>
   </video>
+
 </details>
 
 ## 15. Σχετική τεκμηρίωση
@@ -1575,4 +1702,4 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 ---
 
-Βάση εγγράφου: συμπεριφορά πηγαίου κώδικα OSCAR 4.5.0 (Gelato), έλεγχος 2026-12-06. Αν μεταγενέστερη έκδοση αλλάξει πεδία ή ροές, ενημερώστε μαζί το κανονικό αγγλικό εγχειρίδιο και τις τρεις μεταφράσεις.
+Βάση εγγράφου: συμπεριφορά πηγαίου κώδικα OSCAR 4.5.5 (Gelato), έλεγχος 2026-12-06. Αν μεταγενέστερη έκδοση αλλάξει πεδία ή ροές, ενημερώστε μαζί το κανονικό αγγλικό εγχειρίδιο και τις τρεις μεταφράσεις.

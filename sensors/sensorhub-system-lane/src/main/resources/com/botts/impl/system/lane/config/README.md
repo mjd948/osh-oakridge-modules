@@ -5,9 +5,7 @@ Specialized sensor system module to be used to create a lane with an RPM and vid
 ## Configuration
 
 Configuring the sensor requires:
-Open the unified Admin Console (`/admin/` → **Lanes & CSV** → **Add Lane System**, or **All Modules** → **Add Module**) in the
-accordion control.
-Click 'Add New Module' and select 'Lane System' from the list of available modules.
+Open the unified Admin Console (`/admin/` → **Lanes & CSV** → **Add Lane**, or **All Modules** → **Add Module** → `Lane System`).
 
 **- General Tab:**
   - Module Name: A unique name for the Lane, must be less than 12 characters
@@ -16,7 +14,7 @@ Click 'Add New Module' and select 'Lane System' from the list of available modul
   - Operational View Keys: Add one or more workstation view keys (for example, `north-gate`). A lane can belong to multiple views. Leave empty to show the lane only in the unscoped view.
   - Extended Occupancy Threshold (min): Duration in minutes (`1`–`1440`, default `1`) before an active occupancy logs `Fault - Extended Occupancy` on `occupancyStatus` and enables automatic `Code 9998: Extended Occupancy Gamma Alarm` adjudication for gamma-only extended occupancy alarms (any extended occupancy with a neutron alarm is never auto-adjudicated).
   - RPM Lights & Sound (WebRelay-Quad): Optional per-lane network relay integration (`Enable WebRelay Control = false` by default) for ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) HTTP/XML modules (`stateFull.xml` / `state.xml`). Supports `Automatic (EML / Occupancy Gatekeeper)` (`AUTO`), `Pass-Through (Direct RPM Signals)` (`PASS_THROUGH`), and `Muted (Suppress All Lights & Sound)` (`MUTED`) modes across a Primary Pillar unit and optional Ancillary Dry-Contact unit, suppressing physical beacon/siren pulses on `Code 9999: EML Non-Threat` and (by default) `Code 9998: Extended Occupancy Gamma Alarm`, pulsing Channel 1 (`R3`, Gamma Red Light + Audible Siren) and/or Channel 2 (`R4`, Neutron Blue Light) on actionable alarms, and failing safe to hardware pass-through (`0,0,0,0`) when stopped.
-  - Delete Data on Lane Removal: Check the box to remove systems data from database if lane is deleted from node.
+  - Delete Data on Lane Removal: Leave unchecked (default) to preserve 100% of historical Event Log, alarm, N42, and report records when retiring a lane (OSCAR `4.5.5+` automatically hides retired lanes from the live Map, Dashboard, and Status of Health). Check only when permanently erasing test data.
 
 **- Fixed Location:**
   - Latitude:

@@ -41,6 +41,10 @@ public final class PhoneEvent {
 
     /** Event IDs as the phone makes them ({@code 20261126T120000Z-ab12}), or anything as safe in a path. */
     public static final Pattern EVENT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
+    static final int MAX_CANONICAL_DEPTH = 16;
+    static final int MAX_NUCLIDES = 64;
+    static final int MAX_DRF_LENGTH = 128;
+    static final int MAX_TEXT_LENGTH = 256;
 
     public record Nuclide(String name, String category, Double confidence) {}
 
@@ -96,12 +100,15 @@ public final class PhoneEvent {
         List<Nuclide> list = new ArrayList<>();
         JsonElement n = raw.get("nuclides");
         if (n != null && n.isJsonArray()) {
-            for (JsonElement e : n.getAsJsonArray()) {
+            JsonArray arr = n.getAsJsonArray();
+            if (arr.size() > MAX_NUCLIDES)
+                throw new IllegalArgumentException("Too many nuclides: " + arr.size() + " (at most " + MAX_NUCLIDES + ")");
+            for (JsonElement e : arr) {
                 if (e.isJsonObject()) {
                     JsonObject o = e.getAsJsonObject();
-                    String name = str(o, "name");
+                    String name = strBounded(o, "name", MAX_TEXT_LENGTH);
                     if (name != null && !name.isBlank())
-                        list.add(new Nuclide(name, str(o, "category"), dbl(o, "confidence")));
+                        list.add(new Nuclide(name, strBounded(o, "category", MAX_TEXT_LENGTH), dbl(o, "confidence")));
                 }
             }
         }
@@ -109,8 +116,13 @@ public final class PhoneEvent {
 
         JsonObject webId = obj(raw, "webId");
         webIdEnabled = bool(webId, "enabled", false);
-        webIdDrf = str(webId, "drf");
-        identification = str(raw, "identification");
+        String rawDrf = strBounded(webId, "drf", MAX_DRF_LENGTH);
+        if (rawDrf != null && rawDrf.chars().anyMatch(ch -> ch < 0x20 || ch == 0x7F))
+            rawDrf = null;
+        webIdDrf = rawDrf;
+        identification = strBounded(raw, "identification", MAX_TEXT_LENGTH);
+        // Validate nesting depth eagerly so malformed payloads fail cleanly as 400 in parse().
+        checkDepth(raw, 0);
     }
 
     /**
@@ -172,7 +184,7 @@ public final class PhoneEvent {
 
     /** The event with every object's members in name order, so two sends of one event compare equal. */
     public String canonicalJson() {
-        return canonical(raw).toString();
+        return canonical(raw, 0).toString();
     }
 
     /**
@@ -190,11 +202,25 @@ public final class PhoneEvent {
         }
     }
 
-    private static JsonElement canonical(JsonElement e) {
+    private static void checkDepth(JsonElement e, int depth) {
+        if (depth > MAX_CANONICAL_DEPTH)
+            throw new IllegalArgumentException("The 'event' JSON nesting depth exceeds " + MAX_CANONICAL_DEPTH);
+        if (e.isJsonObject()) {
+            for (var entry : e.getAsJsonObject().entrySet())
+                checkDepth(entry.getValue(), depth + 1);
+        } else if (e.isJsonArray()) {
+            for (JsonElement x : e.getAsJsonArray())
+                checkDepth(x, depth + 1);
+        }
+    }
+
+    private static JsonElement canonical(JsonElement e, int depth) {
+        if (depth > MAX_CANONICAL_DEPTH)
+            throw new IllegalArgumentException("The 'event' JSON nesting depth exceeds " + MAX_CANONICAL_DEPTH);
         if (e.isJsonObject()) {
             TreeMap<String, JsonElement> sorted = new TreeMap<>();
             for (var entry : e.getAsJsonObject().entrySet())
-                sorted.put(entry.getKey(), canonical(entry.getValue()));
+                sorted.put(entry.getKey(), canonical(entry.getValue(), depth + 1));
             JsonObject out = new JsonObject();
             sorted.forEach(out::add);
             return out;
@@ -202,7 +228,7 @@ public final class PhoneEvent {
         if (e.isJsonArray()) {
             JsonArray out = new JsonArray();
             for (JsonElement x : e.getAsJsonArray())
-                out.add(canonical(x));
+                out.add(canonical(x, depth + 1));
             return out;
         }
         return e;

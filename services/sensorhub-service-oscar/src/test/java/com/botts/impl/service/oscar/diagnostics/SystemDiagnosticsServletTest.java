@@ -370,6 +370,46 @@ public class SystemDiagnosticsServletTest {
         assertFalse(subSnapshot.has("wslVhdxBytes"));
     }
 
+    @Test
+    public void activeLanesEndpointAllowsInteractiveAndFederationRoles() throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-01T18:00:00Z"), ZoneOffset.UTC);
+        Path missing = tempFolder.getRoot().toPath().resolve("missing");
+
+        ISensorHub hub = stubHub(Map.of(
+                "admin", List.of("admin"),
+                "operator", List.of("operator"),
+                "viewer", List.of("viewer"),
+                "svc-fed-node1", List.of("operator"),
+                "nobody", List.of("guest")
+        ));
+        var servlet = new SystemDiagnosticsServlet(
+                hub,
+                new GatewayTlsCertInspector(missing, clock),
+                new UpsStatusInspector(missing, clock),
+                LoggerFactory.getLogger(SystemDiagnosticsServletTest.class)
+        );
+
+        ResponseCapture unauth = new ResponseCapture();
+        servlet.doGet(stubRequest("/active-lanes", null), unauth.proxy());
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, unauth.status);
+
+        ResponseCapture guest = new ResponseCapture();
+        servlet.doGet(stubRequest("/active-lanes", "nobody"), guest.proxy());
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, guest.status);
+
+        for (String allowedUser : List.of("viewer", "operator", "admin", "svc-fed-node1")) {
+            ResponseCapture ok = new ResponseCapture();
+            servlet.doGet(stubRequest("/active-lanes", allowedUser), ok.proxy());
+            assertEquals("Expected 200 for " + allowedUser, HttpServletResponse.SC_OK, ok.status);
+            assertEquals("no-store", ok.headers.get("Cache-Control"));
+            JsonObject json = JsonParser.parseString(ok.bodyUtf8()).getAsJsonObject();
+            assertFalse("Null moduleRegistry should report available=false for graceful fallback",
+                    json.get("available").getAsBoolean());
+            assertTrue(json.getAsJsonArray("activeLaneUids").isEmpty());
+            assertTrue(json.getAsJsonArray("activeLaneNames").isEmpty());
+        }
+    }
+
     private static ISensorHub stubHub(Map<String, Collection<String>> userRoles) {
         ISecurityManager sm = (ISecurityManager) Proxy.newProxyInstance(
                 ISecurityManager.class.getClassLoader(),

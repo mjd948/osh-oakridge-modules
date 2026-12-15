@@ -175,6 +175,15 @@ public class HlsStreamHandlerTest {
         handler.recordViewerLease("videos", STREAM_KEY, "viewer-c", 10_000L);
         assertTrue(handler.hasActiveViewers(STREAM_KEY, 10_000L + HlsStreamHandler.VIEWER_LEASE_TTL_MS - 1));
         assertFalse(handler.hasActiveViewers(STREAM_KEY, 10_000L + HlsStreamHandler.VIEWER_LEASE_TTL_MS));
+
+        // Closing requests for an unregistered/inactive stream key must not create state
+        // that blocks a subsequent registration of that stream.
+        String inactiveKey = "streams/inactive-camera/live.m3u8";
+        handler.releaseViewerLease("videos", inactiveKey, "viewer-stale", 20_000L);
+        handler.addControl(inactiveKey, null);
+        handler.recordViewerLease("videos", inactiveKey, "viewer-stale", 20_001L);
+        assertTrue("Releasing a lease before a stream is active must not pre-populate closedViewersByStream",
+                handler.hasActiveViewers(inactiveKey, 20_002L));
     }
 
     @Test

@@ -1,4 +1,4 @@
-# OSCAR 4.5.0 (Gelato) प्रशासक और ऑपरेटर मैनुअल
+# OSCAR 4.5.5 (Gelato) प्रशासक और ऑपरेटर मैनुअल
 
 यह मैनुअल पहली बार उपयोग और संपूर्ण परिचालन कार्यप्रवाह को कवर करता है, जिसमें प्रमाणपत्र विश्वास (certificate trust), साइन-इन, साइट आरेख जियोरेफ़रेंसिंग, लेन आयात/मैनुअल निर्माण, अलार्म एडज्यूडिकेशन और साक्ष्य, इवेंट समीक्षा, राष्ट्रीय सांख्यिकी, रिपोर्ट और नोड फ़ेडरेशन शामिल हैं।
 
@@ -39,7 +39,7 @@
 
 आपको निम्नलिखित की आवश्यकता होगी:
 
-- एक स्थापित और चल रहा OSCAR 4.5.0 परिनियोजन;
+- एक स्थापित और चल रहा OSCAR 4.5.5 परिनियोजन;
 - OSCAR URL, सामान्यतः `https://oscar.local/`, जब तक कि परिनियोजन के दौरान कोई अन्य होस्टनाम न चुना गया हो;
 - `/admin/` के लिए एक प्रशासक खाता;
 - स्वीकृत साइट छवि और उसके निचले-बाएँ तथा ऊपरी-दाएँ कोनों के अक्षांश/देशांतर;
@@ -72,7 +72,7 @@
 | **दैनिक फ़ाइल और रिकॉर्ड कोड (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | OSCAR के क्रैश-रिकवरेबल दैनिक जर्नल में समकालिक रूप से रिकॉर्ड की गई कच्चे RPM संदेशों की प्रति-लेन दैनिक CSV लॉग फ़ाइल (PostgreSQL या Parquet में पंक्तियों की नकल किए बिना लाइव स्ट्रीम होती है) जो आज के सक्रिय जर्नल और पूर्ण हो चुके दिनों की CSV दोनों में निर्बाध रूप से उपलब्ध होती है। प्रमुख कोड: `GB`/`NB` = गामा/न्यूट्रॉन बैकग्राउंड, `GS` = ऑक्यूपेंसी प्रारंभ, `GC`/`NC` = गामा/न्यूट्रॉन गणना प्रोफ़ाइल, `GA`/`NA`/`NS` = गामा/न्यूट्रॉन अलार्म, `GX` = ऑक्यूपेंसी समाप्ति, `TT`/`TC` = टैम्पर फ़ॉल्ट/क्लियर, तथा `SG1`–`SG3`/`SN1`–`SN2` = दैनिक गामा/न्यूट्रॉन हार्डवेयर सेटअप पैरामीटर (Rapiscan ड्राइवर पर स्वचालित रूप से लागू)। |
 | **इवेंट UUID (Event UUID)** | प्रत्येक ऑक्यूपेंसी इवेंट को सौंपा गया वैश्विक रूप से अद्वितीय पहचानकर्ता (`UUID`), ताकि ऑपरेटर खोज सकें, QR सारांश निर्यात कर सकें और रिपोर्ट तथा फ़ेडरेटेड नोड्स में सटीक इवेंट को ट्रेस कर सकें। |
 | **परिचालन दृश्य (Operational View)** | शीर्ष बार के **Scoped View** ड्रॉपडाउन (या `?view=<key>` / `/view/<key>` URL के माध्यम से) से चुना जाने वाला एक नामित फ़िल्टर जो प्रत्येक उपयोगकर्ता की निर्दिष्ट दृश्य अनुमतियों का सम्मान करते हुए वर्कस्टेशन के Dashboard, Events, Status of Health, Map और Report Generator को लेन के एक विशिष्ट समूह तक सीमित करता है। |
-| **Parquet कोल्ड टियर (`PARQUET_PRIMARY`)** | PostgreSQL और PostGIS पर OSCAR 4.5.0 का एकमात्र स्टोरेज मोड। PostgreSQL 30-मिनट की सक्रिय स्टेजिंग विंडो रखता है, जिसके बाद बैकग्राउंड आर्काइवल पूर्ण विभाजनों (partitions) को स्वचालित रूप से संपीड़ित Apache Parquet आर्काइव में निर्यात कर देता है—जिससे एक-बार-लिखी जाने वाली उच्च-दर टेलीमेट्री को संकुचित, खोजने योग्य इवेंट आर्काइव से अलग रखा जाता है—जबकि दैनिक फ़ाइलें तिहरे स्टोरेज के बिना सीधे जर्नल में स्ट्रीम होती हैं। |
+| **Parquet कोल्ड टियर (`PARQUET_PRIMARY`)** | PostgreSQL और PostGIS पर OSCAR 4.5.5 का एकमात्र स्टोरेज मोड। PostgreSQL 30-मिनट की सक्रिय स्टेजिंग विंडो रखता है, जिसके बाद बैकग्राउंड आर्काइवल पूर्ण विभाजनों (partitions) को स्वचालित रूप से संपीड़ित Apache Parquet आर्काइव में निर्यात कर देता है—जिससे एक-बार-लिखी जाने वाली उच्च-दर टेलीमेट्री को संकुचित, खोजने योग्य इवेंट आर्काइव से अलग रखा जाता है—जबकि दैनिक फ़ाइलें तिहरे स्टोरेज के बिना सीधे जर्नल में स्ट्रीम होती हैं। |
 | **संरक्षित 5-फ़्रेम मीडिया (Retained 5-Frame Media)** | प्रत्येक अलार्म ऑक्यूपेंसी के लिए OSCAR 5 समान अंतराल वाले JPEG स्नैपशॉट (`frame-01.jpg` से `frame-05.jpg`) निकालता है। 30 दिनों के बाद, द्वितीयक फ़्रेम (`01`, `02`, `04`, `05`) हटा दिए जाते हैं जबकि मध्य-बिंदु कीफ़्रेम (`frame-03.jpg`) सुरक्षित रखा जाता है। |
 | **कंटेनर और लाइसेंस प्लेट OCR (`Vehicle OCR`)** | वैकल्पिक प्रति-लेन बैकग्राउंड OCR (डिफ़ॉल्ट रूप से अक्षम) जो सर्वर CPU और मेमोरी की उपलब्धता के अनुसार ISO 6346 शिपिंग कंटेनर कोड (चेक-डिजिट सत्यापन के साथ) और लाइसेंस प्लेट को असिंक्रोनस रूप से पढ़ता है। यह `frame-03.jpg` के साथ दिनांक-व्यवस्थित JPEG साक्ष्य क्रॉप सहेजता है (डिफ़ॉल्ट 365-दिन रिटेंशन) और सत्यापित कंटेनरों या उच्च-विश्वास (`>= 85%`) प्लेटों के लिए **Vehicle ID** को स्वतः भरता है; जब **Alarms Only** को अचयनित किया जाता है, तो गैर-अलार्म क्लिप को स्कैन करके तुरंत हटा दिया जाता है। |
 | **कार्गो NII (`WCO UFF 2.0` और `3.0.0`)** | वाणिज्यिक कार्गो एक्स-रे निरीक्षण आर्काइव (`.uff`) के लिए वैकल्पिक एकीकरण (डिफ़ॉल्ट रूप से अक्षम)। ऑपरेटर किसी भी समय **Secondary Inspection** में स्थानीय `.uff` फ़ाइलें अपलोड कर सकते हैं, या प्रशासक असिंक्रोनस नवीनतम-प्रथम शार्डेड इंडेक्सिंग, 16-बिट रेडियोग्राफ़ देखने और सटीक या 1-वर्ण फ़ज़ी कंटेनर/प्लेट सहसंबंध के लिए केवल-पठन नेटवर्क शेयर कनेक्ट कर सकते हैं। |
@@ -85,7 +85,7 @@
 | **RPM लाइट्स और साउंड (`WebRelay-Quad`)** | ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) पिलर और सहायक ड्राई-कॉन्टैक्ट यूनिट के लिए वैकल्पिक प्रति-लेन नेटवर्क रिले एकीकरण (डिफ़ॉल्ट रूप से अक्षम)। यह **Automatic (`AUTO`)** अलार्म गेटकीपिंग (`Code 9999: EML Non-Threat` और वैकल्पिक रूप से `Code 9998` पर भौतिक लाइट और साउंड को दबाना, कार्रवाई योग्य अलार्म पर गामा/न्यूट्रॉन संकेतक पल्स करना, और रुकने पर सुरक्षित स्थिति में जाना), **Pass-Through (`PASS_THROUGH`)**, **Muted (`MUTED`)**, और लाइव मैनुअल प्रशासक नियंत्रण का समर्थन करता है। |
 | **साइड-बाई-साइड CAS RPM एज प्रॉक्सी (`oscar-rpm-proxy`)** | मौजूदा Central Alarm Station (CAS) के साथ OSCAR चलाने वाले पोर्टल के लिए वैकल्पिक पृथक कंटेनर सेवा (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`)। यह पोर्ट-मैप्ड (`11601..11650`) या ट्रांसपेरेंट वर्चुअल-IP `:1600` मोड के माध्यम से `< 1 ms` विलंबता पर `1–50` Rapiscan RPM TCP फ़ीड का फ़ैन-आउट करती है, कैश्ड सेटअप फ़्रेम को रीप्ले करती है, OSCAR रीस्टार्ट/अपग्रेड के दौरान CAS को कनेक्टेड रखती है, और `<= 4.0 s` में भौतिक RPM डिस्कनेक्शन को प्रसारित करती है। |
 | **कस्टम डैशबोर्ड (`/dashboards`)** | बाएँ नेविगेशन ड्रॉअर में ऑप्ट-इन मल्टी-विजेट कार्यक्षेत्र जो सभी मानक OSCAR पृष्ठों को अपरिवर्तित रखता है। इसमें स्टार्टर टेम्पलेट (**Multi-Lane Wallboard**, **Alarm & Map Overview**, **Statistics Overview**, **Dashboard**, और **Blank dashboard**), प्रति-ऑपरेटर/दृश्य पृथक्करण, सत्यापित JSON आयात/निर्यात (`<= 512 KiB`), वैश्विक श्रव्य अलार्म मॉनिटरिंग, और 50-लेन प्रदर्शन सुरक्षा सीमाएँ (`<= 4` लाइव वीडियो विजेट, `<= 6` लाइव चार्ट, और `>= 60 s` स्वचालित सांख्यिकी रिफ़्रेश) शामिल हैं। |
-| **मोबाइल डिटेक्टर सिस्टम (Mobile Detector System)** | पहनने योग्य **RS-350** बैकपैक (1,024-चैनल स्पेक्ट्रा + `WebID`) और हैंडहेल्ड **Kromek D5** वॉकर (4,096-चैनल स्पेक्ट्रा) के लिए समर्पित SensorHub Admin मॉड्यूल, जो मोबाइल यूनिट को स्थिर वाहन पोर्टल से स्पष्ट रूप से अलग रखता है। यह **Map (`/map`)** पर GPS गश्त ट्रेल और अलार्म हॉटस्पॉट रिकॉर्ड करता है, **Status of Health (`/health`)** पर इनडोर/बिना-GPS ऑनलाइन हार्टबीट बनाए रखता है, और **Lane View (`/lane-view`)** पर लाइव स्पेक्ट्रा रेंडर करता है। |
+| **मोबाइल डिटेक्टर सिस्टम (Mobile Detector System)** | पहनने योग्य **RS-350** बैकपैक (1,024-चैनल स्पेक्ट्रा + `WebID`) और हैंडहेल्ड **Kromek D5** वॉकर (4,096-चैनल स्पेक्ट्रा) के लिए समर्पित Admin Console (`/admin/`) मॉड्यूल, जो मोबाइल यूनिट को स्थिर वाहन पोर्टल से स्पष्ट रूप से अलग रखता है। यह **Map (`/map`)** पर GPS गश्त ट्रेल और अलार्म हॉटस्पॉट रिकॉर्ड करता है, **Status of Health (`/health`)** पर इनडोर/बिना-GPS ऑनलाइन हार्टबीट बनाए रखता है, और **Lane View (`/lane-view`)** पर लाइव स्पेक्ट्रा रेंडर करता है। |
 | **UPS और नियंत्रित ग्रेसफ़ुल शटडाउन** | वैकल्पिक नेटिव होस्ट पावर-सुरक्षा मॉनिटरिंग (Linux पर `oscar.sh ups`; Windows 11 पर `oscar.bat ups`), जो कॉन्फ़िगर न होने पर छिपी रहती है। सक्षम होने पर, **Status of Health (`/health`)** लाइव बैटरी चार्ज, रनटाइम और लोड दिखाता है, यूटिलिटी बिजली गुल होने या फ़ॉल्ट पर हर OSCAR Viewer पृष्ठ एक शीर्ष-बार **UPS Power Alert** बैनर दिखाता है, और कम-बैटरी सीमा तक पहुँचने पर एक क्रमबद्ध, डेटाबेस-सुरक्षित ग्रेसफ़ुल शटडाउन (पावर ऑफ़ करने से पहले OSCAR को ड्रेन करना और PostgreSQL को फ़्लश करना) ट्रिगर होता है। |
 | **दीर्घकालिक स्वास्थ्य स्थिति (Predictive Subsystem Health)** | परिबद्ध `O(1)` प्रति-घंटा स्वास्थ्य रोलअप और बहु-माह ट्रेंड इंजन जो पोर्टल डिटेक्टर, कैमरे, OCR, मोबाइल यूनिट, साइट नेटवर्किंग, होस्ट स्टोरेज/थर्मल, UPS पावर और नियंत्रकों को संपीड़ित मासिक शार्ड्स (`<stateDir>/subsystem-health/`) में ट्रैक करता है, जिसमें UI अनुरोधों पर शून्य SQL इंडेक्स और शून्य DuckDB क्वेरी होती हैं। |
 | **रखरखाव संकेतक (`DTC`)** | एक डायग्नोस्टिक ट्रबल कोड (`DIAG-...`) जो निरंतर टेलीमेट्री द्वारा कैलिब्रेटेड नियमों के उल्लंघन पर `ADVISORY`, `MAINTENANCE`, या `CRITICAL` गंभीरता के साथ उठाया जाता है। प्रत्येक कार्ड में देखे गए साक्ष्य, ऑपरेटर प्रभाव, संभावित कारण, फ़ील्ड जाँच और नियम उत्पत्ति (`Diagnosed by:` / `ruleId@version`) सूचीबद्ध होते हैं, तथा यह स्मार्ट री-आर्मिंग (`Snooze`, `Dismiss at Baseline`, `Resolve`) का समर्थन करता है। |
@@ -164,13 +164,34 @@ Android और iOS पर ब्राउज़रों को Passkeys की 
 
 प्रशासन इंटरफ़ेस या OSCAR Viewer के शीर्ष पर भाषा चयनकर्ता (या **Settings**, जिसे **गियर आइकन** से चिह्नित किया गया है) का उपयोग करें। संकीर्ण फ़ोन स्क्रीन (`< 900 px`) पर, OSCAR Viewer की शीर्ष पट्टी एक कॉम्पैक्ट ग्लोब और भाषा-कोड बटन (उदाहरण के लिए `HI`) दिखाती है जो पूरा भाषा मेनू खोलता है, जबकि नेविगेशन ड्रॉअर और **Settings** में भी यह चयनकर्ता उपलब्ध रहता है। अंग्रेज़ी, स्पेनिश, फ़्रेंच और ग्रीक (तथा अतिरिक्त स्थानीयकृत मैनुअल) समर्थित हैं। यह चयन दोनों इंटरफ़ेस के बीच साझा होता है और गंतव्य इंटरफ़ेस के लोड या रीलोड होने पर लागू होता है। यह README टैब स्वचालित रूप से मिलान वाला स्थानीयकृत मैनुअल खोलता है, और सभी 40 बंडल किए गए ऑफ़लाइन `1080p` `30 fps` वीडियो गाइड में मूल अंग्रेज़ी (`en`), स्पेनिश (`es`), फ़्रेंच (`fr`) और ग्रीक (`el`) सबटाइटल ट्रैक शामिल हैं जो ऑपरेटर की चयनित भाषा के साथ स्वचालित रूप से बदल जाते हैं। किसी भी OSCAR अपग्रेड के बाद, उपयोगकर्ता-प्रभाव वाले नियंत्रण अपडेट की समीक्षा करने और सीधे अपडेट किए गए Help टैब तथा वीडियो गाइड पर जाने के लिए **Help (`?`) → What's New** खोलें।
 
-### 3.2 तीन क्रियाएँ जिन्हें समझना महत्वपूर्ण है
+### 3.2 एकीकृत एडमिन कंसोल (`/admin/`), सावधानी नोटिस, खतरा क्षेत्र और ऑडिट लॉग
 
-- **Upload** चयनित फ़ाइल को तुरंत OSCAR को भेजता है और, CSV के लिए, सक्रिय इन-मेमोरी मॉड्यूल रजिस्ट्री में नए लेन बनाता है। यह स्थायी मॉड्यूल कॉन्फ़िगरेशन को डिस्क पर नहीं लिखता है।
-- **Apply Changes** वर्तमान में प्रदर्शित मॉड्यूल फ़ॉर्म को कमिट करता है और उस मॉड्यूल के रनटाइम कॉन्फ़िगरेशन को अपडेट करता है।
-- प्रशासन हेडर में **Save** एक पुष्टिकरण संवाद खोलता है। **Yes** चुनें और **SensorHub Configuration Saved** की प्रतीक्षा करें; केवल तभी संपूर्ण मॉड्यूल कॉन्फ़िगरेशन लिखा जाता है ताकि वह रीस्टार्ट के बाद भी बना रहे।
+OSCAR `4.5.0+` पुराने Vaadin `/sensorhub/admin` (`302 -> /admin/`) को 11-भाषा वाले नेटिव **एडमिन कंसोल** (`/admin/`) से बदलता है। **Save & Apply** एक ही चरण में `config.json` सहेजता है; इसमें पासवर्ड मास्किंग (`hasSecret`), **सावधानी नोटिस**, लाल **खतरा क्षेत्र (Danger Zone)**, सर्वर-लॉक इंफ्रास्ट्रक्चर फ़ील्ड और सीमित **सेटिंग्स ऑडिट लॉग** (`/admin?tab=auditLog`, `<= 10 MiB`, CSV/JSON निर्यात व सपोर्ट बंडल सहित) शामिल हैं।
 
-किसी भी सफल सेटअप के बाद, जहाँ उपलब्ध हो वहाँ **Apply Changes** का उपयोग करें और फिर **Save** करें। अपलोड-सफलता संदेश यह सिद्ध करता है कि फ़ाइल स्वीकार कर ली गई है; यह अपने आप यह सिद्ध नहीं करता कि प्रत्येक डिवाइस कनेक्ट हो सकता है या सभी परिवर्तन स्थायी रूप से सहेजे जा चुके हैं।
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>वीडियो गाइड (#44): सावधानी नोटिस, खतरा क्षेत्र, लॉक फ़ील्ड और सेटिंग्स ऑडिट लॉग</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी" default>
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 गैर-IT उपयोगकर्ता और पहुँच (`/users`), ऑफ़लाइन Passkeys, स्थायी सत्र और बल्क QR नामांकन
 
@@ -194,6 +215,7 @@ Android और iOS पर ब्राउज़रों को Passkeys की 
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#19, 24.4s): उपयोगकर्ता, बल्क QR आमंत्रण, ऑफ़लाइन Passkeys और फ़ेडरेशन टोकन प्रबंधित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@ Android और iOS पर ब्राउज़रों को Passkeys की 
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 अंतर्निहित 4-स्तरीय ज़ीरो-सीक्रेट साइट आर्किटेक्चर और नेटवर्क संदर्भ (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@ OSCAR `4.5.0+` `/admin/?tab=siteReference`, `/health`, **सहायता (`?`
 
 ## 4. OSCAR Service Module को कॉन्फ़िगर करें
 
-बाएँ नेविगेशन में, **Services > OSCAR Service Module** खोलें।
+**`/admin/`** खोलें और **OSCAR सेवा (`OSCAR Service`)** टैब चुनें।
 
 ![OSCAR Service Module सामान्य कॉन्फ़िगरेशन](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -282,7 +305,7 @@ OSCAR `4.5.0+` `/admin/?tab=siteReference`, `/health`, **सहायता (`?`
 
 प्रेशर क्लीनअप पूरी डायरेक्टरी ट्री को स्कैन किए बिना प्रकाशन क्रम में केवल `videos` बकेट से योग्य ऑब्जेक्ट हटाता है। मीडिया क्लीनअप के साथ-साथ, आर्काइव डिस्क उपयोग `85%` (लक्ष्य `80%`) तक पहुँचने पर Parquet कोल्ड आर्काइव स्वचालित रूप से डिस्क हेडरूम की सुरक्षा करता है। यह **100% इवेंट, एडज्यूडिकेशन, कानूनी होल्ड, दैनिक CSV निर्यात और नवीनतम-स्थिति रिकॉर्ड** की सुरक्षा करते हुए `365 days` से पुराने (या `>= 92%` गंभीर उपयोग पर `30 days` से पुराने) कच्चे टेलीमेट्री आर्काइव को पुनः प्राप्त करता है। स्वचालित टाइमस्टैम्प वाले `config.json.bak.*` बैकअप मैनुअल रूप से नामित बैकअप को सुरक्षित रखते हुए `25` फ़ाइलों की सीमा तक रोटेट होते हैं। ऑपरेटिंग-सिस्टम स्टोरेज मॉनिटरिंग भी कॉन्फ़िगर करें—यह सुविधा एक आपातकालीन प्रेशर नियंत्रण है, बैकअप नीति नहीं।
 
-OSCAR `videos/retained-media/v1` के अंतर्गत संग्रहीत कॉम्पैक्ट, चेकसम किए गए आंतरिक इंडेक्स का उपयोग करके संसाधित अवलोकनों और प्रेशर-डिलीटेड मीडिया को ट्रैक करता है ताकि ऐतिहासिक सामंजस्य जानबूझकर हटाए गए मीडिया को कभी पुनः न बनाए। हमेशा संपूर्ण `videos/retained-media/v1` डायरेक्टरी का डेटाबेस के साथ एक इकाई के रूप में बैकअप और पुनर्स्थापना करें, और कभी भी OSCAR 4.5.0 स्टोरेज ट्री के विरुद्ध पुराना OSCAR बाइनरी न चलाएँ।
+OSCAR `videos/retained-media/v1` के अंतर्गत संग्रहीत कॉम्पैक्ट, चेकसम किए गए आंतरिक इंडेक्स का उपयोग करके संसाधित अवलोकनों और प्रेशर-डिलीटेड मीडिया को ट्रैक करता है ताकि ऐतिहासिक सामंजस्य जानबूझकर हटाए गए मीडिया को कभी पुनः न बनाए। हमेशा संपूर्ण `videos/retained-media/v1` डायरेक्टरी का डेटाबेस के साथ एक इकाई के रूप में बैकअप और पुनर्स्थापना करें, और कभी भी OSCAR 4.5.5 स्टोरेज ट्री के विरुद्ध पुराना OSCAR बाइनरी न चलाएँ।
 
 ### 4.5 Subsystem Diagnostics Config टैब
 
@@ -302,6 +325,7 @@ OSCAR Service Module कॉन्फ़िगरेशन में, **Custom Di
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#04, 12.3s): OSCAR सेवा रिटेंशन और कस्टम डिस्पोज़िशन कोड कॉन्फ़िगर करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@ OSCAR Service Module कॉन्फ़िगरेशन में, **Custom Di
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#07, 11.8s): बाहरी EML VM-250 प्लगइन अपलोड करें और प्रति-लेन EML सक्षम करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@ OSCAR Service Module कॉन्फ़िगरेशन में, **Custom Di
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. जियोरेफ़रेंस्ड साइट आरेख बनाएँ और अपलोड करें
@@ -379,13 +406,14 @@ Google Maps में, किसी बिंदु का दशमलव-ड�
 
 ![सफल साइट आरेख अपलोड](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. **Apply Changes** चुनें, फिर वैश्विक **Save** बटन दबाएँ।
+4. **Save & Apply** चुनें।
 5. OSCAR Viewer खोलें या रीलोड करें और सत्यापित करें कि छवि मानचित्र के साथ संरेखित है और प्रारंभिक मानचित्र विस्तार को भरती है।
 
 कोई अन्य वैध छवि अपलोड करने से सक्रिय आरेख संदर्भ बदल जाता है; इससे लेन निर्देशांक नहीं बदलते। यदि अपलोड अमान्य या अनुपलब्ध सीमांत की रिपोर्ट करता है, तो पुनः प्रयास करने से पहले निर्देशांक क्रम और सीमा को ठीक करें।
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#06, 14.9s): Lane System और जियोरेफ़रेंस्ड साइट आरेख कॉन्फ़िगर करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@ Google Maps में, किसी बिंदु का दशमलव-ड�
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. `config.csv` के साथ लेन आयात या निर्यात करें
@@ -411,7 +440,7 @@ Google Maps में, किसी बिंदु का दशमलव-ड�
 ![सफल CSV अपलोड](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. **Sensors** खोलें और प्रत्येक नई लेन तथा उसके जनरेट किए गए RPM/कैमरा सबमॉड्यूल का निरीक्षण करें। लोडिंग असिंक्रोनस होती है, इसलिए सभी पंक्तियों के दिखाई देने के लिए थोड़ा समय दें।
-5. किसी भी प्रति-लेन मान को सुधारें, **Apply Changes** का उपयोग करें, वैश्विक **Save** चुनें, **Yes** की पुष्टि करें, और **SensorHub Configuration Saved** की प्रतीक्षा करें। **Yes** चुने बिना पुष्टिकरण संवाद खोलने से कॉन्फ़िगरेशन सहेजा नहीं जाता। जब तक वैश्विक Save सफल न हो जाए, आयात की गई लेन केवल मेमोरी में रहती हैं और रीस्टार्ट पर गायब हो सकती हैं।
+5. किसी भी प्रति-लेन मान को सुधारें, **Save & Apply** चुनें, और **SensorHub Configuration Saved** की प्रतीक्षा करें। **Yes** चुने बिना पुष्टिकरण संवाद खोलने से कॉन्फ़िगरेशन सहेजा नहीं जाता। जब तक वैश्विक Save सफल न हो जाए, आयात की गई लेन केवल मेमोरी में रहती हैं और रीस्टार्ट पर गायब हो सकती हैं।
 6. नियोजित सत्यापन अवधि के दौरान, समर्थित परिनियोजन कमांड से OSCAR को रीस्टार्ट करें, पुनः साइन इन करें, और पुष्टि करें कि प्रत्येक अपेक्षित लेन तथा उसके RPM/कैमरा चाइल्ड मॉड्यूल **Sensors** के अंतर्गत पुनः दिखाई देते हैं। जब तक यह रीस्टार्ट जाँच पास न हो जाए, आयात को पूर्ण न मानें।
 
 ![Sensors में आयात की गई लेन](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@ Google Maps में, किसी बिंदु का दशमलव-ड�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#05, 10.6s): मल्टी-लेन स्प्रेडशीट कॉन्फ़िगरेशन (config.csv) सिंक करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@ Google Maps में, किसी बिंदु का दशमलव-ड�
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 सटीक स्कीमा
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` और उसके बाद `.\oscar.bat rpm-proxy start`
 
-जनरेट की गई `oscar-proxied-lanes.csv` फ़ाइल को OSCAR में अपलोड करें (**Upload Lane Configuration Spreadsheet (CSV)** -> **Apply Changes** -> वैश्विक **Save**) ताकि OSCAR स्थानीय `oscar-rpm-proxy` लिसनर से जुड़ सके जबकि मौजूदा CAS निर्बाध बना रहे।
+जनरेट की गई `oscar-proxied-lanes.csv` फ़ाइल को OSCAR में अपलोड करें (**`/admin/` → Lanes & CSV → Import CSV → Confirm & Import**) ताकि OSCAR स्थानीय `oscar-rpm-proxy` लिसनर से जुड़ सके जबकि मौजूदा CAS निर्बाध बना रहे।
 
 ## 7. मैनुअल रूप से Lane System बनाएँ
 
 एकल लेन, असामान्य हार्डवेयर या समस्या निवारण के लिए मैनुअल निर्माण उपयोगी है। अनेक लेन वाली साइटों को सामान्यतः CSV कार्यप्रवाह का उपयोग करना चाहिए और फिर प्रत्येक लेन की समीक्षा करनी चाहिए।
 
-### 7.1 सही जोड़ने की क्रिया चुनें
+### 7.1 `/admin/` में लेन जोड़ें, कॉन्फ़िगर करें या सेवानिवृत्त करें
 
-शीर्ष-स्तरीय लेन बनाने के लिए **Sensors** पर राइट-क्लिक करें या उसके ऐड एक्शन का उपयोग करें। संदर्भ मेनू (context menu) में:
-
-- **Add New Module** एक शीर्ष-स्तरीय मॉड्यूल बनाता है। नए **Lane System** के लिए इसका उपयोग करें।
-- **Add Submodule** चयनित सिस्टम के अंतर्गत एक चाइल्ड मॉड्यूल बनाता है। किसी मौजूदा लेन से ड्राइवर को मैनुअल रूप से संलग्न करने के लिए इसका उपयोग करें। जब तक नेस्टेड सिस्टम जानबूझकर आवश्यक न हों, एक Lane System के भीतर दूसरा Lane System न बनाएँ।
-- **Restart**, **Stop**, और **Force Init** चयनित मॉड्यूल को नियंत्रित करते हैं।
-- **Remove Module** इसका कॉन्फ़िगरेशन हटा देता है। जब किसी लेन के लिए **Delete Data on Lane Removal** सक्षम हो, तो हटाने पर उस लेन के संग्रहीत अवलोकन, डेटास्ट्रीम और सिस्टम रिकॉर्ड भी हट जाते हैं।
-- **Select/Deselect All** केवल ट्री चयन बदलता है।
+**एडमिन कंसोल** (`/admin/`) में **लेन और CSV** खोलकर **लेन जोड़ें** (या **सभी मॉड्यूल** → **मॉड्यूल जोड़ें**) क्लिक करें। किसी लेन को हटाने/सेवानिवृत्त करने पर (`4.5.5+`) वह लाइव **मानचित्र** (`/map`), **डैशबोर्ड** और **स्वास्थ्य स्थिति** से तुरंत छिप जाता है, जबकि **ईवेंट लॉग** और **रिपोर्ट** में 100% ऐतिहासिक रिकॉर्ड सुरक्षित रहते हैं।
 
 ![सेंसर संदर्भ मेनू](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -561,7 +586,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Operational View Keys | इस लेन को प्रदर्शित करने के लिए अनुमत वर्कस्टेशन दृश्य कुंजियों की वैकल्पिक सूची। प्रत्येक कुंजी अलग से जोड़ें; 1–63 लोअरकेस ASCII अक्षर (`a`–`z`), अंक या हाइफ़न का उपयोग करें, और प्रारंभ या अंत में हाइफ़न न रखें। कोई स्कोप्ड-व्यू असाइनमेंट न रखने के लिए रिक्त छोड़ें। |
 | Extended Occupancy Threshold (min) | मिनटों में अवधि (`1`–`1440`, डिफ़ॉल्ट `1`) जिसके बाद कोई सक्रिय ऑक्यूपेंसी `Fault - Extended Occupancy` स्थिति अवलोकन प्रकाशित करती है और लेन की `Ext-Occ` फ़ॉल्ट संख्या बढ़ाती है। जब कोई विस्तारित ऑक्यूपेंसी केवल गामा अलार्म (बिना न्यूट्रॉन अलार्म के) के साथ समाप्त होती है, तो OSCAR इसे लाइव डैशबोर्ड कतार से दबा देता है और स्वचालित रूप से **Code 9998: Extended Occupancy Gamma Alarm** के रूप में एडज्यूडिकेट कर देता है। |
 | Vehicle OCR | वैकल्पिक प्रति-लेन कंटेनर और लाइसेंस-प्लेट पहचान (डिफ़ॉल्ट रूप से अक्षम, बंद रहने पर शून्य रनटाइम ओवरहेड)। प्रति-लेन OCR ट्यूनिंग विकल्पों के लिए अनुभाग 7.5 देखें। |
-| RPM Lights & Sound (`WebRelay-Quad`) | वैकल्पिक प्रति-लेन ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) सेटिंग्स (डिफ़ॉल्ट रूप से अक्षम): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, प्राथमिक/सहायक रिले होस्ट और टाइमिंग पैरामीटर, SensorHub Admin और Viewer में लाइव **Lights & Sound** मैनुअल नियंत्रण (**मेगाफ़ोन स्पीकर आइकन**), और `config.csv` में राउंड-ट्रिप संरक्षण। |
+| RPM Lights & Sound (`WebRelay-Quad`) | वैकल्पिक प्रति-लेन ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) सेटिंग्स (डिफ़ॉल्ट रूप से अक्षम): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, प्राथमिक/सहायक रिले होस्ट और टाइमिंग पैरामीटर, Admin Console (`/admin/`) और Viewer में लाइव **Lights & Sound** मैनुअल नियंत्रण (**मेगाफ़ोन स्पीकर आइकन**), और `config.csv` में राउंड-ट्रिप संरक्षण। |
 | Delete Data on Lane Removal | डिफ़ॉल्ट रूप से सक्षम। यदि चयनित है, तो लेन हटाने पर उसके डेटाबेस रिकॉर्ड हट जाते हैं। यदि डीकमीशनिंग के दौरान ऐतिहासिक डेटा सुरक्षित रखना हो तो इसे अचयनित करें। |
 | Data Source Info | कुछ बिल्ड द्वारा दिखाया जाने वाला वैकल्पिक इनहेरिटेड मेटाडेटा; केवल तभी उपयोग करें जब साइट के SensorML/डेटा-स्रोत मॉडल को इसकी आवश्यकता हो। |
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#29): प्रति-लेन भौतिक RPM लाइट्स और साउंड (WebRelay-Quad) कॉन्फ़िगर और नियंत्रित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 Fixed Location टैब
@@ -649,7 +676,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 ### 7.6 समाप्त करें और सत्यापित करें
 
 1. प्रत्येक टैब की समीक्षा करें।
-2. मॉड्यूल जोड़ें, या यदि किसी मौजूदा लेन को संपादित कर रहे हैं तो **Apply Changes** चुनें।
+2. मॉड्यूल जोड़ें, या यदि किसी मौजूदा लेन को संपादित कर रहे हैं तो **Save & Apply** चुनें।
 3. लेन और जनरेट किए गए चाइल्ड मॉड्यूल के इनिशियलाइज़ होने की प्रतीक्षा करें।
 4. **Sensors** में लेन का विस्तार करें। एक लक्षित RPM, सभी लक्षित कैमरे, और—`RS350` के लिए—ऑक्यूपेंसी प्रोसेस की पुष्टि करें।
 5. आवश्यक होने पर चाइल्ड कॉन्फ़िगरेशन सुधारें और पुष्टि करें कि प्रत्येक आवश्यक मॉड्यूल **Started** स्थिति में पहुँच गया है।
@@ -659,6 +686,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#17, 32.4s): Vehicle OCR कॉन्फ़िगर करें, मल्टी-पास पारगमनों की तुलना करें और एडज्यूडिकेट करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane System के इनिशियलाइज़ होने पर प्�
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 Mobile Detector System बनाएँ (`RS350` बैकपैक और `Kromek D5` वॉकर)
 
-स्थिर-पोर्टल वाहन गेट के बिना पहनने योग्य **RS350** बैकपैक या हैंडहेल्ड **Kromek D5** वॉकर की निगरानी के लिए, **Sensors -> Add New Module** पर राइट-क्लिक करें और **Mobile Detector System** चुनें:
+स्थिर-पोर्टल वाहन गेट के बिना पहनने योग्य **RS350** बैकपैक या हैंडहेल्ड **Kromek D5** वॉकर की निगरानी के लिए, **`/admin/` → Mobile Detectors → Add Mobile Detector** पर राइट-क्लिक करें और **Mobile Detector System** चुनें:
 
 1. **Module Name** (`12` या कम वर्ण, उदाहरण के लिए `Walker01`), **Unique ID** (उदाहरण के लिए `backpack-01`, जो `urn:osh:system:lane:backpack-01` पर मैप होता है), और वैकल्पिक **Operational View Keys** दर्ज करें।
-2. **Detector Connection** के अंतर्गत **RS-350 Backpack** (ANSI N42.42 XML स्ट्रीम, जैसे `198.51.100.40` पोर्ट `10110`) या **Kromek D5** (1 Hz पोल्ड SLIP प्रोटोकॉल, जैसे `198.51.100.41` पोर्ट `10111`) चुनें, फिर **Apply Changes** चुनें, मॉड्यूल प्रारंभ करें, और वैश्विक **Save** पर क्लिक करें।
+2. **Detector Connection** के अंतर्गत **RS-350 Backpack** (ANSI N42.42 XML स्ट्रीम, जैसे `198.51.100.40` पोर्ट `10110`) या **Kromek D5** (1 Hz पोल्ड SLIP प्रोटोकॉल, जैसे `198.51.100.41` पोर्ट `10111`) चुनें, फिर **Save & Apply** चुनें, मॉड्यूल प्रारंभ करें, और वैश्विक **Save** पर क्लिक करें।
 3. **Mobile Detector System** स्थिर `RS350`/D5 पोर्टल को अलग रखते हुए और स्थिर-पोर्टल कैमरा, Vehicle OCR, Extended Occupancy (`Code 9998`), तथा `WebRelay-Quad` विकल्पों को छिपाते हुए स्वचालित रूप से GPS स्थान ट्रैकिंग सक्षम करता है। सभी मोबाइल लोकेशन, अलार्म और रेडियोमेट्रिक स्ट्रीम स्वचालित रूप से `PARQUET_PRIMARY` में आर्काइव होते हैं।
 4. OSCAR Viewer में, **Map** (`/map`) लाइव `1 Hz` GPS ब्रेडक्रंब ट्रेल और हॉटस्पॉट अलार्म पॉपअप प्लॉट करता है, **Status of Health** (`/health`) बिना GPS के भी घर के भीतर `Online` जीवंतता (`Indoor / GPS unavailable`) बनाए रखता है, और **Lane View** (`/lane-view`) अलार्म एडज्यूडिकेशन के साथ रियल-टाइम **1,024-चैनल** `RS350` (`WebID`) या **4,096-चैनल** Kromek D5 ऊर्जा स्पेक्ट्रा रेंडर करता है।
 
@@ -681,6 +710,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#33): मोबाइल विकिरण डिटेक्टर (RS350 बैकपैक और Kromek D5) कॉन्फ़िगर और ट्रैक करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane System के इनिशियलाइज़ होने पर प्�
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### OSCAR-MIKE Android फ़ोन डिटेक्टर (`4.5.5+`) और `mobile-ingest` भूमिका
+
+`/admin/` → **मोबाइल डिटेक्टर** → **मोबाइल डिटेक्टर जोड़ें** में **OSCAR-MIKE फ़ोन** चुनें (होस्ट/पोर्ट आवश्यक नहीं; फ़ोन HTTPS के ज़रिए `/sensorhub/buckets/mobile/<laneKey>` पर डेटा भेजता है)। `/users` में केवल अपलोड हेतु **`mobile-ingest`** खाता बनाएँ और आवश्यकता हो तो `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on` से Hub रूट सक्षम करें।
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>वीडियो गाइड (#43): OSCAR-MIKE फ़ोन डिटेक्टर, mobile-ingest भूमिका और Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी" default>
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. OSCAR Viewer संचालित करें
@@ -734,6 +793,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#09, 12.9s): लाइव 50-लेन डैशबोर्ड मॉनिटर करें और अलार्म पंक्तियों का निरीक्षण करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 डैशबोर्ड पर त्वरित एडज्यूडिकेशन
@@ -780,6 +841,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#12, 27.0s): UpSet श्रेणियों, Vehicle ID, एडज्यूडिकेशन कोड और Event UUID द्वारा इवेंट लॉग फ़िल्टर करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 Event Details
@@ -812,6 +875,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#13, 19.4s): संरक्षित 5-फ़्रेम मीडिया, दैनिक फ़ाइल आउटपुट की समीक्षा करें और एडज्यूडिकेट करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ Lane System के इनिशियलाइज़ होने पर प्�
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 पूर्ण एडज्यूडिकेशन और साक्ष्य कार्यप्रवाह
@@ -894,6 +959,7 @@ OSCAR किसी इंटरनेट सेवा से संपर्क 
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#14, 25.2s): हस्ताक्षरित अलार्म QR निर्यात करें और एयर-गैप्ड ट्रांसफ़र पर ऑफ़लाइन सत्यापित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ OSCAR किसी इंटरनेट सेवा से संपर्क 
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 स्वास्थ्य स्थिति (Status of Health) की निगरानी करें
@@ -913,7 +980,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 - **Last update** उस पंक्ति के लिए नवीनतम कनेक्शन या फ़ॉल्ट अपडेट का ब्राउज़र-स्थानीय समय है।
 - **Gateway TLS certificate banner** (`/health` के शीर्ष पर `GET /sensorhub/oscar/diagnostics/tls-status` के माध्यम से) स्वचालित रूप से केवल तभी दिखाई देता है जब सक्रिय HTTPS गेटवे प्रमाणपत्र की समाप्ति में `30 days` (चेतावनी), `7 days` (गंभीर) शेष हों, या वह समाप्त हो चुका हो, और प्रशासकों को इसे `sudo bash oscar.sh refresh-tls` (Ubuntu) या `.\oscar.bat refresh-tls` (Windows 11) से नवीनीकृत करने का संकेत देता है।
 
-प्रत्येक लेन SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) में सर्वर-साइड **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` से `1440` मिनट, डिफ़ॉल्ट `1` मिनट) कॉन्फ़िगर करती है। जब कोई वाहन कम से कम उस सीमा तक किसी लेन में रहता है, तो लेन `occupancyStatus` पर `Fault - Extended Occupancy` प्रकाशित करती है, **Extended occupancy** संकेतक सक्रिय करती है, और लेन खाली होने तक राष्ट्रीय सांख्यिकी तथा लेन रिपोर्ट में लेन की `Ext-Occ` फ़ॉल्ट संख्या बढ़ाती है। यदि वह विस्तारित ऑक्यूपेंसी **केवल गामा अलार्म** (`gammaAlarm = true` और `neutronAlarm = false`) के साथ समाप्त होती है, तो OSCAR इसे लाइव डैशबोर्ड कतार से दबा देता है और स्वचालित रूप से **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) के रूप में एडज्यूडिकेट कर देता है, जबकि न्यूट्रॉन अलार्म वाली कोई भी विस्तारित ऑक्यूपेंसी सक्रिय अलार्म बनी रहती है जिसके लिए ऑपरेटर एडज्यूडिकेशन आवश्यक होता है। `/health` पर, ऑपरेटर सर्वर अवलोकन, एडज्यूडिकेशन या रिपोर्ट में बदलाव किए बिना उस ब्राउज़र में बीती हुई ऑक्यूपेंसी प्रदर्शन का तुरंत पुनः मूल्यांकन करने के लिए **Extended occupancy threshold** में 1 से 1440 मिनट तक का ब्राउज़र-स्थानीय मान भी दर्ज कर सकते हैं।
+प्रत्येक लेन Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**) में सर्वर-साइड **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` से `1440` मिनट, डिफ़ॉल्ट `1` मिनट) कॉन्फ़िगर करती है। जब कोई वाहन कम से कम उस सीमा तक किसी लेन में रहता है, तो लेन `occupancyStatus` पर `Fault - Extended Occupancy` प्रकाशित करती है, **Extended occupancy** संकेतक सक्रिय करती है, और लेन खाली होने तक राष्ट्रीय सांख्यिकी तथा लेन रिपोर्ट में लेन की `Ext-Occ` फ़ॉल्ट संख्या बढ़ाती है। यदि वह विस्तारित ऑक्यूपेंसी **केवल गामा अलार्म** (`gammaAlarm = true` और `neutronAlarm = false`) के साथ समाप्त होती है, तो OSCAR इसे लाइव डैशबोर्ड कतार से दबा देता है और स्वचालित रूप से **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`) के रूप में एडज्यूडिकेट कर देता है, जबकि न्यूट्रॉन अलार्म वाली कोई भी विस्तारित ऑक्यूपेंसी सक्रिय अलार्म बनी रहती है जिसके लिए ऑपरेटर एडज्यूडिकेशन आवश्यक होता है। `/health` पर, ऑपरेटर सर्वर अवलोकन, एडज्यूडिकेशन या रिपोर्ट में बदलाव किए बिना उस ब्राउज़र में बीती हुई ऑक्यूपेंसी प्रदर्शन का तुरंत पुनः मूल्यांकन करने के लिए **Extended occupancy threshold** में 1 से 1440 मिनट तक का ब्राउज़र-स्थानीय मान भी दर्ज कर सकते हैं।
 
 `Rapiscan` टैम्पर संदेश आवधिक रूप से दोहराए जाने वाले स्नैपशॉट के बजाय स्थिति परिवर्तन (transitions) की रिपोर्ट करते हैं। [DOE/PNNL Rapiscan रखरखाव मार्गदर्शिका](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) निर्दिष्ट करती है कि जब कोई मॉनिटर किया गया दरवाज़ा या पावर स्थिति टैम्पर में प्रवेश करती है तो RPM एक बार `TT` भेजता है, और स्थिति सामान्य होने पर एक बार `TC` भेजता है। OSCAR नीति के अनुसार, प्रत्येक नया स्थापित `Rapiscan` कनेक्शन डिवाइस संदेशों को संसाधित करने से पहले **Clear** टैम्पर बेसलाइन प्रकाशित करता है। बाद में आने वाला `TT` इसे तुरंत **Fault** में बदल देता है, और बाद का `TC` **Clear** को बहाल करता है। अनुपलब्ध या अपठनीय टैम्पर डेटास्ट्रीम **Unknown** बनी रहती है।
 
@@ -921,6 +988,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#15, 10.2s): RPM/कैमरा स्वास्थ्य स्थिति और जियोरेफ़रेंस्ड साइट मानचित्र की निगरानी करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### पूर्वानुमानित उपप्रणाली स्वास्थ्य (Predictive Subsystem Health — "दीर्घकालिक स्वास्थ्य स्थिति")
@@ -987,6 +1056,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#37, 71s): पूर्वानुमानित उपप्रणाली स्वास्थ्य, रखरखाव-पश्चात सत्यापन और फ़्लीट मैट्रिक्स ट्राइएज करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### नेटिव UPS मॉनिटरिंग और सक्रिय पावर-लॉस अलर्ट
@@ -1010,6 +1081,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#36): नेटिव UPS मॉनिटरिंग, पावर-लॉस अलर्ट और नियंत्रित शटडाउन कॉन्फ़िगर करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 परिचालन-दृश्य (Operational-View) वर्कस्टेशन का उपयोग करें
@@ -1027,6 +1100,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#10, 11.4s): फेल-क्लोज़्ड परिचालन दृश्यों के साथ वर्कस्टेशन लेन स्कोप करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 लाइव लेन वीडियो देखें
@@ -1050,6 +1125,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#11, 12.0s): लाइव लेन कैमरा स्ट्रीम और गामा/न्यूट्रॉन वेवफ़ॉर्म का निरीक्षण करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 ऑप्ट-इन कस्टम विजेट डैशबोर्ड (`/dashboards`)
@@ -1071,6 +1148,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#32): ऑप्ट-इन कस्टम विजेट डैशबोर्ड (/dashboards) बनाएँ, स्कोप करें और निर्यात करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. राष्ट्रीय सांख्यिकी
@@ -1101,6 +1180,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#38, 44s): ऑपरेटर मूल्यांकन, बल्क एडज्यूडिकेशन सुरक्षा सीमाएँ और पर्यवेक्षण रिपोर्ट ऑडिट करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![National View पर Operational Analytics टैब जिसमें Total Occupancies & Alarm Rate, RPM व कैमरा अपटाइम SLA, और 2017-01 से 2026-12 ट्रैफ़िक व अलार्म-दर ट्रेंड चार्ट के साथ 10-वर्षीय 120-माह का दृश्य दिखाया गया है](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#39, 51.5s): बहु-वर्षीय परिचालन विश्लेषण, अपटाइम SLA और क्रॉस-साइट फ़्लीट बेंचमार्क का विश्लेषण करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. रिपोर्ट जनरेशन
@@ -1163,6 +1246,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#16, 19.6s): राष्ट्रीय दृश्य सांख्यिकी का विश्लेषण करें और बहु-प्रारूप रिपोर्ट जनरेट करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. नोड फ़ेडरेशन
@@ -1204,6 +1289,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#08, 16.9s): OSCAR Viewer में साइन इन करें, भाषा बदलें और नोड्स प्रबंधित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 मल्टी-नोड वाहन खोज, समेकित घटना रिपोर्ट और केंद्रीकृत उपयोगकर्ता निरस्तीकरण
@@ -1226,6 +1313,7 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#20, 28.4s): बहु-साइट नोड्स फ़ेडरेट करें, पोर्टलों में वाहन खोजें और रिपोर्ट जनरेट करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#21, 24.0s): Authentik SSO Passkey उपयोगकर्ताओं को ऑनबोर्ड करें और सभी परतों पर पहुँच निरस्त करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ Viewer नेविगेशन में **हार्ट-पल्स मॉ�
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. डेटा रिटेंशन और स्टोरेज व्यवहार
 
-OSCAR 4.5.0 (Gelato) 10-वर्षीय, 50-लेन संचालन के लिए डिज़ाइन की गई टियर्ड PostgreSQL 19.0 + PostGIS 3.7.0 और Apache Parquet V2 स्टोरेज वास्तुकला का उपयोग करता है:
+OSCAR 4.5.5 (Gelato) 10-वर्षीय, 50-लेन संचालन के लिए डिज़ाइन की गई टियर्ड PostgreSQL 19.0 + PostGIS 3.7.0 और Apache Parquet V2 स्टोरेज वास्तुकला का उपयोग करता है:
 
-- **टियर्ड PostgreSQL और Parquet स्टोरेज (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` OSCAR 4.5.0 का एकमात्र स्टोरेज मोड है (अस्थायी Training Sandbox भी कोल्ड आर्काइवल अक्षम के साथ `PARQUET_PRIMARY` में चलता है)। परिचालन, साक्ष्य और मोबाइल डिटेक्टर आउटपुट 30-मिनट की PostgreSQL स्टेजिंग विंडो में आते हैं और प्रत्येक विंडो बंद होने के पाँच मिनट बाद स्वचालित रूप से संपीड़ित Apache Parquet V2 फ़ाइलों में आर्काइव हो जाते हैं—जिससे एक-बार-लिखी जाने वाली उच्च-दर टेलीमेट्री को संकुचित, खोजने योग्य इवेंट आर्काइव (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) से अलग रखा जाता है। सटीक पंक्ति और अखंडता सत्यापन के बाद, पूर्ण स्टेजिंग विभाजन स्वचालित रूप से ड्रॉप हो जाते हैं ताकि PostgreSQL छोटा बना रहे। आर्काइव किए गए इवेंट के एडज्यूडिकेशन और पुनः-एडज्यूडिकेशन ऐतिहासिक Parquet फ़ाइलों को दोबारा लिखे बिना स्वच्छ रूप से लागू होते हैं, और प्रत्येक विलोपन फेल-क्लोज़्ड तरीके से आर्काइव स्वामित्व, अखंडता और सक्रिय कानूनी होल्ड की जाँच करता है।
+- **टियर्ड PostgreSQL और Parquet स्टोरेज (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` OSCAR 4.5.5 का एकमात्र स्टोरेज मोड है (अस्थायी Training Sandbox भी कोल्ड आर्काइवल अक्षम के साथ `PARQUET_PRIMARY` में चलता है)। परिचालन, साक्ष्य और मोबाइल डिटेक्टर आउटपुट 30-मिनट की PostgreSQL स्टेजिंग विंडो में आते हैं और प्रत्येक विंडो बंद होने के पाँच मिनट बाद स्वचालित रूप से संपीड़ित Apache Parquet V2 फ़ाइलों में आर्काइव हो जाते हैं—जिससे एक-बार-लिखी जाने वाली उच्च-दर टेलीमेट्री को संकुचित, खोजने योग्य इवेंट आर्काइव (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`) से अलग रखा जाता है। सटीक पंक्ति और अखंडता सत्यापन के बाद, पूर्ण स्टेजिंग विभाजन स्वचालित रूप से ड्रॉप हो जाते हैं ताकि PostgreSQL छोटा बना रहे। आर्काइव किए गए इवेंट के एडज्यूडिकेशन और पुनः-एडज्यूडिकेशन ऐतिहासिक Parquet फ़ाइलों को दोबारा लिखे बिना स्वच्छ रूप से लागू होते हैं, और प्रत्येक विलोपन फेल-क्लोज़्ड तरीके से आर्काइव स्वामित्व, अखंडता और सक्रिय कानूनी होल्ड की जाँच करता है।
 - **प्रत्यक्ष दैनिक-फ़ाइल जर्नल (Direct daily-file journal):** प्रत्येक RPM ड्राइवर कच्चे पोर्टल संदेशों को समकालिक रूप से एक क्रैश-रिकवरेबल बाइनरी जर्नल में लिखता है और प्रत्येक पूर्ण कैलेंडर दिन को एक अपरिवर्तनीय CSV तथा SHA-256 मैनिफ़ेस्ट के रूप में प्रकाशित करता है। दैनिक फ़ाइलें PostgreSQL या Parquet में तिहरे-स्टोरेज के बिना सीधे जर्नल में स्ट्रीम होती हैं, और **Event Details** तथा **Lane View** आज के सक्रिय जर्नल और पूर्ण हो चुके दिनों की CSV दोनों को निर्बाध रूप से (मध्यरात्रि को पार करने वाली विंडो सहित) प्रस्तुत करते हैं। सीलबंद जर्नल सेगमेंट सत्यापित प्रकाशन के बाद 30 दिनों तक रखे जाते हैं, जिसमें एक वैकल्पिक बैकअप-पुष्टि गेट (`requireBackupBeforeSealedJournalDeletion`) होता है। डेटाबेस रिटेंशन को कभी भी इस जर्नल का विकल्प नहीं मानना चाहिए।
 - **संरक्षित अलार्म वीडियो और 5-फ़्रेम मीडिया:** प्रत्येक ऑक्यूपेंसी रिकॉर्डिंग अपनी सटीक लेन, कैमरे, टाइमस्टैम्प और रिकॉर्डिंग जेनरेशन से बंधी होती है; विफल, गैर-अलार्म या आंशिक रिकॉर्डिंग को किसी अन्य इवेंट से जोड़ने के बजाय स्वच्छ रूप से हटा दिया जाता है। योग्य अलार्म क्लिप असिंक्रोनस रूप से पाँच सत्यापित JPEG में रूपांतरित हो जाती हैं (समय और प्रेशर डिफ़ॉल्ट के लिए अनुभाग 4.3 और 4.4 देखें), 24-घंटे की रोलबैक ग्रेस अवधि के लिए स्रोत MP4 को सुरक्षित रखती हैं, और 30 दिनों के बाद केंद्र कीफ़्रेम (`frame-03.jpg`) को रखते हुए द्वितीयक फ़्रेम को हटा देती हैं। स्टोरेज-प्रेशर क्लीनअप केवल पूर्ण योग्य मीडिया सेट हटाता है और कभी भी दैनिक फ़ाइलें, रिपोर्ट, एडज्यूडिकेशन, कानूनी होल्ड या Parquet आर्काइव नहीं हटाता।
 - **पूर्वानुमानित उपप्रणाली स्वास्थ्य, ऑपरेटर और परिचालन रोलअप (`<stateDir>/subsystem-health/`):** परिबद्ध `O(1)` प्रति-घंटा रोलअप, कैश्ड बंद-माह परिचालन विश्लेषण सारांश (`operational-analytics-cache.v1.json.gz`), कॉम्पैक्ट मासिक ऑपरेटर मूल्यांकन रोलअप, सेवा एनोटेशन और संकेतक अभिस्वीकृति अवस्था एटॉमिक JSON फ़ाइलों और संपीड़ित मासिक NDJSON शार्ड्स (`YYYY-MM.ndjson.gz`) के रूप में सहेजी जाती हैं, जिससे इंटरैक्टिव UI या रिपोर्ट अनुरोधों पर शून्य बढ़ते SQL इंडेक्स, शून्य डेटाबेस स्कीमा माइग्रेशन और शून्य DuckDB ओपन होते हैं।
@@ -1261,6 +1352,7 @@ OSCAR 4.5.0 (Gelato) 10-वर्षीय, 50-लेन संचालन क�
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#01, 11.2s): OSCAR परिनियोजन, प्रशासक क्रेडेंशियल और TLS इनिशियलाइज़ करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ OSCAR 4.5.0 (Gelato) 10-वर्षीय, 50-लेन संचालन क�
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#02, 12.8s): स्वच्छ रिलीज़ डायरेक्टरी में OSCAR अपग्रेड करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ OSCAR 4.5.0 (Gelato) 10-वर्षीय, 50-लेन संचालन क�
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#03, 11.4s): Parquet कोल्ड-टियर आर्काइव और एकल-स्नैपशॉट बैकअप सत्यापित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ OSCAR 4.5.0 (Gelato) 10-वर्षीय, 50-लेन संचालन क�
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Continual और Occasional USB NVMe बैकअप ड्राइव का निरीक्षण करने और सुरक्षित फ़ील्ड इजेक्ट ट्रिगर करने के लिए **USB Backups** (`/usb-backups`, **USB-त्रिशूल आइकन** से चिह्नित) खोलें। OCR पैक, **Map** (`/map`, **मैप-पिन आइकन**) पर ऑफ़लाइन क्षेत्रीय `.pmtiles` बेसमैप, कार्गो NII शेयर, और अपग्रेड-सुरक्षित **Predictive Maintenance** `.json` पैक या `.jar`/`.zip` SPI प्लगइन को हॉट-स्वैप करने के लिए **Runtime Extensions** (`/extensions`, **पज़ल-पीस आइकन** से चिह्नित) खोलें। प्रशासक सीधे ब्राउज़र **Visual 20-Rule Threshold Editor** (`/extensions?tab=diagnostics`, 1-क्लिक **Reset to Shipped Default** के साथ `/var/lib/oscar/extensions/diagnostics/` में संग्रहीत) में सभी 20 अंतर्निर्मित नियमों को ट्यून भी कर सकते हैं।
@@ -1300,6 +1397,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#24, 16.7s): Continual और Occasional USB NVMe बैकअप और सुरक्षित फ़ील्ड इजेक्ट प्रबंधित करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![प्लगेबल रनटाइम एक्सटेंशन और क्षेत्रीय पैक हब](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#25, 20.7s): प्लगेबल OCR पैक और एयर-गैप्ड क्षेत्रीय .pmtiles बेसमैप बदलें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Runtime Extensions के अंतर्गत विज़ुअल पूर्वानुमानित रखरखाव नियम और सीमा संपादक जिसमें सभी 20 अंतर्निर्मित नियम, प्रति-नियम सक्षम टॉगल और परिबद्ध न्यूनतम/अधिकतम पैरामीटर इनपुट दिखाए गए हैं](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#40, 68.5s): पूर्वानुमानित रखरखाव नियमों को विज़ुअल रूप से ट्यून करें और ज़ेरो-SSH होस्ट प्रशासन चलाएँ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Windows 11 समर्पित-प्रशासक OSCAR Maintenance Utility GUI जो बिना साझा पासवर्ड के Multi-Admin S4U Broker डेलिगेशन, लाइव OSCAR-Linux गेस्ट स्थिति व नॉन-स्पार्स VHDX स्लैक सारांश, Cancel Wait सहित WAITING_FOR_BACKUP बैनर, सभी आठ गाइडेड बटन और लाइव कंसोल आउटपुट दिखाता है](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#23, 53s): Windows 11 WSL 2 होस्ट तैयार करें, GUI मेंटेनेंस चलाएं और 100% OCR का सही आकार तय करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#26, 15.6s): Ubuntu 24.04 को ऑफ़-साइट स्टेज करें और एयर-गैप्ड पोर्टल सबनेट पर कटओवर करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### कार्गो गैर-घुसपैठ निरीक्षण (`WCO UFF` 2.0 और 3.0) शेयर और 16-बिट रेडियोग्राफ़ निरीक्षण
@@ -1382,6 +1489,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#27, 24.5s): कार्गो UFF SMB शेयर कनेक्ट करें, UUID से खोजें और 16-बिट रेडियोग्राफ़ का निरीक्षण करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. सत्यापन चेकलिस्ट
@@ -1405,7 +1514,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 - [ ] Node ID अद्वितीय और स्थिर है।
 - [ ] Database ID, Web ID रूट, सांख्यिकी अंतराल और Auto Start साइट नीति से मेल खाते हैं।
 - [ ] क्लीनअप सक्षम करने से पहले वीडियो और प्रेशर-रिटेंशन सेटिंग्स की समीक्षा की गई।
-- [ ] एक नया OSCAR 4.5.0 डेटाबेस/कॉन्फ़िगरेशन या एक स्वीकृत इन-प्लेस 4.x अपग्रेड उपयोग किया गया; आर्काइव स्थिति और अखंडता सत्यापन पास होते हैं।
+- [ ] एक नया OSCAR 4.5.5 डेटाबेस/कॉन्फ़िगरेशन या एक स्वीकृत इन-प्लेस 4.x अपग्रेड उपयोग किया गया; आर्काइव स्थिति और अखंडता सत्यापन पास होते हैं।
 - [ ] बैकअप मोड रिकॉर्ड किया गया है। अक्षम मोड कोई OSCAR-प्रबंधित बैकअप नहीं बनाता; यदि `single` सक्षम है, तो उसका वर्तमान स्नैपशॉट सत्यापित होता है, उसकी बाहरी कुंजी अलग से सुरक्षित रखी गई है, और एक पृथक पुनर्स्थापना अभ्यास पास हो चुका है।
 - [ ] एक नमूना लेन जर्नल-समर्थित दैनिक CSV/मैनिफ़ेस्ट प्रकाशित करती है; संरक्षित इवेंट पाँच JPEG दिखाते हैं जबकि पुराने इवेंट अभी भी चलते हैं।
 - [ ] Bucket Storage Service और OSCAR Service Module प्रारंभ (Started) हैं।
@@ -1414,7 +1523,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 - [ ] छवि उत्तर-ऊपर, सटीक रूप से क्रॉप की गई है, और PNG/JPG/JPEG का उपयोग करती है।
 - [ ] निचले-बाएँ और ऊपरी-दाएँ मान वैध, सही क्रम में और गैर-शून्य हैं।
-- [ ] अपलोड सफलता रिपोर्ट करता है; Apply Changes का उपयोग किया गया; वैश्विक Save की Yes से पुष्टि की गई; सहेजे जाने की सूचना दिखाई दी।
+- [ ] अपलोड सफलता रिपोर्ट करता है; Save & Apply का उपयोग किया गया; वैश्विक Save की Yes से पुष्टि की गई; सहेजे जाने की सूचना दिखाई दी।
 - [ ] Viewer आरेख के विस्तार से शुरू होता है; छवि संरेखण और लेन-मार्कर स्थितियाँ सही हैं।
 
 ### लेन और उपकरण
@@ -1452,10 +1561,11 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 ![हैंड्स-ऑन ट्रेनिंग सैंडबॉक्स कोच और ऑपरेटर लैब](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![स्प्लिट-पेन SensorHub Admin और ट्रेनिंग कोच](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![स्प्लिट-पेन Admin Console (`/admin/`) और ट्रेनिंग कोच](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#28): अस्थायी हैंड्स-ऑन ट्रेनिंग सैंडबॉक्स और गाइडेड अकादमी (:8444) में सुरक्षित अभ्यास करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### शून्य-लॉगिन GitHub व एयर-गैप्ड सिस्टम अपडेट और बेयर-मेटल ऑटॉइंस्टॉल USB क्रिएटर
@@ -1477,6 +1588,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#30): GitHub लॉगिन के बिना GUI से OSCAR अपडेट करें (GitHub और ऑफ़लाइन .zip)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 नए उत्पादन परिनियोजनों के लिए, **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 या 26.04 LTS) **प्राथमिक और अनुशंसित परिनियोजन विधि** है (समर्थित विकल्पों के रूप में `oscar.sh` के माध्यम से मैनुअल Ubuntu Server Docker स्थापना और `oscar.bat` के माध्यम से Windows 11 + WSL 2 के साथ)। Ubuntu Server ISO और `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` के साथ **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) डाउनलोड करें (ऑफ़लाइन बंडल को पहले अनपैक करने की आवश्यकता नहीं है):
@@ -1496,6 +1609,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#31): एयर-गैप्ड Ubuntu 24.04 ऑटॉइंस्टॉल USB ड्राइव बनाएँ (GUI, TUI और CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. समस्या निवारण
@@ -1511,13 +1626,13 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 | --- | --- |
 | आयात के बाद भी ब्राउज़र चेतावनी दिखाता है | होस्टनाम/SAN मिलान, प्रमाणपत्र वैधता तिथियाँ, सही ट्रस्ट स्टोर और उपयोगकर्ता/मशीन दायरे की पुष्टि करें, फिर ब्राउज़र को पूरी तरह रीस्टार्ट करें। कभी भी फ़िंगरप्रिंट बेमेल को बायपास न करें। |
 | साइट अपलोड सीमांत (bounds) अमान्य बताता है | दोनों सीमांत ऑब्जेक्ट जोड़ें; चारों परिमित निर्देशांक दर्ज करें; अक्षांश/देशांतर सीमाएँ और यह पुष्टि करें कि निचले-बाएँ मान ऊपरी-दाएँ मानों से कम हैं। |
-| अपलोड सफल होता है लेकिन आरेख नहीं दिखता | Apply Changes और Save चुनें, सुनिश्चित करें कि OSCAR Service और Bucket Storage Started हैं, Viewer रीलोड करें, और सत्यापित करें कि अपलोड किया गया ऑब्जेक्ट अभी भी मौजूद है। |
+| अपलोड सफल होता है लेकिन आरेख नहीं दिखता | Save & Apply और Save चुनें, सुनिश्चित करें कि OSCAR Service और Bucket Storage Started हैं, Viewer रीलोड करें, और सत्यापित करें कि अपलोड किया गया ऑब्जेक्ट अभी भी मौजूद है। |
 | आरेख बहुत छोटा दिखाई देता है | एक छोटा, सटीक आयत फिर से कैप्चर करें और छवि के सटीक कोनों के सीमांत दर्ज करें। डिफ़ॉल्ट मानचित्र विस्तार उन्हीं सीमांतों का पालन करता है। |
 | लेन मार्कर अनुपस्थित है | पुष्टि करें कि लेन का Fixed Location सेट है, अक्षांश/देशांतर सहेजे गए थे, और स्थान आरेख सीमांतों के भीतर स्थित है। केवल स्रोत छवि के अंदर दिखाई देने वाला मार्कर OSCAR मार्कर नहीं है। |
 | OSM टाइल्स 403/अवरुद्ध दिखाती हैं | टाइल नीति का उल्लंघन करते हुए उत्पादन ट्रैफ़िक को सीधे स्वयंसेवी OSM टाइल्स पर न भेजें। परिनियोजन के स्वीकृत OSM प्रदाता/प्रॉक्सी का उपयोग करें या टाइल-सेवा कॉन्फ़िगरेशन ठीक होने तक Esri चुनें। |
 | CSV अस्वीकृत हुई | सटीक हेडर/क्रम, क्रमिक इंडेक्स वाले छह-कॉलम कैमरा समूह, प्रत्येक पंक्ति में सेल संख्या, संख्यात्मक फ़ील्ड और सादे बिना-उद्धरण वाले रिक्त सेल की तुलना करें। मानों से कॉमा हटाएँ। |
 | CSV सफलता बताती है लेकिन कोई लेन गायब है | समान `UniqueID` वाली पहले से लोड की गई लेन, 12 वर्णों से लंबे नाम, डिवाइस-चाइल्ड इनिशियलाइज़ेशन त्रुटियों, और क्या असिंक्रोनस लोडिंग समाप्त हो गई है, इसकी जाँच करें। |
-| CSV अपलोड के बाद रीस्टार्ट करने पर **Sensors** खाली है | अपलोड ने इन-मेमोरी मॉड्यूल बनाए थे, लेकिन संपूर्ण कॉन्फ़िगरेशन स्थायी रूप से सहेजा नहीं गया था। आवश्यक होने पर पुनः अपलोड करें, प्रत्येक लेन और चाइल्ड के प्रकट होने की प्रतीक्षा करें, वैश्विक **Save** चुनें, OSCAR रीस्टार्ट करें, और **Sensors** को पुनः सत्यापित करें। यदि कोई OSCAR 4.5.0 नोड फिर भी लेन खो देता है, तो OSCAR लॉग जाँचें और सत्यापित करें कि `/var/lib/oscar/config.json` स्वामी-लेखनीय (owner-writable) है। |
+| CSV अपलोड के बाद रीस्टार्ट करने पर **Sensors** खाली है | अपलोड ने इन-मेमोरी मॉड्यूल बनाए थे, लेकिन संपूर्ण कॉन्फ़िगरेशन स्थायी रूप से सहेजा नहीं गया था। आवश्यक होने पर पुनः अपलोड करें, प्रत्येक लेन और चाइल्ड के प्रकट होने की प्रतीक्षा करें, वैश्विक **Save** चुनें, OSCAR रीस्टार्ट करें, और **Sensors** को पुनः सत्यापित करें। यदि कोई OSCAR 4.5.5 नोड फिर भी लेन खो देता है, तो OSCAR लॉग जाँचें और सत्यापित करें कि `/var/lib/oscar/config.json` स्वामी-लेखनीय (owner-writable) है। |
 | स्कोप्ड परिचालन दृश्य खाली है या अपनी कुंजी अस्वीकार करता है | पुष्टि करें कि लेन के **Operational View Keys** में सटीक लोअरकेस कुंजी है, कॉन्फ़िगरेशन लागू करें और वैश्विक रूप से सहेजें, आवश्यक होने पर लेन रीस्टार्ट करें, और `?view=<key>` या `/view/<key>` का उपयोग करें। रिक्त असाइनमेंट कभी भी स्कोप्ड दृश्य से मेल नहीं खाता। |
 | RPM शुरू नहीं होता | होस्ट की पहुँच योग्यता, सटीक TCP पोर्ट, फ़ायरवॉल, `Aspect` रेंज और डिवाइस उपलब्धता सत्यापित करें। केवल पैरेंट लेन ही नहीं, बल्कि चाइल्ड ड्राइवर की स्थिति/त्रुटि की भी समीक्षा करें। |
 | कैमरा शुरू नहीं होता | RTSP पहुँच योग्यता और क्रेडेंशियल सत्यापित करें, होस्ट से `rtsp://` हटाएँ, आवश्यक पोर्ट एक बार शामिल करें, `Axis` कोडेक या `Custom` पथ की पुष्टि करें, और OSCAR होस्ट से जनरेट किए गए एंडपॉइंट का परीक्षण करें। |
@@ -1530,7 +1645,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 | ऑफ़लाइन फ़्लीट बेंचमार्क किसी निर्यात को HTTP `422` के साथ अस्वीकार करता है | अनिवार्य Privacy Verification Gate ने उस निर्यात को अवरुद्ध कर दिया जिसमें कोई IP पता, होस्टनाम, GPS निर्देशांक, मीडिया पथ या असंपादित मुक्त पाठ शामिल था। OSCAR के अंतर्निर्मित **Fleet Reliability Export** का उपयोग करके फ़ाइल पुनः जनरेट करें और पुनः प्रयास करें। |
 | स्नूज़ या खारिज किया गया रखरखाव संकेतक फिर से दिखाई दिया, या बैकफ़िल अभी भी इंडेक्स कर रहा है | जब गंभीरता बढ़ती है या फ़ॉल्ट दर दोगुनी (`>= 2.0x` स्वीकृत बेसलाइन) हो जाती है, तो स्मार्ट री-आर्मिंग जानबूझकर संकेतकों को पुनः सक्रिय कर देती है। बहु-वर्षीय बैकफ़िल के दौरान, हाल के 90-दिन के निदान पहले लोड होते हैं जबकि पुराने Parquet महीने बैकग्राउंड में नवीनतम-प्रथम इंडेक्स होते हैं; प्रशासक `/health` पर **Pause**, **Resume**, या **Rebuild Historical Rollups** कर सकते हैं। |
 | फ़ॉल्ट या टैम्पर स्थिति Unknown है | पुष्टि करें कि इसकी डेटास्ट्रीम मौजूद है और उसमें एक पठनीय नवीनतम अवलोकन है। वर्तमान `Rapiscan` ड्राइवर जब भी RPM कनेक्शन स्थापित करता है, Clear टैम्पर बेसलाइन प्रकाशित करता है; पुष्टि करें कि चाइल्ड ड्राइवर पुनः कनेक्ट हुआ और बेसलाइन अवलोकन पठनीय है। बाद में आने वाला हार्डवेयर `TT` स्थिति को फिर भी Fault में बदलना चाहिए। |
-| विस्तारित ऑक्यूपेंसी दिखाई नहीं देती | पुष्टि करें कि Lane System `occupancyStatus` प्रकाशित करता है, सत्यापित करें कि RPM का दैनिक-फ़ाइल/स्थिति इनपुट प्रवेश और निकास रिपोर्ट करता है, SensorHub Admin में लेन का **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 मिनट) और इस ब्राउज़र में 1–1440 मिनट की सीमा जाँचें, और स्थिर बीता हुआ समय उससे अधिक होने तक प्रतीक्षा करें। |
+| विस्तारित ऑक्यूपेंसी दिखाई नहीं देती | पुष्टि करें कि Lane System `occupancyStatus` प्रकाशित करता है, सत्यापित करें कि RPM का दैनिक-फ़ाइल/स्थिति इनपुट प्रवेश और निकास रिपोर्ट करता है, Admin Console (`/admin/`) में लेन का **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 मिनट) और इस ब्राउज़र में 1–1440 मिनट की सीमा जाँचें, और स्थिर बीता हुआ समय उससे अधिक होने तक प्रतीक्षा करें। |
 | बल्क एडज्यूडिकेशन आंशिक रूप से विफल होता है | विफल पंक्तियों को चयनित रखें, लेन/नोड कनेक्टिविटी और एडज्यूडिकेशन कंट्रोल स्ट्रीम की समीक्षा करें, फिर **Retry failed** का उपयोग करें। सफल पंक्तियाँ पुनः सबमिट नहीं की जातीं। |
 | एडज्यूडिकेशन विफल होता है | पुष्टि करें कि एक कोड चुना गया था, लेन/नोड पहुँच योग्य है, एडज्यूडिकेशन कंट्रोल स्ट्रीम मौजूद है, और कोई भी साक्ष्य अपलोड पूरा हुआ है। मूल परिणाम ज्ञात होने तक बार-बार सबमिट न करें। |
 | `WebID` नियंत्रणों में कोई DRF/परिणाम नहीं हैं | कॉन्फ़िगर की गई Sandia Full Spectrum सेवा तक इंटरनेट पहुँच सत्यापित करें, DRF और फ़ोरग्राउंड/बैकग्राउंड प्रकार चुनें, तथा लौटाए गए चेतावनी/त्रुटि कॉलम का निरीक्षण करें। मैनुअल एडज्यूडिकेशन ऑपरेटर की जिम्मेदारी बनी रहती है। |
@@ -1540,7 +1655,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 | रीलोड के बाद फ़ेडरेटेड नोड गायब हो जाता है या अनुरोध अस्वीकार करता है | सत्र नोड्स को वैध रिमोट कुकी की आवश्यकता होती है; केवल-`Basic` गोपनीय क्रेडेंशियल जानबूझकर केवल-मेमोरी होते हैं और उन्हें फिर से दर्ज करना पड़ता है। TLS, CORS, पथ, पोर्ट और रिमोट प्राधिकरण सत्यापित करें। |
 | अलार्म QR जनरेट नहीं हो सकता | पुष्टि करें कि इवेंट की लेन उपलब्ध है और उसकी गामा या न्यूट्रॉन डेटास्ट्रीम में इवेंट अंतराल के लिए संरक्षित अवलोकन हैं। बहुत बड़ा वैकल्पिक मेटाडेटा एक-कोड क्षमता से अधिक हो सकता है; जब QR स्थानांतरण संभव न हो तो डाउनलोड करने योग्य अलार्म फ़ाइल का उपयोग करें। |
 | अलार्म QR स्कैन/आयात नहीं होगा | डिस्प्ले की चमक बढ़ाएँ या डाउनलोड की गई PNG को मूल आकार में उपयोग करें। अन्यथा `.oscar-alarm.json` फ़ाइल आयात करें। अखंडता विफलता का अर्थ है कि पैकेज अधूरा है या बदल गया है; सत्यापन को बायपास करने के बजाय नया निर्यात प्राप्त करें। |
-| रीस्टार्ट के बाद परिवर्तन गायब हो जाते हैं | मॉड्यूल फ़ॉर्म लागू करें (Apply Changes), प्रशासन हेडर के वैश्विक Save का उपयोग करें, Yes की पुष्टि करें, और रीस्टार्ट करने से पहले सहेजे जाने की सूचना की प्रतीक्षा करें। |
+| रीस्टार्ट के बाद परिवर्तन गायब हो जाते हैं | मॉड्यूल फ़ॉर्म लागू करें (Save & Apply), प्रशासन हेडर के वैश्विक Save का उपयोग करें, Yes की पुष्टि करें, और रीस्टार्ट करने से पहले सहेजे जाने की सूचना की प्रतीक्षा करें। |
 
 समर्थन डेटा एकत्र करते समय, एक संपादित समस्या-निवारण समर्थन बंडल (`.zip`) निर्यात करें:
 - **OSCAR Viewer से (जब UI पहुँच योग्य हो):** **Help (`?`)** (शीर्ष नेविगेशन बार में **गोलाकार प्रश्नचिह्न (`?`) आइकन** से चिह्नित, जो **Status of Health** और हर कंसोल पृष्ठ/टूल के लिए 1-क्लिक **Highlight Icon** बटन भी प्रदान करता है) चुनें और **Export Support Bundle** चुनें (**Troubleshooting & FAQ** के अंतर्गत भी उपलब्ध)। OSCAR हाल की ब्राउज़र चेतावनियों/त्रुटियों, विफल या धीमे API अनुरोधों, मॉड्यूल/लेन अवस्थाओं, JVM और स्टोरेज सारांश, संपादित कॉन्फ़िगरेशन और रोलिंग सर्वर लॉग (`oscar-support-<UTC>.zip`) को पैकेज करता है, या यदि सर्वर तक नहीं पहुँचा जा सकता तो केवल-क्लाइंट बंडल (`oscar-client-support-<UTC>.zip`) डाउनलोड करता है।
@@ -1550,6 +1665,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 <details class="oscar-video-guide">
   <summary>वीडियो गाइड (#18, 10.9s): ऑपरेटर त्वरित मार्गदर्शिका (?) का उपयोग करें और संपादित समर्थन बंडल निर्यात करें</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. संबंधित दस्तावेज़ीकरण
@@ -1585,4 +1702,4 @@ Continual और Occasional USB NVMe बैकअप ड्राइव का �
 
 ---
 
-दस्तावेज़ आधाररेखा: OSCAR 4.5.0 (Gelato) स्रोत व्यवहार, समीक्षित 2026-12-06। यदि कोई बाद की रिलीज़ फ़ील्ड या कार्यप्रवाह बदलती है, तो अंग्रेज़ी प्रामाणिक मैनुअल और सभी स्थानीयकृत अनुवादों को एक साथ अपडेट करें।
+दस्तावेज़ आधाररेखा: OSCAR 4.5.5 (Gelato) स्रोत व्यवहार, समीक्षित 2026-12-06। यदि कोई बाद की रिलीज़ फ़ील्ड या कार्यप्रवाह बदलती है, तो अंग्रेज़ी प्रामाणिक मैनुअल और सभी स्थानीयकृत अनुवादों को एक साथ अपडेट करें।

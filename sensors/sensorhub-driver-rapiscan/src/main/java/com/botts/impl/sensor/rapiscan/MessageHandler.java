@@ -9,11 +9,12 @@ import org.sensorhub.impl.utils.rad.eml.PendingEmlAutoAdjudicationRegistry;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
 import org.sensorhub.impl.utils.rad.model.Occupancy;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedList;
@@ -26,6 +27,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MessageHandler {
     private static final long STOP_WARNING_MILLIS = 2_000L;
     private static final String[] EMPTY_TOKENS = new String[0];
+    static final int MAX_LINE_LENGTH = 65_536;
+    static final int MAX_OCCUPANCY_BATCH_SIZE = 20_000;
+    private static final int MAX_BACKGROUND_TOKENS = 64;
+    private static final String OVERSIZED_LINE_SENTINEL = "\u0000OVERSIZED";
 
     private final RapiscanSensor parentSensor;
 
@@ -34,6 +39,8 @@ public class MessageHandler {
     Boolean isNeutronAlarm = false;
     long occupancyStartTime;
     long occupancyEndTime;
+    private boolean gammaBatchCapWarned;
+    private boolean neutronBatchCapWarned;
 
     final static String ALARM = "Alarm";
     final static String BACKGROUND = "Background";
@@ -61,7 +68,7 @@ public class MessageHandler {
     private final AtomicBoolean hasStarted = new AtomicBoolean(false);
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
     private final CountDownLatch readerStopped = new CountDownLatch(1);
-    private volatile BufferedReader bufferedReader;
+    private volatile BoundedLineReader lineReader;
 
     public long getTimeSinceLastMessage() {
         long now = System.currentTimeMillis();
@@ -88,7 +95,7 @@ public class MessageHandler {
         }
 
         isRunning.set(true);
-        bufferedReader = new BufferedReader(new InputStreamReader(msgIn));
+        lineReader = new BoundedLineReader(new InputStreamReader(msgIn, StandardCharsets.UTF_8));
 
         try {
             RapiscanThreadPoolManager.getInstance().submitMessageReader(() -> {
@@ -99,7 +106,7 @@ public class MessageHandler {
                     String msgLine;
                     while (isRunning.get() && !Thread.currentThread().isInterrupted()) {
                         try {
-                            msgLine = bufferedReader.readLine();
+                            msgLine = lineReader.readBoundedLine(MAX_LINE_LENGTH);
                         } catch (IOException e) {
                             if (isRunning.get()) {
                                 parentSensor.getLogger().error("Error reading RPM message", e);
@@ -109,6 +116,14 @@ public class MessageHandler {
 
                         if (msgLine == null) {
                             break;
+                        }
+                        if (OVERSIZED_LINE_SENTINEL.equals(msgLine)) {
+                            if (isRunning.get()) {
+                                parentSensor.getLogger().warn(
+                                        "Skipping RPM line exceeding {} character limit for sensor {}",
+                                        MAX_LINE_LENGTH, parentSensor.getUniqueIdentifier());
+                            }
+                            continue;
                         }
                         if (msgLine.isEmpty())
                             continue;
@@ -152,6 +167,7 @@ public class MessageHandler {
                     }
                 } finally {
                     isRunning.set(false);
+                    closeReader();
                     messageReaderThread = null;
                     readerStopped.countDown();
                     // Clear any stop-triggered interrupt status before returning this shared
@@ -164,25 +180,29 @@ public class MessageHandler {
             isRunning.set(false);
             readerStopped.countDown();
             closeInput();
+            closeReader();
             throw e;
         }
     }
 
     private void closeInput() {
         try {
-            // Close the raw stream first so a socket-backed readLine() is
-            // unblocked before BufferedReader.close() waits on its lock.
+            // Close the raw stream so a blocked socket read unblocks immediately while
+            // letting any already-buffered complete line drain cleanly to the journal.
             msgIn.close();
         } catch (IOException e) {
             parentSensor.getLogger().debug("Error closing RPM input stream", e);
         }
+    }
 
-        try {
-            if (bufferedReader != null) {
-                bufferedReader.close();
+    private void closeReader() {
+        BoundedLineReader reader = lineReader;
+        if (reader != null) {
+            try {
+                reader.close();
+            } catch (IOException e) {
+                parentSensor.getLogger().debug("Error closing RPM message reader", e);
             }
-        } catch (IOException e) {
-            parentSensor.getLogger().debug("Error closing RPM message reader", e);
         }
     }
 
@@ -245,6 +265,107 @@ public class MessageHandler {
         awaitStop();
     }
 
+    static final class BoundedLineReader implements AutoCloseable {
+        private final Reader in;
+        private final char[] buffer = new char[8192];
+        private int pos;
+        private int len;
+        private boolean skipNextLf;
+
+        BoundedLineReader(Reader in) {
+            this.in = in;
+        }
+
+        String readBoundedLine(int maxLength) throws IOException {
+            StringBuilder sb = new StringBuilder(128);
+            boolean sawChar = false;
+            boolean exceeded = false;
+            while (true) {
+                if (pos >= len) {
+                    int n = in.read(buffer, 0, buffer.length);
+                    if (n == -1) {
+                        skipNextLf = false;
+                        if (!sawChar) {
+                            return null;
+                        }
+                        return exceeded ? OVERSIZED_LINE_SENTINEL : sb.toString();
+                    }
+                    pos = 0;
+                    len = n;
+                }
+                while (pos < len) {
+                    char ch = buffer[pos++];
+                    if (skipNextLf) {
+                        skipNextLf = false;
+                        if (ch == '\n') {
+                            continue;
+                        }
+                    }
+                    sawChar = true;
+                    if (ch == '\n') {
+                        return exceeded ? OVERSIZED_LINE_SENTINEL : sb.toString();
+                    }
+                    if (ch == '\r') {
+                        skipNextLf = true;
+                        return exceeded ? OVERSIZED_LINE_SENTINEL : sb.toString();
+                    }
+                    if (!exceeded) {
+                        if (sb.length() >= maxLength) {
+                            exceeded = true;
+                            sb.setLength(0);
+                        } else {
+                            sb.append(ch);
+                        }
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
+        }
+    }
+
+    private static int parseNonNegativeInt(String token) {
+        int val = Integer.parseInt(token.trim());
+        if (val < 0) {
+            throw new IllegalArgumentException("Negative count value is not allowed: " + val);
+        }
+        return val;
+    }
+
+    private static int parseAndSum4NonNegativeChannels(String[] csvLine) {
+        if (csvLine == null || csvLine.length < 5) {
+            throw new IllegalArgumentException("Expected at least 5 CSV tokens for 4-channel RPM frame");
+        }
+        long sum = 0L;
+        for (int i = 1; i <= 4; i++) {
+            sum += parseNonNegativeInt(csvLine[i]);
+        }
+        return (int) Math.min(sum, Integer.MAX_VALUE);
+    }
+
+    private static boolean isValidBackgroundLine(String[] csvLine) {
+        if (csvLine == null || csvLine.length < 5 || csvLine.length > MAX_BACKGROUND_TOKENS) {
+            return false;
+        }
+        try {
+            for (int i = 1; i < csvLine.length; i++) {
+                parseNonNegativeInt(csvLine[i]);
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean isEmlActive() {
+        var cfg = parentSensor.getConfiguration();
+        return cfg != null && cfg.emlConfig != null && cfg.emlConfig.emlEnabled
+                && parentSensor.getEmlService() != null;
+    }
+
     public int[] getGammaForegroundCountsPerSecond() {
         int size = gammaScanRunningSumBatch.size();
 
@@ -252,14 +373,18 @@ public class MessageHandler {
             return null;
         }
 
-        int[] gammaForegroundCountsPerSecond = new int[4];
+        long[] totals = new long[4];
 
         for (String[] line : gammaScanRunningSumBatch) {
             for (int i = 0; i < 4; i++) {
-                gammaForegroundCountsPerSecond[i] += Integer.parseInt(line[i + 1]);
+                totals[i] += parseNonNegativeInt(line[i + 1]);
             }
         }
 
+        int[] gammaForegroundCountsPerSecond = new int[4];
+        for (int i = 0; i < 4; i++) {
+            gammaForegroundCountsPerSecond[i] = (int) Math.min(totals[i], Integer.MAX_VALUE);
+        }
         return gammaForegroundCountsPerSecond;
     }
 
@@ -271,20 +396,31 @@ public class MessageHandler {
         long receivedAtMillis = receivedAt.toEpochMilli();
 
         // Add scan data for EML service. Background and other data gives EML context, so we must show EML everything until end of occupancy
-        if (parentSensor.getConfiguration().emlConfig.emlEnabled && !mainChar.equals("GB") && !mainChar.equals("NB")) {
-            parentSensor.getEmlService().addScanDataLine(csvLine);
+        if (isEmlActive() && !mainChar.equals("GB") && !mainChar.equals("NB")) {
+            var eml = parentSensor.getEmlService();
+            if (eml != null) {
+                eml.addScanDataLine(csvLine);
+            }
         }
 
         switch (mainChar) {
             // ------------------- NOT OCCUPIED
             case "GB" -> {
+                if (!isValidBackgroundLine(csvLine)) {
+                    parentSensor.getLogger().warn("Ignoring malformed gamma background frame");
+                    break;
+                }
                 parentSensor.getGammaOutput().onNewMessage(csvLine, System.currentTimeMillis(), BACKGROUND, null);
 
                 // Send latest Gamma Background to threshold calculator and EML service
                 parentSensor.getGammaThresholdOutput().onNewBackground(csvLine);
 
-                if (parentSensor.getConfiguration().emlConfig.emlEnabled)
-                    parentSensor.getEmlService().setLatestGammaBackground(csvLine);
+                if (isEmlActive()) {
+                    var eml = parentSensor.getEmlService();
+                    if (eml != null) {
+                        eml.setLatestGammaBackground(csvLine);
+                    }
+                }
                 break;
             }
             case "GH" -> {
@@ -294,10 +430,18 @@ public class MessageHandler {
                 parentSensor.getGammaOutput().onNewMessage(csvLine, System.currentTimeMillis(), FAULT_GL, null);
             }
             case "NB" -> {
+                if (!isValidBackgroundLine(csvLine)) {
+                    parentSensor.getLogger().warn("Ignoring malformed neutron background frame");
+                    break;
+                }
                 parentSensor.getNeutronOutput().onNewMessage(csvLine, System.currentTimeMillis(), BACKGROUND);
 
-                if (parentSensor.getConfiguration().emlConfig.emlEnabled)
-                    parentSensor.getEmlService().setLatestNeutronBackground(csvLine);
+                if (isEmlActive()) {
+                    var eml = parentSensor.getEmlService();
+                    if (eml != null) {
+                        eml.setLatestNeutronBackground(csvLine);
+                    }
+                }
             }
             case "NH" -> {
                 parentSensor.getNeutronOutput().onNewMessage(csvLine, System.currentTimeMillis(), FAULT_NH);
@@ -305,17 +449,21 @@ public class MessageHandler {
 
             // --------------- OCCUPIED
             case "GA" -> {
+                int gamma = parseAndSum4NonNegativeChannels(csvLine);
                 gammaScanRunningSumBatch.addLast(csvLine);
                 if (!currentOccupancy) {
                     occupancyStartTime = receivedAtMillis;
                     currentOccupancy = true;
                 }
 
-                int gamma = Integer.parseInt(csvLine[1]) +
-                        Integer.parseInt(csvLine[2]) +
-                        Integer.parseInt(csvLine[3]) +
-                        Integer.parseInt(csvLine[4]);
-                occupancyGammaBatch.addLast(gamma);
+                if (occupancyGammaBatch.size() < MAX_OCCUPANCY_BATCH_SIZE) {
+                    occupancyGammaBatch.addLast(gamma);
+                } else if (!gammaBatchCapWarned) {
+                    gammaBatchCapWarned = true;
+                    parentSensor.getLogger().warn(
+                            "Occupancy gamma batch reached {} sample limit; retaining existing window samples",
+                            MAX_OCCUPANCY_BATCH_SIZE);
+                }
 
                 var counts = getGammaForegroundCountsPerSecond();
                 if (counts != null) {
@@ -327,6 +475,7 @@ public class MessageHandler {
             }
 
             case "GS" -> {
+                int gamma = parseAndSum4NonNegativeChannels(csvLine);
                 gammaScanRunningSumBatch.addLast(csvLine);
 
                 //usually the foreground value will switch to "GA" in an alarm state
@@ -334,11 +483,14 @@ public class MessageHandler {
                     occupancyStartTime = receivedAtMillis;
                     currentOccupancy = true;
                 }
-                int gamma = Integer.parseInt(csvLine[1]) +
-                        Integer.parseInt(csvLine[2]) +
-                        Integer.parseInt(csvLine[3]) +
-                        Integer.parseInt(csvLine[4]);
-                occupancyGammaBatch.addLast(gamma);
+                if (occupancyGammaBatch.size() < MAX_OCCUPANCY_BATCH_SIZE) {
+                    occupancyGammaBatch.addLast(gamma);
+                } else if (!gammaBatchCapWarned) {
+                    gammaBatchCapWarned = true;
+                    parentSensor.getLogger().warn(
+                            "Occupancy gamma batch reached {} sample limit; retaining existing window samples",
+                            MAX_OCCUPANCY_BATCH_SIZE);
+                }
 
                 var counts = getGammaForegroundCountsPerSecond();
                 if (counts != null) {
@@ -348,36 +500,64 @@ public class MessageHandler {
             }
 
             case "NA" -> {
+                int neutron = parseAndSum4NonNegativeChannels(csvLine);
                 if (!currentOccupancy) {
                     occupancyStartTime = receivedAtMillis;
                     currentOccupancy = true;
-
                 }
-                int neutron = Integer.parseInt(csvLine[1]) +
-                        Integer.parseInt(csvLine[2]) +
-                        Integer.parseInt(csvLine[3]) +
-                        Integer.parseInt(csvLine[4]);
-                occupancyNeutronBatch.addLast(neutron);
+                if (occupancyNeutronBatch.size() < MAX_OCCUPANCY_BATCH_SIZE) {
+                    occupancyNeutronBatch.addLast(neutron);
+                } else if (!neutronBatchCapWarned) {
+                    neutronBatchCapWarned = true;
+                    parentSensor.getLogger().warn(
+                            "Occupancy neutron batch reached {} sample limit; retaining existing window samples",
+                            MAX_OCCUPANCY_BATCH_SIZE);
+                }
                 parentSensor.getNeutronOutput().onNewMessage(csvLine, System.currentTimeMillis(), ALARM);
 
                 isNeutronAlarm = true;
             }
 
             case "NS" -> {
+                int neutron = parseAndSum4NonNegativeChannels(csvLine);
                 if (!currentOccupancy) {
                     occupancyStartTime = receivedAtMillis;
                     currentOccupancy = true;
                 }
-                int neutron = Integer.parseInt(csvLine[1]) +
-                        Integer.parseInt(csvLine[2]) +
-                        Integer.parseInt(csvLine[3]) +
-                        Integer.parseInt(csvLine[4]);
-                occupancyNeutronBatch.addLast(neutron);
+                if (occupancyNeutronBatch.size() < MAX_OCCUPANCY_BATCH_SIZE) {
+                    occupancyNeutronBatch.addLast(neutron);
+                } else if (!neutronBatchCapWarned) {
+                    neutronBatchCapWarned = true;
+                    parentSensor.getLogger().warn(
+                            "Occupancy neutron batch reached {} sample limit; retaining existing window samples",
+                            MAX_OCCUPANCY_BATCH_SIZE);
+                }
                 parentSensor.getNeutronOutput().onNewMessage(csvLine, System.currentTimeMillis(), SCAN);
 
             }
 
             case "GX" -> {
+                if (csvLine.length < 3) {
+                    throw new IllegalArgumentException("Malformed GX frame: expected at least 3 fields");
+                }
+                int parsedOccCount = parseNonNegativeInt(csvLine[1]);
+                double rawNeutronBg = Double.parseDouble(csvLine[2].trim()) / 1000.0;
+                if (!Double.isFinite(rawNeutronBg) || rawNeutronBg < 0.0) {
+                    parentSensor.getLogger().warn("Clamping invalid GX neutron background value: {}", csvLine[2]);
+                    rawNeutronBg = 0.0;
+                }
+
+                int gammaBatchSize = occupancyGammaBatch.size();
+                int neutronBatchSize = occupancyNeutronBatch.size();
+                if ((gammaBatchSize > 50 && neutronBatchSize == 0)
+                        || (neutronBatchSize > 50 && gammaBatchSize == 0)
+                        || (gammaBatchSize > 0 && neutronBatchSize > 0
+                            && Math.abs(gammaBatchSize - neutronBatchSize) > Math.max(50, 4 * Math.min(gammaBatchSize, neutronBatchSize)))) {
+                    parentSensor.getLogger().warn(
+                            "Occupancy batch size mismatch on GX for sensor {}: gammaSamples={}, neutronSamples={}",
+                            parentSensor.getUniqueIdentifier(), gammaBatchSize, neutronBatchSize);
+                }
+
                 occupancyEndTime = receivedAtMillis;
                 gammaMax = getGammaMax(occupancyGammaBatch);
                 neutronMax = getNeutronMax(occupancyNeutronBatch);
@@ -385,11 +565,11 @@ public class MessageHandler {
                 boolean hadNeutronAlarm = Boolean.TRUE.equals(isNeutronAlarm);
 
                 Occupancy occupancy = new Occupancy.Builder()
-                        .occupancyCount(Integer.parseInt(csvLine[1]))
+                        .occupancyCount(parsedOccCount)
                         .startTime(occupancyStartTime/1000d)
                         .endTime(occupancyEndTime/1000d)
                         .samplingTime(receivedAtMillis/1000d)
-                        .neutronBackground(Double.parseDouble(csvLine[2])/1000)
+                        .neutronBackground(rawNeutronBg)
                         .gammaAlarm(hadGammaAlarm)
                         .neutronAlarm(hadNeutronAlarm)
                         .maxGammaCount(gammaMax)
@@ -399,6 +579,8 @@ public class MessageHandler {
                 currentOccupancy = false;
                 isGammaAlarm = false;
                 isNeutronAlarm = false;
+                gammaBatchCapWarned = false;
+                neutronBatchCapWarned = false;
 
                 gammaScanRunningSumBatch.clear();
                 //clear max batches for next occupancy
@@ -406,11 +588,12 @@ public class MessageHandler {
                 occupancyGammaBatch.clear();
 
                 Optional<EmlEvaluationResult> emlEvaluation = Optional.empty();
-                if (parentSensor.getConfiguration().emlConfig.emlEnabled && parentSensor.getEmlService() != null) {
-                    emlEvaluation = parentSensor.getEmlService().processCurrentOccupancy();
+                var eml = parentSensor.getEmlService();
+                if (isEmlActive() && eml != null) {
+                    emlEvaluation = eml.processCurrentOccupancy();
                     if (emlEvaluation.isPresent()) {
                         EmlEvaluationResult eval = emlEvaluation.get();
-                        if ((hadGammaAlarm || hadNeutronAlarm) && eval.isAutoReleaseNonThreat()) {
+                        if (hadGammaAlarm && !hadNeutronAlarm && eval.isAutoReleaseNonThreat()) {
                             occupancy.addAdjudicatedId(Adjudication.EML_NON_THREAT_MARKER);
                             occupancy.recordAdjudicationCode(Adjudication.EML_NON_THREAT_CODE);
                             PendingEmlAutoAdjudicationRegistry.register(
@@ -426,9 +609,12 @@ public class MessageHandler {
 
                 if (emlEvaluation.isPresent()) {
                     EmlEvaluationResult eval = emlEvaluation.get();
-                    parentSensor.getEmlScanContextualOutput().handleScanContextualMessage(eval);
-                    parentSensor.getEmlContextualOutput().handleContextualMessage(eval);
-                    parentSensor.getEmlAnalysisOutput().handleAnalysisMessage(eval);
+                    if (parentSensor.getEmlScanContextualOutput() != null)
+                        parentSensor.getEmlScanContextualOutput().handleScanContextualMessage(eval);
+                    if (parentSensor.getEmlContextualOutput() != null)
+                        parentSensor.getEmlContextualOutput().handleContextualMessage(eval);
+                    if (parentSensor.getEmlAnalysisOutput() != null)
+                        parentSensor.getEmlAnalysisOutput().handleAnalysisMessage(eval);
                 }
             }
 
@@ -489,22 +675,22 @@ public class MessageHandler {
         }
 
         int windowSize = 5;
-        int currentSum = 0;
-        int maxSum = 0;
+        long currentSum = 0L;
+        long maxSum;
 
         for (int i = 0; i < windowSize; i++) {
-            currentSum += gammaBatch.get(i);
+            currentSum += Math.max(0, gammaBatch.get(i));
         }
         maxSum = currentSum;
 
         for (int i = windowSize; i < gammaBatch.size(); i++) {
-            currentSum += gammaBatch.get(i) - gammaBatch.get(i - windowSize);
+            currentSum += Math.max(0, gammaBatch.get(i)) - Math.max(0, gammaBatch.get(i - windowSize));
             if (currentSum > maxSum) {
                 maxSum = currentSum;
             }
         }
 
-        return maxSum;
+        return (int) Math.min(maxSum, Integer.MAX_VALUE);
     }
 
     /**

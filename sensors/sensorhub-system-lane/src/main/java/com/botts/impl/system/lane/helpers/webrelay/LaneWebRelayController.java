@@ -259,28 +259,31 @@ public final class LaneWebRelayController implements AutoCloseable {
             return;
         }
 
-        List<String> adjIds = occupancy.getAdjudicatedIds();
-        boolean isEmlNonThreat = adjIds != null && (
-                adjIds.contains(Adjudication.EML_NON_THREAT_MARKER)
-                        || adjIds.contains("code:" + Adjudication.EML_NON_THREAT_CODE)
-        );
-        if (isEmlNonThreat) {
-            suppressedEmlCount.incrementAndGet();
-            recordAction("Suppressed lights & sound (Code 9999: EML Non-Threat)");
-            return;
-        }
+        // Hardware neutron safety invariant: neutron alarms are never suppressed.
+        if (!hasNeutron) {
+            List<String> adjIds = occupancy.getAdjudicatedIds();
+            boolean isEmlNonThreat = adjIds != null && (
+                    adjIds.contains(Adjudication.EML_NON_THREAT_MARKER)
+                            || adjIds.contains("code:" + Adjudication.EML_NON_THREAT_CODE)
+            );
+            if (isEmlNonThreat) {
+                suppressedEmlCount.incrementAndGet();
+                recordAction("Suppressed lights & sound (Code 9999: EML Non-Threat)");
+                return;
+            }
 
-        double spanSec = occupancy.getEndTime() - occupancy.getStartTime();
-        double thresholdSec = laneSystem.getExtendedOccupancyThresholdMinutes() * 60.0;
-        boolean isExtendedGamma = (adjIds != null && (
-                adjIds.contains(Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER)
-                        || adjIds.contains("code:" + Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE)
-        )) || (hasGamma && !hasNeutron && Double.isFinite(spanSec) && spanSec >= thresholdSec);
+            double spanSec = occupancy.getEndTime() - occupancy.getStartTime();
+            double thresholdSec = laneSystem.getExtendedOccupancyThresholdMinutes() * 60.0;
+            boolean isExtendedGamma = (adjIds != null && (
+                    adjIds.contains(Adjudication.EXTENDED_OCCUPANCY_GAMMA_MARKER)
+                            || adjIds.contains("code:" + Adjudication.EXTENDED_OCCUPANCY_GAMMA_CODE)
+            )) || (hasGamma && Double.isFinite(spanSec) && spanSec >= thresholdSec);
 
-        if (isExtendedGamma && cfg.suppressExtendedOccupancyGamma) {
-            suppressedExtendedOccupancyCount.incrementAndGet();
-            recordAction("Suppressed lights & sound (Code 9998: Extended Occupancy Gamma Alarm)");
-            return;
+            if (isExtendedGamma && cfg.suppressExtendedOccupancyGamma) {
+                suppressedExtendedOccupancyCount.incrementAndGet();
+                recordAction("Suppressed lights & sound (Code 9998: Extended Occupancy Gamma Alarm)");
+                return;
+            }
         }
 
         boolean driveGammaAndSound = hasGamma || (hasNeutron && cfg.soundOnNeutronAlarm);

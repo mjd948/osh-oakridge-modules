@@ -286,15 +286,25 @@ public final class SpectroscopyRuntimeRegistry {
         SpectroscopyIdentificationAlgorithm algo = null;
         try {
             EmlArchiveExtractor.ExtractedBundle bundle = EmlArchiveExtractor.extractGeneric(archiveFile, fileName, extractDir);
+            boolean isDirectJar = fileName.toLowerCase(Locale.ROOT).endsWith(".jar");
             List<Path> jars = new ArrayList<>(bundle.jarFiles());
-            if (fileName.toLowerCase(Locale.ROOT).endsWith(".jar") && jars.isEmpty()) {
+            if (isDirectJar && jars.isEmpty()) {
                 jars.add(archiveFile);
             }
+            if (!isDirectJar && EmlArchiveExtractor.containsLooseClassFiles(extractDir)) {
+                throw new SecurityException(
+                        "Spectroscopy extension archive '" + fileName
+                                + "' contains loose .class files outside a JAR; package compiled classes in a JAR file.");
+            }
             String spiClass = discoverSpiClassName(extractDir, jars);
-            if (spiClass != null || !jars.isEmpty()) {
+            if (spiClass != null && jars.isEmpty()) {
+                throw new SecurityException(
+                        "Spectroscopy extension archive '" + fileName
+                                + "' declares a SpectroscopyIdentificationAlgorithm SPI service without a JAR file.");
+            }
+            if (!jars.isEmpty()) {
                 EmlLoadedRuntime.verifyJarExtensionPolicy(jars, fileName, sha256);
-                List<URL> urls = new ArrayList<>();
-                urls.add(extractDir.toUri().toURL());
+                List<URL> urls = new ArrayList<>(jars.size());
                 for (Path j : jars) {
                     urls.add(j.toUri().toURL());
                 }

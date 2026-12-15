@@ -190,6 +190,64 @@ public class MessageHandlerJournalTest {
         order.verify(journal).close();
     }
 
+    @Test
+    public void occupancyBatchesAreCappedPreservePeaksAndClearOnRollover() {
+        MessageHandler handler = new MessageHandler(mock(AspectSensor.class));
+        MonitorRegisters baseline = mock(MonitorRegisters.class);
+        when(baseline.getObjectCounter()).thenReturn(1);
+        org.junit.Assert.assertFalse(handler.checkOccupancyRecord(baseline, 10.0));
+
+        MonitorRegisters startOcc = mock(MonitorRegisters.class);
+        when(startOcc.getObjectCounter()).thenReturn(2);
+        when(startOcc.isOccupied()).thenReturn(true);
+        org.junit.Assert.assertFalse(handler.checkOccupancyRecord(startOcc, 11.0));
+
+        int[] counts = new int[2];
+        MonitorRegisters sample = mock(MonitorRegisters.class);
+        when(sample.getObjectCounter()).thenReturn(2);
+        when(sample.isOccupied()).thenReturn(true);
+        when(sample.getGammaChannelCount()).thenAnswer(inv -> counts[0]);
+        when(sample.getNeutronChannelCount()).thenAnswer(inv -> counts[1]);
+        for (int i = 0; i < MessageHandler.MAX_OCCUPANCY_BATCH_SIZE + 250; i++) {
+            counts[0] = (i == MessageHandler.MAX_OCCUPANCY_BATCH_SIZE + 100) ? 9_999 : (i % 500);
+            counts[1] = (i == MessageHandler.MAX_OCCUPANCY_BATCH_SIZE + 200) ? 888 : (i % 50);
+            org.junit.Assert.assertFalse(handler.checkOccupancyRecord(sample, 11.0 + i * 0.2));
+        }
+        assertEquals(MessageHandler.MAX_OCCUPANCY_BATCH_SIZE, handler.occupancyGammaBatch.size());
+        assertEquals(MessageHandler.MAX_OCCUPANCY_BATCH_SIZE, handler.occupancyNeutronBatch.size());
+
+        MonitorRegisters endOcc = mock(MonitorRegisters.class);
+        when(endOcc.getObjectCounter()).thenReturn(2);
+        when(endOcc.isOccupied()).thenReturn(false);
+        when(endOcc.getGammaChannelCount()).thenReturn(10);
+        when(endOcc.getNeutronChannelCount()).thenReturn(2);
+        org.junit.Assert.assertTrue(handler.checkOccupancyRecord(endOcc, 5000.0));
+        assertEquals(9_999, handler.maxGamma);
+        assertEquals(888, handler.maxNeutron);
+        assertEquals(0, handler.occupancyGammaBatch.size());
+        assertEquals(0, handler.occupancyNeutronBatch.size());
+
+        // Rollover to a new occupancy count without an unoccupied transition must clear stale samples.
+        MonitorRegisters occ3Start = mock(MonitorRegisters.class);
+        when(occ3Start.getObjectCounter()).thenReturn(3);
+        when(occ3Start.isOccupied()).thenReturn(true);
+        org.junit.Assert.assertFalse(handler.checkOccupancyRecord(occ3Start, 5010.0));
+        MonitorRegisters occ3Sample = mock(MonitorRegisters.class);
+        when(occ3Sample.getObjectCounter()).thenReturn(3);
+        when(occ3Sample.isOccupied()).thenReturn(true);
+        when(occ3Sample.getGammaChannelCount()).thenReturn(7_777);
+        when(occ3Sample.getNeutronChannelCount()).thenReturn(333);
+        org.junit.Assert.assertFalse(handler.checkOccupancyRecord(occ3Sample, 5011.0));
+        assertEquals(1, handler.occupancyGammaBatch.size());
+
+        MonitorRegisters occ4Rollover = mock(MonitorRegisters.class);
+        when(occ4Rollover.getObjectCounter()).thenReturn(4);
+        when(occ4Rollover.isOccupied()).thenReturn(true);
+        org.junit.Assert.assertFalse(handler.checkOccupancyRecord(occ4Rollover, 5012.0));
+        assertEquals(0, handler.occupancyGammaBatch.size());
+        assertEquals(0, handler.occupancyNeutronBatch.size());
+    }
+
     private static MonitorRegisters registers() {
         MonitorRegisters registers = mock(MonitorRegisters.class);
         when(registers.getTimeElapsed()).thenReturn(1);

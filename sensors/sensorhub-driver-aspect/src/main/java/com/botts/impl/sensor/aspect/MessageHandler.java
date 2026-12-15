@@ -28,6 +28,7 @@ public class MessageHandler {
     private final AspectSensor parentSensor;
     private static final Logger log = LoggerFactory.getLogger(MessageHandler.class);
     private static final long STOP_TIMEOUT_MILLIS = 2_000L;
+    static final int MAX_OCCUPANCY_BATCH_SIZE = 20_000;
     private final AtomicBoolean stopRequested = new AtomicBoolean();
     Thread thread;
 
@@ -275,6 +276,8 @@ public class MessageHandler {
             occupancyCount = monitorRegisters.getObjectCounter();
             gammaAlarm = false;
             neutronAlarm = false;
+            occupancyGammaBatch.clear();
+            occupancyNeutronBatch.clear();
             return false;
         }
 
@@ -294,8 +297,8 @@ public class MessageHandler {
             neutronAlarm = true;
         }
 
-        occupancyGammaBatch.addLast(monitorRegisters.getGammaChannelCount());
-        occupancyNeutronBatch.addLast(monitorRegisters.getNeutronChannelCount());
+        appendCapped(occupancyGammaBatch, monitorRegisters.getGammaChannelCount());
+        appendCapped(occupancyNeutronBatch, monitorRegisters.getNeutronChannelCount());
 
         // If the sensor is still occupied, wait for it to become unoccupied
         if (monitorRegisters.isOccupied()) {
@@ -304,7 +307,7 @@ public class MessageHandler {
 
         // If the sensor is now unoccupied, set the end time
         endTime = timestamp;
-        System.out.println("occupancy ended");
+        log.debug("Aspect occupancy {} ended", occupancyCount);
 
 
         maxGamma = calcMax(occupancyGammaBatch);
@@ -315,18 +318,30 @@ public class MessageHandler {
         return true;
     }
 
+    private static void appendCapped(LinkedList<Integer> batch, int value) {
+        if (batch.size() < MAX_OCCUPANCY_BATCH_SIZE) {
+            batch.addLast(value);
+        } else {
+            Integer tail = batch.peekLast();
+            if (tail == null || value > tail) {
+                if (tail != null) {
+                    batch.removeLast();
+                }
+                batch.addLast(value);
+            }
+        }
+    }
+
     public int calcMax(LinkedList<Integer> occBatch){
         if (occBatch == null || occBatch.isEmpty()) {
             return 0;
         }
-        int temp = 0;
-        int position = 0;
-        for(int i = 0; i < occBatch.size(); i++){
-            if(occBatch.get(i) > temp){
-                temp = occBatch.get(i);
-                position = i;
+        int max = 0;
+        for (Integer sample : occBatch) {
+            if (sample != null && sample > max) {
+                max = sample;
             }
         }
-        return occBatch.get(position);
+        return max;
     }
 }

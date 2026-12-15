@@ -73,8 +73,15 @@ public class BucketSecurity extends ModuleSecurity {
         if (user == null || user.getRoles() == null) {
             return false;
         }
+        String userId = user.getId();
+        if (userId != null && userId.trim().toLowerCase(java.util.Locale.ROOT).startsWith("svc-fed-")) {
+            return false;
+        }
         for (String role : user.getRoles()) {
-            if (role != null && ("admin".equalsIgnoreCase(role.trim()) || "*".equals(role.trim()))) {
+            if (role != null && ("admin".equalsIgnoreCase(role.trim())
+                    || "role_admin".equalsIgnoreCase(role.trim())
+                    || "administrator".equalsIgnoreCase(role.trim())
+                    || "*".equals(role.trim()))) {
                 return true;
             }
         }

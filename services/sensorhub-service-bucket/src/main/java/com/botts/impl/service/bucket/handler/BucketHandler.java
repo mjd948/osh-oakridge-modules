@@ -36,7 +36,8 @@ public class BucketHandler implements IResourceHandler {
             "spreadsheets",
             "adjudication",
             "reports",
-            "dailyfiles"
+            "dailyfiles",
+            "mobile"
     );
 
     public static final Set<String> HIGH_CARDINALITY_INTERNAL_BUCKETS = Set.of(
@@ -69,6 +70,9 @@ public class BucketHandler implements IResourceHandler {
             var bucketName = ctx.getBucketName();
             checkBucketPermission(sec, bucketName, sec.api_get,
                     ctx.hasObjectKey() ? perms -> perms.get : perms -> perms.list);
+            if ("spreadsheets".equalsIgnoreCase(bucketName)) {
+                sec.requireAdmin("accessing spreadsheets bucket");
+            }
             if (ctx.hasObjectKey()) {
                 var objectHandler = service.getObjectHandler(bucketName, ctx.getObjectKey(), ctx.getRequest());
                 objectHandler.doGet(ctx);
@@ -259,6 +263,9 @@ public class BucketHandler implements IResourceHandler {
 
         if (ctx.hasBucketName()) {
             checkBucketPermission(sec, bucketName, sec.api_create, perms -> perms.create);
+            if ("spreadsheets".equalsIgnoreCase(bucketName) || "sitemap".equalsIgnoreCase(bucketName)) {
+                sec.requireAdmin("uploading to " + bucketName + " bucket");
+            }
             // Use overloaded method that considers request parameters for handler selection
             var objectHandler = service.getObjectHandler(bucketName, ctx.getObjectKey(), ctx.getRequest());
             objectHandler.doPost(ctx);
@@ -298,6 +305,9 @@ public class BucketHandler implements IResourceHandler {
             }
         } else {
             checkBucketPermission(sec, bucketName, sec.api_put, perms -> perms.put);
+            if ("spreadsheets".equalsIgnoreCase(bucketName) || "sitemap".equalsIgnoreCase(bucketName)) {
+                sec.requireAdmin("writing to " + bucketName + " bucket");
+            }
             var objectHandler = service.getObjectHandler(bucketName, ctx.getObjectKey(), ctx.getRequest());
             objectHandler.doPut(ctx);
         }
@@ -352,6 +362,9 @@ public class BucketHandler implements IResourceHandler {
                 throw ServiceErrors.internalError(IBucketStore.FAILED_DELETE_BUCKET + bucketName);
             }
         } else {
+            if ("spreadsheets".equalsIgnoreCase(bucketName) || "sitemap".equalsIgnoreCase(bucketName)) {
+                sec.requireAdmin("deleting from " + bucketName + " bucket");
+            }
             var objectHandler = service.getObjectHandler(bucketName, ctx.getObjectKey(), ctx.getRequest());
             objectHandler.doDelete(ctx);
         }

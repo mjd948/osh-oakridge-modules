@@ -85,6 +85,12 @@ public class ServiceErrors
     {
         return new InvalidRequestException(ErrorCode.FORBIDDEN, ACCESS_DENIED + ": " + id);
     }
+
+
+    public static InvalidRequestException payloadTooLarge(String msg)
+    {
+        return new InvalidRequestException(ErrorCode.PAYLOAD_TOO_LARGE, msg);
+    }
     
     
     public static InvalidRequestException internalError(String msg) 

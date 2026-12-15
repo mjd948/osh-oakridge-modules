@@ -1,4 +1,4 @@
-# OSCAR 4.5.0 (Gelato) administrator and operator manual
+# OSCAR 4.5.5 (Gelato) administrator and operator manual
 
 This manual covers the complete first-use and operations workflow including certificate trust, sign-in, site-diagram georeferencing, lane import/manual creation, alarm adjudication and evidence, event review, national statistics, reports, and node federation.
 
@@ -39,7 +39,7 @@ The screenshots show the English interface. OSCAR supplies localized versions of
 
 You need:
 
-- an installed and running OSCAR 4.5.0 deployment;
+- an installed and running OSCAR 4.5.5 deployment;
 - the OSCAR URL, normally `https://oscar.local/` unless deployment selected another hostname;
 - an administrator account for `/admin/`;
 - the approved site image and the latitude/longitude of its lower-left and upper-right corners;
@@ -72,7 +72,7 @@ For new production sites, **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu S
 | **Daily File & Record Codes (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | The per-lane daily CSV log of raw RPM messages recorded synchronously in OSCAR's crash-recoverable daily journal (streaming live without duplicating rows into PostgreSQL or Parquet) and served seamlessly across both today's active journal and completed-day CSVs. Key codes: `GB`/`NB` = gamma/neutron background, `GS` = occupancy start, `GC`/`NC` = gamma/neutron count profile, `GA`/`NA`/`NS` = gamma/neutron alarm, `GX` = occupancy end, `TT`/`TC` = tamper fault/clear, and `SG1`–`SG3`/`SN1`–`SN2` = daily gamma/neutron hardware setup parameters (applied automatically to the Rapiscan driver). |
 | **Event UUID** | Globally unique identifier (`UUID`) assigned to each occupancy event so operators can search, export QR summaries, and trace the exact event across reports and federated nodes. |
 | **Operational View** | A named filter selectable from the top-bar **Scoped View** dropdown (or via `?view=<key>` / `/view/<key>` URLs) that scopes a workstation's Dashboard, Events, Status of Health, Map, and Report Generator to a specific group of lanes while honoring each user's assigned view permissions. |
-| **Parquet Cold Tier (`PARQUET_PRIMARY`)** | OSCAR 4.5.0's sole storage mode on PostgreSQL and PostGIS. PostgreSQL holds a 30-minute active staging window before background archival automatically exports completed partitions into compressed Apache Parquet archives—separating write-once high-rate telemetry from compacted, searchable event archives—while daily files stream live to the journal without triple-storage. |
+| **Parquet Cold Tier (`PARQUET_PRIMARY`)** | OSCAR 4.5.5's sole storage mode on PostgreSQL and PostGIS. PostgreSQL holds a 30-minute active staging window before background archival automatically exports completed partitions into compressed Apache Parquet archives—separating write-once high-rate telemetry from compacted, searchable event archives—while daily files stream live to the journal without triple-storage. |
 | **Retained 5-Frame Media** | For every alarm occupancy, OSCAR extracts 5 evenly spaced JPEG snapshots (`frame-01.jpg` to `frame-05.jpg`). After 30 days, secondary frames (`01`, `02`, `04`, `05`) are pruned while the midpoint keyframe (`frame-03.jpg`) is preserved. |
 | **Container & License Plate OCR (`Vehicle OCR`)** | Optional per-lane background OCR (disabled by default) that asynchronously reads ISO 6346 shipping container codes (with check-digit verification) and license plates as server CPU and memory allow. It saves date-organized JPEG evidence crops alongside `frame-03.jpg` (365-day default retention) and auto-fills **Vehicle ID** for verified containers or high-confidence (`>= 85%`) plates; when **Alarms Only** is cleared, non-alarm clips are scanned and discarded immediately. |
 | **Cargo NII (`WCO UFF 2.0` & `3.0.0`)** | Optional integration (disabled by default) for commercial cargo X-ray inspection archives (`.uff`). Operators can upload local `.uff` files in **Secondary Inspection** at any time, or administrators can connect a read-only network share for asynchronous newest-first sharded indexing, 16-bit radiograph viewing, and exact or 1-character fuzzy container/plate correlation. |
@@ -85,7 +85,7 @@ For new production sites, **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu S
 | **RPM Lights & Sound (`WebRelay-Quad`)** | Optional per-lane network relay integration (disabled by default) for ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) pillar and ancillary dry-contact units. Supports **Automatic (`AUTO`)** alarm gatekeeping (suppressing physical lights and sound on `Code 9999: EML Non-Threat` and optionally `Code 9998`, pulsing gamma/neutron indicators on actionable alarms, and failing safe when stopped), **Pass-Through (`PASS_THROUGH`)**, **Muted (`MUTED`)**, and live manual administrator controls. |
 | **Side-by-Side CAS RPM Edge Proxy (`oscar-rpm-proxy`)** | Optional isolated container service (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) for portals running OSCAR alongside an existing Central Alarm Station (CAS). It fans out `1–50` Rapiscan RPM TCP feeds at `< 1 ms` latency via Port-Mapped (`11601..11650`) or Transparent Virtual-IP `:1600` mode, replays cached setup frames, keeps CAS connected across OSCAR restarts/upgrades, and propagates physical RPM disconnects in `<= 4.0 s`. |
 | **Custom Dashboards (`/dashboards`)** | Opt-in multi-widget workspace in the left navigation drawer that leaves all standard OSCAR pages unchanged. Offers starter templates (**Multi-Lane Wallboard**, **Alarm & Map Overview**, **Statistics Overview**, **Dashboard**, and **Blank dashboard**), per-operator/view isolation, validated JSON import/export (`<= 512 KiB`), global audible alarm monitoring, and 50-lane performance guardrails (`<= 4` live video widgets, `<= 6` live charts, and `>= 60 s` automatic statistics refresh). |
-| **Mobile Detector System** | Dedicated SensorHub Admin module for wearable **RS-350** backpacks (1,024-channel spectra + `WebID`) and handheld **Kromek D5** walkers (4,096-channel spectra), keeping mobile units cleanly separated from fixed vehicle portals. It records GPS patrol trails and alarm hotspots on **Map (`/map`)**, maintains indoor/no-GPS online heartbeats on **Status of Health (`/health`)**, and renders live spectra on **Lane View (`/lane-view`)**. |
+| **Mobile Detector System** | Dedicated Admin Console (`/admin/`) module for wearable **RS-350** backpacks (1,024-channel spectra + `WebID`) and handheld **Kromek D5** walkers (4,096-channel spectra), keeping mobile units cleanly separated from fixed vehicle portals. It records GPS patrol trails and alarm hotspots on **Map (`/map`)**, maintains indoor/no-GPS online heartbeats on **Status of Health (`/health`)**, and renders live spectra on **Lane View (`/lane-view`)**. |
 | **UPS & Controlled Graceful Shutdown** | Optional native host power-protection monitoring (`oscar.sh ups` on Linux; `oscar.bat ups` on Windows 11), hidden when unconfigured. When enabled, **Status of Health (`/health`)** shows live battery charge, runtime, and load, every OSCAR Viewer page displays a top-bar **UPS Power Alert** banner on utility power loss or fault, and reaching low-battery thresholds triggers an ordered, database-safe graceful shutdown (draining OSCAR and flushing PostgreSQL before powering off). |
 | **Long-Term Status of Health (Predictive Subsystem Health)** | Bounded `O(1)` hourly health rollup and multi-month trend engine tracking portal detectors, cameras, OCR, mobile units, site networking, host storage/thermals, UPS power, and controllers in compressed monthly shards (`<stateDir>/subsystem-health/`) with zero SQL indexes and zero DuckDB queries on UI requests. |
 | **Maintenance Indicator (`DTC`)** | A diagnostic trouble code (`DIAG-...`) raised at `ADVISORY`, `MAINTENANCE`, or `CRITICAL` severity when sustained telemetry breaches calibrated rules. Each card lists observed evidence, operator impact, probable causes, field checks, and rule provenance (`Diagnosed by:` / `ruleId@version`), and supports Smart Re-Arming (`Snooze`, `Dismiss at Baseline`, `Resolve`). |
@@ -162,15 +162,42 @@ Open `https://<oscar-host>/admin/` and enter the administrator credentials creat
 
 ### 3.1 Language
 
-Use the language selector (or **Settings**, marked by the **gear icon**) at the top of the administration interface or OSCAR Viewer. On narrow phone screens (`< 900 px`), the OSCAR Viewer top bar renders a compact globe and language-code button (for example, `EN`) that opens the full language menu, while keeping the selector available in the navigation drawer and **Settings**. English, Spanish, French, and Greek are supported. The choice is shared between the two interfaces and takes effect when the destination interface loads or reloads. This README tab automatically opens the matching localized manual, and all 40 bundled offline `1080p` `30 fps` video guides include native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the operator's selected language. After any OSCAR upgrade, open **Help (`?`) → What's New** to review user-impacting control updates and jump directly to updated Help tabs and video guides.
+Use the language selector (or **Settings**, marked by the **gear icon**) at the top of the administration interface or OSCAR Viewer. On narrow phone screens (`< 900 px`), the OSCAR Viewer top bar renders a compact globe and language-code button (for example, `EN`) that opens the full language menu, while keeping the selector available in the navigation drawer and **Settings**. English, Spanish, French, and Greek are supported. The choice is shared between the two interfaces and takes effect when the destination interface loads or reloads. This README tab automatically opens the matching localized manual, and all 44 bundled offline `1080p` `30 fps` video guides include native English (`en`), Spanish (`es`), French (`fr`), and Greek (`el`) subtitle tracks that switch automatically with the operator's selected language. After any OSCAR upgrade, open **Help (`?`) → What's New** to review user-impacting control updates and jump directly to updated Help tabs and video guides.
 
-### 3.2 Saving configuration in the unified Admin Console (`/admin/`)
+### 3.2 Unified Admin Console (`/admin/`), Caution Notices, Danger Zone &amp; Settings Audit Log
 
-OSCAR `4.5.0+` replaces the legacy Vaadin `/sensorhub/admin` interface (which now redirects `302 -> /admin/`) with the native Next.js **Admin Console** (`/admin/`). Every save action persists atomically to `config.json` with a single **Save & Apply** step—there is no longer a separate two-step Apply + global Save header workflow:
+OSCAR `4.5.0+` replaces the legacy Vaadin `/sensorhub/admin` interface (which redirects `302 -> /admin/`) with the native 11-language Next.js **Admin Console** (`/admin/`). Every save persists atomically to `config.json` in one **Save &amp; Apply** step:
 
-- **Lanes & CSV / Mobile Detectors / OSCAR Service / Site Diagram / All Modules:** Each tab edits live module state through RBAC- and CSRF-protected `/sensorhub/oscar/admin/...` endpoints and persists automatically when you click **Save & Apply**.
-- **Secret Masking (`hasSecret`):** Saved camera, WebRelay, and remote passwords are never returned to the browser; leaving a masked secret field blank preserves the existing stored secret.
-- **User & Session Security Lock:** Account and session security modules are locked read-only in `/admin/` and managed exclusively in **Users & Access** (`/users`).
+- **Tabbed Configuration:** Manage **Lanes &amp; CSV**, **OSCAR Service**, **Mobile Detectors** (`RS-350`, `Kromek D5`, and `OSCAR-MIKE Phone`), **Site Diagram**, **All Modules** (with child **Subsystems** accordions and localized **Docs** drawers), **Site Reference**, and **Audit Log** through RBAC- and CSRF-protected `/sensorhub/oscar/admin/...` endpoints.
+- **Secret Masking (`hasSecret`):** Saved camera, WebRelay, and remote passwords are never returned to the browser; leaving a masked secret field blank preserves the stored secret.
+- **User &amp; Session Security Lock:** Account and session security modules are read-only in `/admin/` and managed exclusively in **Users &amp; Access** (`/users`).
+- **Caution Notices, Danger Zone &amp; Server-Locked Infrastructure Fields (`4.5.5+`):** Global service settings, the **All Modules** catalog, CSV imports, **Host Admin** (`/health?tab=infrastructure`), and destructive lane/module/admin-user actions display clear **Caution Notices** and red-bordered **Danger Zone** guardrails. Host filesystem paths and network port bindings on core infrastructure modules (`HttpServerConfig`, `FileServerConfig`, `BucketServiceConfig`, `DailyFileJournalServiceConfig`, `SystemDriverDatabaseConfig`) are locked read-only on the server and badged with a lock icon in `/admin/`.
+- **Bounded Append-Only Settings Audit Log (`/admin?tab=auditLog`):** Every administrative configuration, lane, mobile detector, user/role/token, WebRelay, extension, sandbox, system update, and host-admin change is written to an append-only, redacted local JSONL audit file (`<= 10 MiB` rotated disk budget; secrets and passwords are never recorded). Administrators can filter entries, expand before/after field diffs, export CSV/JSON, and inspect recent audit entries inside downloaded **Support Bundles** (`backend/admin-settings-audit.jsonl`).
+
+![Unified Admin Console Danger Zone, Caution Notices, and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Unified Admin Console Append-Only Settings Audit Log with Redacted Field Diffs](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>Video guide (#44): Admin Caution Notices, Danger Zone, Locked Fields &amp; Settings Audit Log</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 Non-IT Users & Access (`/users`), Offline Passkeys, Persistent Sessions & Bulk QR Enrollment
 
@@ -194,6 +221,7 @@ Open **Users & Access** (`/users`, marked by the **person-and-gear icon**) from 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#19, 24.4s): Manage Users, Bulk QR Invites, Offline Passkeys &amp; Federation Tokens</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +229,7 @@ Open **Users & Access** (`/users`, marked by the **person-and-gear icon**) from 
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 Built-In 4-Level Zero-Secret Site Architecture & Network Reference (`/admin?tab=siteReference`)
@@ -317,6 +346,7 @@ Apply the service configuration before submitting `adjudicationCode: 12`. Lanes 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#04, 12.3s): Configure OSCAR Service Retention &amp; Custom Disposition Codes</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -324,10 +354,12 @@ Apply the service configuration before submitting `adjudicationCode: 12`. Lanes 
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Video guide (#07, 11.8s): Upload External EML VM-250 Plugin &amp; Enable Per-Lane EML</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -335,6 +367,7 @@ Apply the service configuration before submitting `adjudicationCode: 12`. Lanes 
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. Create and upload a georeferenced site diagram
@@ -401,6 +434,7 @@ Uploading another valid image replaces the active diagram reference; it does not
 
 <details class="oscar-video-guide">
   <summary>Video guide (#06, 14.9s): Configure a Lane System &amp; Georeferenced Site Diagram</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -408,6 +442,7 @@ Uploading another valid image replaces the active diagram reference; it does not
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. Import or export lanes with `config.csv`
@@ -435,6 +470,7 @@ An uploaded row is skipped when its `UniqueID` already belongs to a loaded Lane 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#05, 10.6s): Sync Multi-Lane Spreadsheet Configuration (config.csv)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -442,6 +478,7 @@ An uploaded row is skipped when its `UniqueID` already belongs to a loaded Lane 
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 Exact schema
@@ -520,20 +557,20 @@ Portals operating OSCAR alongside an existing Central Alarm Station (CAS) can fa
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` followed by `.\oscar.bat rpm-proxy start`
 
-Upload the generated `oscar-proxied-lanes.csv` into OSCAR (**/admin/ → Lanes & CSV → Upload CSV → Save & Apply**) so OSCAR connects to the local `oscar-rpm-proxy` listeners while the existing CAS remains uninterrupted.
+Upload the generated `oscar-proxied-lanes.csv` into OSCAR (**/admin/ → Lanes & CSV → Import CSV → Confirm & Import**) so OSCAR connects to the local `oscar-rpm-proxy` listeners while the existing CAS remains uninterrupted.
 
 ## 7. Create a Lane System manually
 
 Manual creation is useful for one lane, unusual hardware, or troubleshooting. Bulk sites should normally use the CSV workflow and then review each lane.
 
-### 7.1 Choose the correct add action
+### 7.1 Add, configure, or retire a lane in `/admin/`
 
-In the unified **Admin Console** (`/admin/`), open **Lanes & CSV** and click **Add Lane System** (or open **All Modules** → **Add Module** for any registered OpenSensorHub module type):
+In the unified **Admin Console** (`/admin/`), open **Lanes &amp; CSV** and click **Add Lane** (or open **All Modules** → **Add Module** for any registered OpenSensorHub module type):
 
-- **Add Lane System / Add Module** creates a top-level module and persists it atomically to `config.json`.
+- **Add Lane / Add Module** creates a top-level module and persists it atomically to `config.json`.
 - **Start / Stop / Restart** controls each module's live runtime state directly from the row action buttons.
-- **Edit** opens the localized schema-driven configuration dialog (with secret masking and a built-in **Manual / README** drawer).
-- **Delete** removes its configuration. When **Delete Data on Lane Removal** is enabled for a lane, removal also deletes that lane's stored observations, datastreams, and system records.
+- **Edit** opens the localized schema-driven configuration dialog (with secret masking, Caution Notices, Danger Zone, and a built-in **Docs** drawer).
+- **Retire / Delete Lane (`4.5.5+`):** Deleting a lane stops live ingestion and immediately hides the retired lane from the live **Map** (`/map`), **Dashboard** (`/`), and **Status of Health** (`/health`). Unless **Delete Data on Lane Removal** is explicitly enabled, 100% of the retired lane's historical records (occupancies, alarms, N42 spectra, daily files, and reports) remain preserved and searchable in **Event Log** (`/event-log`), **Event Details**, and **Reports** (`/report`).
 
 ![Sensor context menu](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -575,7 +612,7 @@ The available list can change with installed bundles. For ordinary lane setup, s
 | Operational View Keys | Optional list of workstation view keys allowed to display this lane. Add each key separately; use 1–63 lowercase ASCII letters (`a`–`z`), numbers, or hyphens, with no leading or trailing hyphen. Leave empty when the lane should have no scoped-view assignment. |
 | Extended Occupancy Threshold (min) | Duration in minutes (`1`–`1440`, default `1`) before an active occupancy publishes a `Fault - Extended Occupancy` status observation and increments the lane's `Ext-Occ` fault count. When an extended occupancy completes with a gamma-only alarm (no neutron alarm), OSCAR suppresses it from the live Dashboard queue and automatically adjudicates it as **Code 9998: Extended Occupancy Gamma Alarm**. |
 | Vehicle OCR | Optional per-lane container and license-plate recognition (disabled by default, with zero runtime overhead when off). See section 7.5 for per-lane OCR tuning options. |
-| RPM Lights & Sound (`WebRelay-Quad`) | Optional per-lane ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) settings (disabled by default): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, primary/ancillary relay host and timing parameters, live **Lights & Sound** manual controls (**megaphone speaker icon**) in SensorHub Admin and Viewer, and round-trip preservation in `config.csv`. |
+| RPM Lights & Sound (`WebRelay-Quad`) | Optional per-lane ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) settings (disabled by default): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, primary/ancillary relay host and timing parameters, live **Lights & Sound** manual controls (**megaphone speaker icon**) in Admin Console (`/admin/`) and Viewer, and round-trip preservation in `config.csv`. |
 | Delete Data on Lane Removal | Defaults enabled. If selected, removing the lane deletes its database records. Clear it when decommissioning must preserve historical data. |
 | Data Source Info | Optional inherited metadata shown by some builds; use only when the site's SensorML/data-source model requires it. |
 
@@ -583,6 +620,7 @@ The available list can change with installed bundles. For ordinary lane setup, s
 
 <details class="oscar-video-guide">
   <summary>Video guide (#29): Configure &amp; Control Per-Lane Physical RPM Lights &amp; Sound (WebRelay-Quad)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -590,6 +628,7 @@ The available list can change with installed bundles. For ordinary lane setup, s
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 Fixed Location tab
@@ -672,6 +711,7 @@ For driver-specific details, see the [Rapiscan](https://github.com/ORNL/osh-oakr
 
 <details class="oscar-video-guide">
   <summary>Video guide (#17, 32.4s): Configure Vehicle OCR, Compare Multi-Pass Transits &amp; Adjudicate</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -679,6 +719,7 @@ For driver-specific details, see the [Rapiscan](https://github.com/ORNL/osh-oakr
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 Create a Mobile Detector System (`RS-350` Backpack &amp; `Kromek D5` Walkers)
@@ -694,6 +735,7 @@ To monitor a wearable **RS-350** backpack or handheld **Kromek D5** walker witho
 
 <details class="oscar-video-guide">
   <summary>Video guide (#33): Configure &amp; Track Mobile Radiation Detectors (RS-350 Backpack &amp; Kromek D5)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -701,6 +743,39 @@ To monitor a wearable **RS-350** backpack or handheld **Kromek D5** walker witho
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### OSCAR-MIKE Android Phone Detectors (`4.5.5+`) &amp; Dedicated `mobile-ingest` Role
+
+In addition to `RS-350` backpacks and `Kromek D5` walkers, `/admin/` → **Mobile Detectors** → **Add Mobile Detector** supports **OSCAR-MIKE Phone** (`PhoneRPMConfig`):
+
+1. Select **OSCAR-MIKE Phone** — no detector host or port is needed because the phone pushes readings over HTTPS to `/sensorhub/buckets/mobile/<laneKey>`.
+2. In **Users &amp; Access** (`/users`), create a dedicated upload account with the **`OSCAR-MIKE Phone Upload` (`mobile-ingest`)** role (upload-only; cannot sign in to the web UI) and add that username to the phone lane's **Allowed Users** list.
+3. On Mode 3 **Zero-Trust Federation Hub** sites, optionally allow phones to upload through the Hub without joining the WireGuard mesh by running `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on` (strict L7 allowlist limited solely to `/sensorhub/buckets/mobile/<lane>`).
+
+![OSCAR-MIKE Phone Detector Provisioning in /admin and Live Telemetry Popup on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>Video guide (#43): Configure OSCAR-MIKE Phone Detectors, mobile-ingest Role &amp; Hub Ingest</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English" default>
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. Operate the OSCAR Viewer
@@ -747,6 +822,7 @@ Every OSCAR Viewer console page and top-bar/lane control is paired with a distin
 
 <details class="oscar-video-guide">
   <summary>Video guide (#09, 12.9s): Monitor Live 50-Lane Dashboard &amp; Inspect Alarm Rows</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -754,6 +830,7 @@ Every OSCAR Viewer console page and top-bar/lane control is paired with a distin
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 Quick adjudication on the dashboard
@@ -793,6 +870,7 @@ The **Events** page (`/event-log`, marked by the **warning-triangle (`!`) icon**
 
 <details class="oscar-video-guide">
   <summary>Video guide (#12, 27.0s): Filter Event Log by UpSet Categories, Vehicle ID, Adjudication Code &amp; Event UUID</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -800,6 +878,7 @@ The **Events** page (`/event-log`, marked by the **warning-triangle (`!`) icon**
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 Event Details
@@ -825,6 +904,7 @@ Available data depends on detector type, camera health, retention, event age, us
 
 <details class="oscar-video-guide">
   <summary>Video guide (#13, 19.4s): Review Retained 5-Frame Media, Daily File Output &amp; Adjudicate</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -832,6 +912,7 @@ Available data depends on detector type, camera health, retention, event age, us
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 Complete adjudication and evidence workflow
@@ -907,6 +988,7 @@ To receive:
 
 <details class="oscar-video-guide">
   <summary>Video guide (#14, 25.2s): Export Signed Alarm QR &amp; Verify Offline on Air-Gapped Transfer</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -914,6 +996,7 @@ To receive:
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 Monitor Status of Health
@@ -926,7 +1009,7 @@ Open **Status of Health** (`/health`) with the **heart-pulse monitor icon** in t
 - **Last update** is the browser-local time of the latest connection or fault update for that row.
 - **Gateway TLS certificate banner** appears automatically at the top of `/health` (via `GET /sensorhub/oscar/diagnostics/tls-status`) only when the active HTTPS gateway certificate is within `30 days` of expiry (warning), within `7 days` (critical), or expired, prompting administrators to renew it with `sudo bash oscar.sh refresh-tls` (Ubuntu) or `.\oscar.bat refresh-tls` (Windows 11).
 
-Each lane configures a server-side **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` through `1440` minutes, default `1` minute) in SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). When a vehicle occupies a lane for at least that threshold, the lane publishes `Fault - Extended Occupancy` on `occupancyStatus`, activates the **Extended occupancy** indicator, and increments the lane's `Ext-Occ` fault count in National Statistics and Lane Reports until the lane clears. If that extended occupancy completes with a **gamma-only alarm** (`gammaAlarm = true` and `neutronAlarm = false`), OSCAR suppresses it from the live Dashboard queue and automatically adjudicates it as **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`), whereas any extended occupancy with a neutron alarm remains an active alarm requiring operator adjudication. On `/health`, operators can also enter a browser-local value from 1 through 1440 minutes in **Extended occupancy threshold** to immediately re-evaluate elapsed occupancy display in that browser without altering server observations, adjudications, or reports.
+Each lane configures a server-side **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, `1` through `1440` minutes, default `1` minute) in Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). When a vehicle occupies a lane for at least that threshold, the lane publishes `Fault - Extended Occupancy` on `occupancyStatus`, activates the **Extended occupancy** indicator, and increments the lane's `Ext-Occ` fault count in National Statistics and Lane Reports until the lane clears. If that extended occupancy completes with a **gamma-only alarm** (`gammaAlarm = true` and `neutronAlarm = false`), OSCAR suppresses it from the live Dashboard queue and automatically adjudicates it as **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`), whereas any extended occupancy with a neutron alarm remains an active alarm requiring operator adjudication. On `/health`, operators can also enter a browser-local value from 1 through 1440 minutes in **Extended occupancy threshold** to immediately re-evaluate elapsed occupancy display in that browser without altering server observations, adjudications, or reports.
 
 Rapiscan tamper messages report transitions rather than a periodically repeated snapshot. The [DOE/PNNL Rapiscan maintenance guide](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) specifies that the RPM sends `TT` once when a monitored door or power condition enters tamper and `TC` once when the condition clears. By OSCAR policy, every newly established Rapiscan connection publishes a **Clear** tamper baseline before processing device messages. A later `TT` immediately changes it to **Fault**, and a later `TC` restores **Clear**. A missing or unreadable tamper datastream remains **Unknown**.
 
@@ -934,6 +1017,7 @@ After upgrading, confirm that each Lane System publishes `occupancyStatus` and e
 
 <details class="oscar-video-guide">
   <summary>Video guide (#15, 10.2s): Monitor RPM/Camera Status of Health &amp; Georeferenced Site Map</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -941,6 +1025,7 @@ After upgrading, confirm that each Lane System publishes `occupancyStatus` and e
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Predictive Subsystem Health ("Long-Term Status of Health")
@@ -1000,6 +1085,7 @@ For full rule formulas, false-positive suppression guards, tunable `[min, max]` 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#37, 71s): Triage Predictive Subsystem Health, Post-Maintenance Verification &amp; Fleet Matrix</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -1007,6 +1093,7 @@ For full rule formulas, false-positive suppression guards, tunable `[min, max]` 
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Native UPS Monitoring &amp; Active Power-Loss Alerts
@@ -1023,6 +1110,7 @@ When host UPS monitoring is configured, **Status of Health** (`/health`) display
 
 <details class="oscar-video-guide">
   <summary>Video guide (#36): Configure Native UPS Monitoring, Power-Loss Alerts &amp; Controlled Shutdown</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1030,6 +1118,7 @@ When host UPS monitoring is configured, **Status of Health** (`/health`) display
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 Use an operational-view workstation
@@ -1040,6 +1129,7 @@ Operational views separate workstation presentation; they are not an authorizati
 
 <details class="oscar-video-guide">
   <summary>Video guide (#10, 11.4s): Scope Workstation Lanes with Fail-Closed Operational Views</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1047,6 +1137,7 @@ Operational views separate workstation presentation; they are not an authorizati
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 View live lane video
@@ -1063,6 +1154,7 @@ If bounded automatic recovery is exhausted, the panel shows **Live video could n
 
 <details class="oscar-video-guide">
   <summary>Video guide (#11, 12.0s): Inspect Live Lane Camera Stream &amp; Gamma/Neutron Waveforms</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1070,6 +1162,7 @@ If bounded automatic recovery is exhausted, the panel shows **Live video could n
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 Opt-in Custom Widget Dashboards (`/dashboards`)
@@ -1084,6 +1177,7 @@ Select **Custom Dashboards** (`/dashboards`, marked by the **dashboard-customize
 
 <details class="oscar-video-guide">
   <summary>Video guide (#32): Build, Scope &amp; Export Opt-In Custom Widget Dashboards (/dashboards)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1091,6 +1185,7 @@ Select **Custom Dashboards** (`/dashboards`, marked by the **dashboard-customize
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. National statistics
@@ -1114,6 +1209,7 @@ The Viewer caches the preset ranges for quick switching and refetches them after
 
 <details class="oscar-video-guide">
   <summary>Video guide (#38, 44s): Audit Operator Assessment, Bulk Adjudication Guardrails &amp; Oversight Reports</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1121,6 +1217,7 @@ The Viewer caches the preset ranges for quick switching and refetches them after
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Operational Analytics tab on National View showing the 10-year 120-month view with Total Occupancies & Alarm Rate, RPM and Camera Uptime SLAs, and the 2017-01 through 2026-12 Traffic & Alarm-Rate Trend chart](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1129,6 +1226,7 @@ The Viewer caches the preset ranges for quick switching and refetches them after
 
 <details class="oscar-video-guide">
   <summary>Video guide (#39, 51.5s): Analyze Multi-Year Operational Analytics, Uptime SLAs &amp; Cross-Site Fleet Benchmarks</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1136,6 +1234,7 @@ The Viewer caches the preset ranges for quick switching and refetches them after
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. Report generation
@@ -1176,6 +1275,7 @@ Every report request generates a fresh file and overwrites any earlier file with
 
 <details class="oscar-video-guide">
   <summary>Video guide (#16, 19.6s): Analyze National View Statistics &amp; Generate Multi-Format Reports</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1183,6 +1283,7 @@ Every report request generates a fresh file and overwrites any earlier file with
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. Node federation
@@ -1217,6 +1318,7 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#08, 16.9s): Sign In to OSCAR Viewer, Switch Language &amp; Manage Nodes</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1224,6 +1326,7 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 Multi-node vehicle search, consolidated incident reports &amp; centralized user revocation
@@ -1239,6 +1342,7 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
 
 <details class="oscar-video-guide">
   <summary>Video guide (#20, 28.4s): Federate Multi-Site Nodes, Search Vehicles Across Portals &amp; Generate Reports</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1246,10 +1350,12 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Video guide (#21, 24.0s): Onboard Authentik SSO Passkey Users &amp; Revoke Access Across All Layers</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1257,13 +1363,14 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. Data retention and storage behavior
 
-OSCAR 4.5.0 (Gelato) uses a tiered PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2 storage architecture designed for 10-year, 50-lane operation:
+OSCAR 4.5.5 (Gelato) uses a tiered PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2 storage architecture designed for 10-year, 50-lane operation:
 
-- **Tiered PostgreSQL &amp; Parquet storage (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` is OSCAR 4.5.0's sole storage mode (the ephemeral Training Sandbox also runs in `PARQUET_PRIMARY` with cold archival disabled). Operational, evidentiary, and mobile detector outputs land in 30-minute PostgreSQL staging windows and are archived automatically into compressed Apache Parquet V2 files five minutes after each window closes—separating write-once high-rate telemetry from compacted, searchable event archives (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). After exact row and integrity verification, completed staging partitions drop automatically so PostgreSQL stays small. Adjudications and re-adjudications of archived events apply cleanly without rewriting historical Parquet files, and every deletion checks archive ownership, integrity, and active legal holds fail-closed.
+- **Tiered PostgreSQL &amp; Parquet storage (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` is OSCAR 4.5.5's sole storage mode (the ephemeral Training Sandbox also runs in `PARQUET_PRIMARY` with cold archival disabled). Operational, evidentiary, and mobile detector outputs land in 30-minute PostgreSQL staging windows and are archived automatically into compressed Apache Parquet V2 files five minutes after each window closes—separating write-once high-rate telemetry from compacted, searchable event archives (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). After exact row and integrity verification, completed staging partitions drop automatically so PostgreSQL stays small. Adjudications and re-adjudications of archived events apply cleanly without rewriting historical Parquet files, and every deletion checks archive ownership, integrity, and active legal holds fail-closed.
 - **Direct daily-file journal:** Every RPM driver writes raw portal messages synchronously to a crash-recoverable binary journal and publishes each completed calendar day as an immutable CSV plus SHA-256 manifest. Daily files stream live to the journal without triple-storage in PostgreSQL or Parquet, and **Event Details** and **Lane View** serve both today's active journal and completed-day CSVs seamlessly (including midnight-straddling windows). Sealed journal segments are retained for 30 days after verified publication, with an optional backup-confirmation gate (`requireBackupBeforeSealedJournalDeletion`). Database retention must never substitute for this journal.
 - **Retained alarm video &amp; 5-frame media:** Each occupancy recording is bound to its exact lane, camera, timestamp, and recording generation; failed, non-alarm, or partial recordings are removed cleanly rather than attached to another event. Eligible alarm clips convert asynchronously into five verified JPEGs (see Sections 4.3 and 4.4 for timing and pressure defaults), retain the source MP4 for a 24-hour rollback grace period, and prune secondary frames after 30 days while keeping the center keyframe (`frame-03.jpg`). Storage-pressure cleanup removes only complete eligible media sets and never deletes daily files, reports, adjudications, legal holds, or Parquet archives.
 - **Predictive Subsystem Health, Operator &amp; Operational Rollups (`<stateDir>/subsystem-health/`):** Bounded `O(1)` hourly rollups, cached closed-month operational analytics summaries (`operational-analytics-cache.v1.json.gz`), compact monthly operator assessment rollups, service annotations, and indicator acknowledgement state persist as atomic JSON files and compressed monthly NDJSON shards (`YYYY-MM.ndjson.gz`), adding zero growing SQL indexes, zero database schema migrations, and zero DuckDB opens on interactive UI or report requests.
@@ -1274,6 +1381,7 @@ Before changing retention, database selection, storage paths, backup mode, or **
 
 <details class="oscar-video-guide">
   <summary>Video guide (#01, 11.2s): Initialize OSCAR Deployment, Admin Credentials &amp; TLS</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1281,10 +1389,12 @@ Before changing retention, database selection, storage paths, backup mode, or **
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Video guide (#02, 12.8s): Upgrade OSCAR in a Clean Release Directory</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1292,10 +1402,12 @@ Before changing retention, database selection, storage paths, backup mode, or **
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Video guide (#03, 11.4s): Verify Parquet Cold-Tier Archives &amp; Single-Snapshot Backup</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1303,6 +1415,7 @@ Before changing retention, database selection, storage paths, backup mode, or **
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to inspect Continual and Occasional USB NVMe backup drives and trigger safe field eject. Open **Runtime Extensions** (`/extensions`, marked by the **puzzle-piece icon**) to hot-swap OCR packs, offline regional `.pmtiles` basemaps on **Map** (`/map`, **map-pin icon**), Cargo NII shares, and upgrade-safe **Predictive Maintenance** `.json` packs or `.jar`/`.zip` SPI plugins. Administrators can also tune all 20 built-in rules directly in the browser **Visual 20-Rule Threshold Editor** (`/extensions?tab=diagnostics`, persisted in `/var/lib/oscar/extensions/diagnostics/` with 1-click **Reset to Shipped Default**).
@@ -1313,6 +1426,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
 
 <details class="oscar-video-guide">
   <summary>Video guide (#24, 16.7s): Manage Continual &amp; Occasional USB NVMe Backups &amp; Safe Field Eject</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1320,6 +1434,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Pluggable Runtime Extensions &amp; Regional Packs Hub](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1328,6 +1443,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
 
 <details class="oscar-video-guide">
   <summary>Video guide (#25, 20.7s): Swap Pluggable OCR Packs &amp; Air-Gapped Regional .pmtiles Basemaps</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1335,6 +1451,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Visual Predictive Maintenance Rule & Threshold Editor under Runtime Extensions showing all 20 built-in rules, per-rule enable toggles, and bounded min/max parameter inputs](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1343,6 +1460,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
 
 <details class="oscar-video-guide">
   <summary>Video guide (#40, 68.5s): Tune Predictive Maintenance Rules Visually &amp; Run Zero-SSH Host Administration</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1350,12 +1468,14 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Dedicated-admin Windows 11 OSCAR Maintenance Utility GUI showing Multi-Admin S4U Broker delegation with zero shared password, live OSCAR-Linux guest posture and non-sparse VHDX slack summary, the WAITING_FOR_BACKUP banner with Cancel Wait, all eight guided maintenance buttons, and live console output](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>Video guide (#23, 53s): Prepare Windows 11 WSL 2 Hosts, Run GUI Maintenance &amp; Right-Size 100% OCR</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1363,10 +1483,12 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Video guide (#26, 15.6s): Stage Ubuntu 24.04 Off-Site &amp; Cut Over to Air-Gapped Portal Subnets</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1374,6 +1496,7 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Cargo Non-Intrusive Inspection (WCO UFF 2.0 &amp; 3.0) Share &amp; 16-Bit Radiograph Inspection
@@ -1395,6 +1518,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
 
 <details class="oscar-video-guide">
   <summary>Video guide (#27, 24.5s): Connect Cargo UFF SMB Shares, Search by UUID &amp; Inspect 16-Bit Radiographs</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1402,6 +1526,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. Validation checklist
@@ -1418,7 +1543,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
 - [ ] Node ID is unique and stable.
 - [ ] Database ID, Web ID root, statistics interval, and Auto Start match site policy.
 - [ ] Video and pressure-retention settings were reviewed before enabling cleanup.
-- [ ] A fresh OSCAR 4.5.0 database/configuration or an approved in-place 4.x upgrade was used; archive status and integrity verification pass.
+- [ ] A fresh OSCAR 4.5.5 database/configuration or an approved in-place 4.x upgrade was used; archive status and integrity verification pass.
 - [ ] Backup mode is recorded. Disabled mode creates no OSCAR-managed backup; if `single` is enabled, its current snapshot verifies, its external key is escrowed separately, and an isolated restore drill has passed.
 - [ ] A sample lane publishes a journal-backed daily CSV/manifest; retained events show five JPEGs while legacy events still play.
 - [ ] Bucket Storage Service and OSCAR Service Module are started.
@@ -1455,7 +1580,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
 
 ### Guided walkthrough refresher (`:443`) and ephemeral hands-on training sandbox (`:8444`)
 
-- **Read-Only Refresher Mode (`:443`):** Any signed-in user can click **Guided Walkthrough** (**graduation-cap icon** in the top bar, or inside **Help (`?`)**, **circled question-mark (`?`) icon**) on the live console without creating fake alarms or modifying operational data. It provides all **23 role-based labs** in `en`, `es`, `fr`, and `el` (with plain-language key terms, common pitfalls, role guides, and progress bars), all **40 bundled offline `1080p` `30 fps` video guides** with auto-switching subtitles, annotated screenshots, and 1-click **Highlight Icon** buttons to spotlight **Status of Health** or any console tool on screen.
+- **Read-Only Refresher Mode (`:443`):** Any signed-in user can click **Guided Walkthrough** (**graduation-cap icon** in the top bar, or inside **Help (`?`)**, **circled question-mark (`?`) icon**) on the live console without creating fake alarms or modifying operational data. It provides all **23 role-based labs** in `en`, `es`, `fr`, and `el` (with plain-language key terms, common pitfalls, role guides, and progress bars), all **44 bundled offline `1080p` `30 fps` video guides** with auto-switching subtitles, annotated screenshots, and 1-click **Highlight Icon** buttons to spotlight **Status of Health** or any console tool on screen.
 - **Launch the Hands-On Training Sandbox (`oscar-sandbox`, `:8444`):** Practice injecting alarms, uploading sample files, or editing lanes safely before touching live sensors. Launch in 1 click from **Guided Walkthrough** / **Help (`?`)** (when `sudo bash oscar.sh sandbox enable-ui-bridge` is enabled on Ubuntu) or via CLI (any signed-in user can start; early `stop`/`reset` requires **Administrator**):
   - **Ubuntu Server 24.04 / 26.04 LTS:** `sudo bash oscar.sh sandbox start` (stop and wipe with `sudo bash oscar.sh sandbox stop`).
   - **Windows 11 + WSL 2:** `.\oscar.bat sandbox start` (stop and wipe with `.\oscar.bat sandbox stop`).
@@ -1465,10 +1590,11 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
 
 ![Hands-On Training Sandbox Coach and Operator Lab](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![Split-Pane SensorHub Admin and Training Coach](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![Split-Pane Admin Console (`/admin/`) and Training Coach](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>Video guide (#28): Practice Safely in the Ephemeral Hands-On Training Sandbox &amp; Guided Academy (:8444)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1476,6 +1602,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Zero-login GitHub &amp; air-gapped system update and bare-metal Autoinstall USB Creator
@@ -1490,6 +1617,7 @@ Administrators can update OSCAR directly from **OSCAR Viewer -> Users &amp; Acce
 
 <details class="oscar-video-guide">
   <summary>Video guide (#30): Update OSCAR From the GUI Without a GitHub Login (GitHub &amp; Offline .zip)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1497,6 +1625,7 @@ Administrators can update OSCAR directly from **OSCAR Viewer -> Users &amp; Acce
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 For new production deployments, **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu Server 24.04 or 26.04 LTS) is the **preferred and recommended deployment method** (with manual Ubuntu Server Docker installation via `oscar.sh` and Windows 11 + WSL 2 via `oscar.bat` as supported alternatives). Download **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) alongside the Ubuntu Server ISO and `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (no need to unpack the offline bundle first):
@@ -1509,6 +1638,7 @@ For new production deployments, **Ubuntu Server Bare-Metal Autoinstall USB** (Ub
 
 <details class="oscar-video-guide">
   <summary>Video guide (#31): Build an Air-Gapped Ubuntu 24.04 Autoinstall USB Drive (GUI, TUI &amp; CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1516,6 +1646,7 @@ For new production deployments, **Ubuntu Server Bare-Metal Autoinstall USB** (Ub
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. Troubleshooting
@@ -1530,7 +1661,7 @@ For new production deployments, **Ubuntu Server Bare-Metal Autoinstall USB** (Ub
 | OSM tiles show 403/blocked | Do not point production traffic directly at volunteer OSM tiles in violation of tile policy. Use the deployment's approved OSM provider/proxy or select Esri while the tile-service configuration is corrected. |
 | CSV rejected | Compare the exact header/order, camera groups of six with sequential indexes, cell count on every row, numeric fields, and plain unquoted empty cells. Remove commas from values. |
 | CSV says success but a lane is missing | Check for an existing loaded lane with the same UniqueID, a name longer than 12 characters, device-child initialization errors, and whether asynchronous loading has finished. |
-| **Sensors** is empty after restart following CSV upload | The upload created in-memory modules, but the complete configuration was not persisted. Upload again if necessary, wait for every lane and child to appear, select the global **Save**, restart OSCAR, and verify **Sensors** again. If an OSCAR 4.5.0 node still loses the lanes, check OSCAR logs and verify that `/var/lib/oscar/config.json` is owner-writable. |
+| **Sensors** is empty after restart following CSV upload | The upload created in-memory modules, but the complete configuration was not persisted. Upload again if necessary, wait for every lane and child to appear, select the global **Save**, restart OSCAR, and verify **Sensors** again. If an OSCAR 4.5.5 node still loses the lanes, check OSCAR logs and verify that `/var/lib/oscar/config.json` is owner-writable. |
 | Scoped operational view is empty or rejects its key | Confirm the lane's **Operational View Keys** contains the exact lowercase key, apply and globally save the configuration, restart the lane if required, and use `?view=<key>` or `/view/<key>`. A blank assignment never matches a scoped view. |
 | RPM does not start | Verify host reachability, exact TCP port, firewall, Aspect range, and device availability. Review the child driver status/error, not only the parent lane. |
 | Camera does not start | Verify RTSP reachability and credentials, omit `rtsp://` from host, include a needed port once, confirm Axis codec or Custom path, and test the generated endpoint from the OSCAR host. |
@@ -1543,7 +1674,7 @@ For new production deployments, **Ubuntu Server Bare-Metal Autoinstall USB** (Ub
 | Offline fleet benchmark rejects an export with HTTP `422` | The mandatory Privacy Verification Gate blocked an export containing an IP address, hostname, GPS coordinate, media path, or unredacted free text. Regenerate the file using OSCAR's built-in **Fleet Reliability Export** and retry. |
 | A snoozed or dismissed maintenance indicator reappeared, or backfill is still indexing | Smart Re-Arming intentionally reactivates indicators when severity escalates or the fault rate doubles (`>= 2.0x` acknowledged baseline). During multi-year backfill, recent 90-day diagnostics load first while older Parquet months index newest-first in the background; administrators can **Pause**, **Resume**, or **Rebuild Historical Rollups** on `/health`. |
 | A fault or tamper status is Unknown | Confirm its datastream exists and has a readable latest observation. A current Rapiscan driver publishes a Clear tamper baseline whenever it establishes the RPM connection; confirm the child driver reconnected and that the baseline observation is readable. A later hardware `TT` must still change the state to Fault. |
-| Extended occupancy does not appear | Confirm the Lane System publishes `occupancyStatus`, verify the RPM's daily-file/status input reports entry and exit, check the lane's **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 min) in SensorHub Admin and the 1–1440 minute threshold in this browser, and wait until the stable elapsed time exceeds it. |
+| Extended occupancy does not appear | Confirm the Lane System publishes `occupancyStatus`, verify the RPM's daily-file/status input reports entry and exit, check the lane's **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 min) in Admin Console (`/admin/`) and the 1–1440 minute threshold in this browser, and wait until the stable elapsed time exceeds it. |
 | Bulk adjudication partly fails | Keep the failed rows selected, review lane/node connectivity and the adjudication control stream, then use **Retry failed**. Successful rows are not resubmitted. |
 | Adjudication fails | Confirm a code was selected, the lane/node is reachable, the adjudication control stream exists, and any evidence upload completed. Do not repeatedly submit until the original result is known. |
 | WebID controls have no DRF/results | Verify internet access to the configured Sandia Full Spectrum service, select a DRF and foreground/background type, and inspect the returned warning/error columns. Manual adjudication remains the operator's responsibility. |
@@ -1563,6 +1694,7 @@ When collecting support data, export a redacted troubleshooting support bundle (
 
 <details class="oscar-video-guide">
   <summary>Video guide (#18, 10.9s): Use Operator Quick Guide (?) &amp; Export Redacted Support Bundle</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1570,6 +1702,7 @@ When collecting support data, export a redacted troubleshooting support bundle (
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. Related documentation
@@ -1598,4 +1731,4 @@ When collecting support data, export a redacted troubleshooting support bundle (
 
 ---
 
-Document baseline: OSCAR 4.5.0 (Gelato) source behavior, reviewed 2026-12-09. If a later release changes fields or workflows, update the English canonical manual and all three translations together.
+Document baseline: OSCAR 4.5.5 (Gelato) source behavior, reviewed 2026-12-09. If a later release changes fields or workflows, update the English canonical manual and all three translations together.

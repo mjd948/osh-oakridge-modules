@@ -67,6 +67,9 @@ public class GammaOutput extends AbstractSensorOutput<RapiscanSensor> {
     }
 
     public void onNewMessage(String[] csvString, long timeStamp, String alarmState, int[] foregroundCountsPerSecond) {
+        if (csvString == null || csvString.length < 5) {
+            return;
+        }
         DataBlock dataBlock;
 
         if (latestRecord == null) {
@@ -78,32 +81,35 @@ public class GammaOutput extends AbstractSensorOutput<RapiscanSensor> {
         dataBlock.setTimeStamp(0, Instant.ofEpochMilli(timeStamp));
         dataBlock.setStringValue(1, alarmState);
 
+        int c1 = Integer.parseInt(csvString[1].trim());
+        int c2 = Integer.parseInt(csvString[2].trim());
+        int c3 = Integer.parseInt(csvString[3].trim());
+        int c4 = Integer.parseInt(csvString[4].trim());
+
         String mainChar = csvString[0];
         if(Objects.equals(mainChar, "GA") || Objects.equals(mainChar, "GS")) {
-            if(foregroundCountsPerSecond != null) {
-                dataBlock.setIntValue(2, foregroundCountsPerSecond[0]
-                + foregroundCountsPerSecond[1]
-                + foregroundCountsPerSecond[2]
-                + foregroundCountsPerSecond[3]);
+            if(foregroundCountsPerSecond != null && foregroundCountsPerSecond.length >= 4) {
+                long fgSum = (long) Math.max(0, foregroundCountsPerSecond[0])
+                        + Math.max(0, foregroundCountsPerSecond[1])
+                        + Math.max(0, foregroundCountsPerSecond[2])
+                        + Math.max(0, foregroundCountsPerSecond[3]);
+                dataBlock.setIntValue(2, (int) Math.min(fgSum, Integer.MAX_VALUE));
                 dataBlock.setIntValue(3, foregroundCountsPerSecond[0]);
                 dataBlock.setIntValue(4, foregroundCountsPerSecond[1]);
                 dataBlock.setIntValue(5, foregroundCountsPerSecond[2]);
                 dataBlock.setIntValue(6, foregroundCountsPerSecond[3]);
             }
-            dataBlock.setIntValue(7, Integer.parseInt(csvString[1]));
-            dataBlock.setIntValue(8, Integer.parseInt(csvString[2]));
-            dataBlock.setIntValue(9, Integer.parseInt(csvString[3]));
-            dataBlock.setIntValue(10, Integer.parseInt(csvString[4]));
+            dataBlock.setIntValue(7, c1);
+            dataBlock.setIntValue(8, c2);
+            dataBlock.setIntValue(9, c3);
+            dataBlock.setIntValue(10, c4);
         } else {
-            dataBlock.setIntValue(2,
-                    Integer.parseInt(csvString[1])
-                            + Integer.parseInt(csvString[2])
-                            + Integer.parseInt(csvString[3])
-                            + Integer.parseInt(csvString[4]));
-            dataBlock.setIntValue(3, Integer.parseInt(csvString[1]));
-            dataBlock.setIntValue(4, Integer.parseInt(csvString[2]));
-            dataBlock.setIntValue(5, Integer.parseInt(csvString[3]));
-            dataBlock.setIntValue(6, Integer.parseInt(csvString[4]));
+            long gross = (long) Math.max(0, c1) + Math.max(0, c2) + Math.max(0, c3) + Math.max(0, c4);
+            dataBlock.setIntValue(2, (int) Math.min(gross, Integer.MAX_VALUE));
+            dataBlock.setIntValue(3, c1);
+            dataBlock.setIntValue(4, c2);
+            dataBlock.setIntValue(5, c3);
+            dataBlock.setIntValue(6, c4);
         }
 
         eventHandler.publish(new DataEvent(timeStamp, GammaOutput.this, dataBlock));

@@ -1,4 +1,4 @@
-# دليل المسؤول والمشغّل لنظام OSCAR 4.5.0 (Gelato)
+# دليل المسؤول والمشغّل لنظام OSCAR 4.5.5 (Gelato)
 
 يغطي هذا الدليل سير العمل الكامل للاستخدام الأول والتشغيل اليومي، بما في ذلك الوثوق بالشهادة الرقمية، وتسجيل الدخول، والمرجعية الجغرافية لمخطط الموقع، واستيراد المسارات أو إنشائها يدوياً، والبتّ في الإنذارات وإدارة الأدلة، ومراجعة الأحداث، والإحصاءات الوطنية، وإنشاء التقارير، واتحاد العقد.
 
@@ -39,7 +39,7 @@
 
 ستحتاج إلى ما يلي:
 
-- نشر مثبّت وقيد التشغيل من OSCAR 4.5.0؛
+- نشر مثبّت وقيد التشغيل من OSCAR 4.5.5؛
 - عنوان URL لنظام OSCAR، ويكون عادةً `https://oscar.local/` ما لم يُحدَّد اسم مضيف آخر أثناء النشر؛
 - حساب مسؤول للوصول إلى `/admin/`؛
 - صورة الموقع المعتمدة وإحداثيات خط العرض وخط الطول لزاويتيها السفلية اليسرى والعلوية اليمنى؛
@@ -72,7 +72,7 @@
 | **الملف اليومي ورموز السجلات (`GB`، `GS`، `GA`، `NS`، `GX`، `SG1`–`SG3`، `SN1`–`SN2`)** | سجل CSV اليومي لكل مسار لرسائل `RPM` الخام، يُكتب بشكل متزامن في يومية OSCAR اليومية القابلة للاسترداد بعد الأعطال (مع البث المباشر دون تكرار الصفوف في PostgreSQL أو Parquet) ويُقدَّم بسلاسة عبر يومية اليوم النشطة وملفات CSV للأيام المكتملة. الرموز الرئيسية: `GB`/`NB` = خلفية غاما/نيوترون، `GS` = بدء الإشغال، `GC`/`NC` = منحنى عدّ غاما/نيوترون، `GA`/`NA`/`NS` = إنذار غاما/نيوترون، `GX` = انتهاء الإشغال، `TT`/`TC` = حدوث/زوال عطل التلاعب، و`SG1`–`SG3`/`SN1`–`SN2` = معاملات ضبط العتاد اليومية لغاما/نيوترون (تُطبّق تلقائياً على مشغّل `Rapiscan`). |
 | **المعرّف الفريد للحدث (`Event UUID`)** | معرّف فريد عالمياً (`UUID`) يُخصّص لكل حدث إشغال لتمكين المشغّلين من البحث عنه، وتصدير ملخصات QR، وتتبّع الحدث بدقة عبر التقارير والعقد الاتحادية. |
 | **العرض التشغيلي (`Operational View`)** | مرشّح مُسمّى يُختار من القائمة المنسدلة **العرض المحدد النطاق (`Scoped View`)** في الشريط العلوي (أو عبر عناوين `?view=<key>` / `/view/<key>`) لحصر نطاق لوحة المعلومات، والأحداث، وحالة سلامة النظام، والخريطة، ومولّد التقارير لمحطة عمل معينة ضمن مجموعة محددة من المسارات مع احترام صلاحيات العرض المعيّنة لكل مستخدم. |
-| **الطبقة الباردة Parquet (`PARQUET_PRIMARY`)** | وضع التخزين الوحيد في OSCAR 4.5.0 فوق PostgreSQL وPostGIS. يحتفظ PostgreSQL بنافذة تجهيز مرحلي نشطة مدتها 30 دقيقة قبل أن تقوم الأرشفة في الخلفية تلقائياً بتصدير الأقسام المكتملة إلى أرشيفات Apache Parquet مضغوطة — مما يفصل بيانات القياس عن بُعد عالية المعدل التي تُكتب مرة واحدة عن أرشيفات الأحداث المضغوطة القابلة للبحث — بينما تتدفق الملفات اليومية مباشرةً إلى اليومية دون تخزين ثلاثي. |
+| **الطبقة الباردة Parquet (`PARQUET_PRIMARY`)** | وضع التخزين الوحيد في OSCAR 4.5.5 فوق PostgreSQL وPostGIS. يحتفظ PostgreSQL بنافذة تجهيز مرحلي نشطة مدتها 30 دقيقة قبل أن تقوم الأرشفة في الخلفية تلقائياً بتصدير الأقسام المكتملة إلى أرشيفات Apache Parquet مضغوطة — مما يفصل بيانات القياس عن بُعد عالية المعدل التي تُكتب مرة واحدة عن أرشيفات الأحداث المضغوطة القابلة للبحث — بينما تتدفق الملفات اليومية مباشرةً إلى اليومية دون تخزين ثلاثي. |
 | **وسائط الإطارات الخمسة المحتفظ بها (`Retained 5-Frame Media`)** | لكل إشغال يتضمن إنذاراً، يستخرج OSCAR خمس لقطات JPEG متباعدة بانتظام (`frame-01.jpg` إلى `frame-05.jpg`). وبعد 30 يوماً تُزال الإطارات الثانوية (`01` و`02` و`04` و`05`) مع الاحتفاظ بالإطار المفتاحي الأوسط (`frame-03.jpg`). |
 | **التعرف الضوئي على الحاويات واللوحات (`Vehicle OCR`)** | ميزة اختيارية للتعرف الضوئي في الخلفية على مستوى كل مسار (معطّلة افتراضياً) تقرأ بشكل غير متزامن رموز حاويات الشحن وفق معيار ISO 6346 (مع التحقق من خانة التدقيق) ولوحات المركبات بما تسمح به موارد المعالج والذاكرة في الخادم. وتحفظ قصاصات أدلة JPEG منظّمة حسب التاريخ بجانب `frame-03.jpg` (فترة احتفاظ افتراضية 365 يوماً) وتملأ حقل **معرّف المركبة (`Vehicle ID`)** تلقائياً للحاويات المُتحقّق منها أو اللوحات عالية الثقة (`>= 85%`)؛ وعند إلغاء تحديد **الإنذارات فقط (`Alarms Only`)**، تُفحص مقاطع غير الإنذار وتُحذف فوراً. |
 | **فحص البضائع غير المتلف (`WCO UFF 2.0` و`3.0.0`)** | تكامل اختياري (معطّل افتراضياً) لأرشيفات فحص البضائع بالأشعة السينية التجارية (`.uff`). يمكن للمشغّلين رفع ملفات `.uff` محلية في **التفتيش الثانوي** في أي وقت، أو يمكن للمسؤولين ربط مجلد شبكة للقراءة فقط لفهرسة مقسّمة غير متزامنة بدءاً من الأحدث، وعرض صور الأشعة السينية بعمق 16 بت، والربط الدقيق أو التقريبي بفارق حرف واحد مع أرقام الحاويات واللوحات. |
@@ -164,13 +164,34 @@
 
 استخدم محدد اللغة (أو **الإعدادات (`Settings`)** المشار إليها بـ**أيقونة الترس**) في أعلى واجهة الإدارة أو عارض OSCAR. وعلى شاشات الهواتف الضيقة (`< 900 px`)، يعرض الشريط العلوي لعارض OSCAR زراً مدمجاً بأيقونة الكرة الأرضية ورمز اللغة (مثل `AR`) يفتح قائمة اللغات الكاملة، مع بقاء المحدد متاحاً في درج التنقّل و**الإعدادات**. يدعم النظام اللغات الإنجليزية والإسبانية والفرنسية واليونانية (إلى جانب الترجمات المضافة للواجهة والدليل). وتكون اللغة المختارة مشتركة بين الواجهتين وتدخل حيّز التنفيذ عند تحميل الواجهة المستهدفة أو إعادة تحميلها. ويفتح تبويب README هذا الدليل المترجم المطابق تلقائياً، كما تتضمن جميع أدلة الفيديو المدمجة الـ 40 التي تعمل دون إنترنت بدقة `1080p` ومعدل `30 fps` مسارات ترجمة أصلية بالإنجليزية (`en`) والإسبانية (`es`) والفرنسية (`fr`) واليونانية (`el`) تتبدّل تلقائياً مع لغة المشغّل المختارة. بعد أي ترقية لنظام OSCAR، افتح **المساعدة (`?`) ← ما الجديد (`What's New`)** لمراجعة تحديثات عناصر التحكم المؤثرة على المستخدم والانتقال مباشرةً إلى تبويبات المساعدة وأدلة الفيديو المحدّثة.
 
-### 3.2 ثلاثة إجراءات يسهل الخلط بينها
+### 3.2 وحدة الإدارة الموحّدة (`/admin/`) وتنبيهات الحذر ومنطقة الخطر وسجل التدقيق
 
-- **رفع (`Upload`)** يُرسل الملف المحدد فوراً إلى OSCAR، وبالنسبة لملفات CSV فإنه يُنشئ المسارات الجديدة في سجل الوحدات النشط بالذاكرة. لكنه لا يكتب تهيئة الوحدات الدائمة على القرص.
-- **تطبيق التغييرات (`Apply Changes`)** يعتمد نموذج الوحدة المعروض حالياً ويحدّث التهيئة التشغيلية لتلك الوحدة.
-- **حفظ (`Save`)** في شريط رأس واجهة الإدارة يفتح مربع حوار تأكيد. اختر **نعم (`Yes`)** وانتظر ظهور رسالة **تم حفظ تهيئة SensorHub (`SensorHub Configuration Saved`)**؛ عندئذٍ فقط تكون تهيئة الوحدات الكاملة قد كُتبت على القرص لتصمد بعد إعادة التشغيل.
+يستبدل OSCAR `4.5.0+` واجهة Vaadin القديمة `/sensorhub/admin` (`302 -> /admin/`) بوحدة **الإدارة الموحّدة** (`/admin/`) بـ 11 لغة. يحفظ زر **حفظ وتطبيق (`Save & Apply`)** التغييرات ذرياً في `config.json` بخطوة واحدة، مع إخفاء كلمات المرور (`hasSecret`) وتنبيهات الحذر ومنطقة الخطر وحقول البنية التحتية المقفلة على الخادم وسجل تدقيق الإعدادات (`/admin?tab=auditLog`، `<= 10 MiB` بدون أسرار، قابل للتصدير CSV/JSON ومضمّن في حزمة الدعم).
 
-بعد أي إعداد ناجح، استخدم **تطبيق التغييرات (`Apply Changes`)** حيثما توفّر، ثم اختر **حفظ (`Save`)**. إن رسالة نجاح الرفع تُثبت قبول الملف فقط، ولا تُثبت بحد ذاتها أن كل جهاز قادر على الاتصال أو أن جميع التغييرات قد حُفظت بشكل دائم.
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>دليل الفيديو (#44): تنبيهات الحذر ومنطقة الخطر والحقول المقفلة وسجل تدقيق الإعدادات</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية" default>
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 إدارة المستخدمين والوصول دون الحاجة لفريق تقنية المعلومات (`/users`)، ومفاتيح المرور (`Passkey`) دون اتصال، والجلسات المستمرة، والتسجيل الجماعي عبر QR
 
@@ -194,6 +215,7 @@
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#19، 24.4 ثانية): إدارة المستخدمين، ودعوات QR الجماعية، ومفاتيح المرور Passkey دون اتصال، ورموز الاتحاد</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 مرجع بنية الموقع والشبكة المدمج خالي الأسرار من 4 مستويات (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@
 
 ## 4. تهيئة وحدة خدمة OSCAR
 
-في قائمة التنقل الجانبية، افتح **الخدمات (`Services`) > وحدة خدمة OSCAR (`OSCAR Service Module`)**.
+افتح **`/admin/`** واختر تبويب **خدمة OSCAR (`OSCAR Service`)**.
 
 ![التهيئة العامة لوحدة خدمة OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -282,7 +305,7 @@
 
 يزيل التنظيف عند ضغط التخزين الكائنات المؤهلة من حاوية `videos` فقط بترتيب النشر دون مسح شجرة المجلدات بالكامل. وإلى جانب تنظيف الوسائط، يحمي أرشيف Parquet البارد المساحة الحرة على القرص تلقائياً عند بلوغ استخدام قرص الأرشيف `85%` (بهدف `80%`)؛ حيث يسترد أرشيفات القياسات الخام الأقدم من `365` يوماً (أو `30` يوماً عند الاستخدام الحرج `>= 92%`) مع حماية **100% من الأحداث وسجلات البتّ وتجميدات الاحتفاظ القانوني وتصديرات CSV اليومية وسجلات الحالة الأحدث**. كما تتناوب النسخ الاحتياطية التلقائية المؤرّخة `config.json.bak.*` بحد أقصى `25` ملفاً مع الحفاظ على النسخ المسمّاة يدوياً. هيّئ مراقبة التخزين على مستوى نظام التشغيل أيضاً — فهذه الميزة وسيلة طوارئ لضغط التخزين وليست سياسة نسخ احتياطي.
 
-يتتبع OSCAR الأرصاد المعالَجة والوسائط المحذوفة بسبب الضغط باستخدام فهارس داخلية مضغوطة محمية بمجاميع اختبارية مخزّنة ضمن `videos/retained-media/v1` بحيث لا تعيد التسوية التاريخية أبداً إنشاء وسائط حُذفت عمداً. احرص دائماً على نسخ واستعادة دليل `videos/retained-media/v1` كاملاً مع قاعدة البيانات كوحدة واحدة، ولا تُشغّل أبداً إصداراً أقدم من OSCAR على بنية تخزين خاصة بإصدار OSCAR 4.5.0.
+يتتبع OSCAR الأرصاد المعالَجة والوسائط المحذوفة بسبب الضغط باستخدام فهارس داخلية مضغوطة محمية بمجاميع اختبارية مخزّنة ضمن `videos/retained-media/v1` بحيث لا تعيد التسوية التاريخية أبداً إنشاء وسائط حُذفت عمداً. احرص دائماً على نسخ واستعادة دليل `videos/retained-media/v1` كاملاً مع قاعدة البيانات كوحدة واحدة، ولا تُشغّل أبداً إصداراً أقدم من OSCAR على بنية تخزين خاصة بإصدار OSCAR 4.5.5.
 
 ### 4.5 تبويب إعدادات تشخيص الأنظمة الفرعية (`Subsystem Diagnostics Config`)
 
@@ -302,6 +325,7 @@
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#04، 12.3 ثانية): تهيئة الاحتفاظ بالبيانات في خدمة OSCAR ورموز القرار المخصصة</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#07، 11.8 ثانية): رفع إضافة EML VM-250 الخارجية وتفعيل EML على مستوى كل مسار</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. إنشاء وتحميل مخطط موقع بمرجعية جغرافية
@@ -379,13 +406,14 @@
 
 ![نجاح رفع مخطط الموقع](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. اختر **تطبيق التغييرات (`Apply Changes`)**، ثم زر **حفظ (`Save`)** العام.
+4. اختر **حفظ وتطبيق (`Save & Apply`)**.
 5. افتح عارض OSCAR أو أعد تحميله وتأكد من محاذاة الصورة مع الخريطة وملئها للنطاق الأولي للخريطة.
 
 يؤدي رفع صورة صالحة أخرى إلى استبدال مرجع المخطط النشط دون تغيير إحداثيات المسارات. وإذا أبلغ الرفع عن حدود غير صالحة أو مفقودة، فصحّح ترتيب الإحداثيات ونطاقها قبل إعادة المحاولة.
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#06، 14.9 ثانية): تهيئة نظام مسار ومخطط موقع بمرجعية جغرافية</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. استيراد المسارات أو تصديرها باستخدام `config.csv`
@@ -411,7 +440,7 @@
 ![نجاح رفع ملف CSV](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. افتح **الحساسات (`Sensors`)** وافحص كل مسار جديد ووحداته الفرعية المولّدة لأجهزة `RPM` والكاميرات. يتم التحميل بشكل غير متزامن، لذا امنح النظام وقتاً لظهور جميع الصفوف.
-5. صحّح أي قيم خاصة بكل مسار، ثم اختر **تطبيق التغييرات (`Apply Changes`)**، ثم زر **حفظ (`Save`)** العام، وأكّد باختيار **نعم (`Yes`)**، وانتظر رسالة **تم حفظ تهيئة SensorHub (`SensorHub Configuration Saved`)**. إن فتح مربع حوار التأكيد دون اختيار **نعم (`Yes`)** لا يحفظ الإعدادات؛ وحتى ينجح الحفظ العام، تبقى المسارات المستوردة في الذاكرة فقط وقد تختفي عند إعادة التشغيل.
+5. صحّح أي قيم خاصة بكل مسار، ثم اختر **حفظ وتطبيق (`Save & Apply`)**، وانتظر رسالة **تم حفظ تهيئة SensorHub (`SensorHub Configuration Saved`)**. إن فتح مربع حوار التأكيد دون اختيار **نعم (`Yes`)** لا يحفظ الإعدادات؛ وحتى ينجح الحفظ العام، تبقى المسارات المستوردة في الذاكرة فقط وقد تختفي عند إعادة التشغيل.
 6. خلال نافذة التحقق المخطّط لها، أعد تشغيل OSCAR بأمر النشر المدعوم، وسجّل الدخول مجدداً، وتأكد من عودة ظهور كل مسار متوقع ووحداته الفرعية للـ `RPM` والكاميرات ضمن **الحساسات (`Sensors`)**. لا تعتمد الاستيراد مكتملاً حتى يجتاز فحص إعادة التشغيل هذا.
 
 ![المسارات المستوردة في قسم الحساسات](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#05، 10.6 ثانية): مزامنة تهيئة جدول بيانات المسارات المتعددة (config.csv)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 المخطط الدقيق للأعمدة
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **على Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **على Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` متبوعاً بالأمر `.\oscar.bat rpm-proxy start`
 
-ارفع الملف المولّد `oscar-proxied-lanes.csv` إلى OSCAR (**رفع جدول تهيئة المسارات CSV (`Upload Lane Configuration Spreadsheet (CSV)`)** -> **تطبيق التغييرات (`Apply Changes`)** -> **حفظ (`Save`)** العام) لكي يتصل OSCAR بمستمعي `oscar-rpm-proxy` المحليين بينما تظل محطة CAS القائمة متصلة دون انقطاع.
+ارفع الملف المولّد `oscar-proxied-lanes.csv` إلى OSCAR (**رفع جدول تهيئة المسارات CSV (`Upload Lane Configuration Spreadsheet (CSV)`)** -> **حفظ وتطبيق (`Save & Apply`)** -> **حفظ (`Save`)** العام) لكي يتصل OSCAR بمستمعي `oscar-rpm-proxy` المحليين بينما تظل محطة CAS القائمة متصلة دون انقطاع.
 
 ## 7. الإنشاء اليدوي لنظام المسار
 
 يفيد الإنشاء اليدوي عند إعداد مسار واحد، أو عتاد غير اعتيادي، أو أثناء استكشاف الأخطاء وإصلاحها. أما المواقع متعددة المسارات فينبغي أن تعتمد عادةً على سير عمل ملف CSV ثم مراجعة كل مسار.
 
-### 7.1 اختيار إجراء الإضافة الصحيح
+### 7.1 إضافة مسار أو تهيئته أو إخراجه من الخدمة في `/admin/`
 
-انقر بزر الفأرة الأيمن على **الحساسات (`Sensors`)** أو استخدم إجراء الإضافة الخاص بها لإنشاء مسار في المستوى الأعلى. وفي قائمة السياق:
-
-- **إضافة وحدة جديدة (`Add New Module`)** تُنشئ وحدة على المستوى الأعلى؛ استخدمها لإنشاء **نظام مسار (`Lane System`)** جديد.
-- **إضافة وحدة فرعية (`Add Submodule`)** تُنشئ وحدة فرعية تابعة للنظام المحدد؛ استخدمها لإرفاق مشغّل يدوياً بمسار قائم. لا تنشئ نظام مسار داخل آخر إلا إذا كانت الأنظمة المتداخلة مطلوبة عمداً.
-- **إعادة التشغيل (`Restart`)** و**إيقاف (`Stop`)** و**فرض التهيئة (`Force Init`)** تتحكم في الوحدة المحددة.
-- **إزالة الوحدة (`Remove Module`)** تحذف تهيئتها. وعندما يكون خيار **حذف البيانات عند إزالة المسار (`Delete Data on Lane Removal`)** مفعّلاً لمسار ما، تحذف الإزالة أيضاً الأرصاد المخزّنة وتدفقات البيانات وسجلات النظام الخاصة بذلك المسار.
-- **تحديد/إلغاء تحديد الكل (`Select/Deselect All`)** يغيّر التحديد في الشجرة فقط.
+في **وحدة الإدارة** (`/admin/`) افتح **المسارات وCSV** وانقر **إضافة مسار** (أو **جميع الوحدات** ← **إضافة وحدة**). يؤدي حذف/إخراج المسار (`4.5.5+`) إلى إخفائه فوراً من **الخريطة المباشرة** (`/map`) و**لوحة التحكم** و**حالة السلامة** مع الحفاظ التام على جميع أحداثه وإنذاراته وأطياف N42 وتقاريره التاريخية في **سجل الأحداث** و**التقارير**.
 
 ![قائمة سياق الحساسات](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#29): تهيئة والتحكم في أضواء وأصوات بوابة الرصد الفيزيائية لكل مسار (WebRelay-Quad)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 تبويب الموقع الثابت (`Fixed Location`)
@@ -649,7 +676,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 ### 7.6 الإنهاء والتحقق
 
 1. راجع كل تبويب.
-2. أضف الوحدة، أو اختر **تطبيق التغييرات (`Apply Changes`)** عند تعديل مسار قائم.
+2. أضف الوحدة، أو اختر **حفظ وتطبيق (`Save & Apply`)** عند تعديل مسار قائم.
 3. انتظر تهيئة المسار والوحدات الفرعية المولّدة.
 4. وسّع المسار في شجرة **الحساسات (`Sensors`)** وتأكد من وجود جهاز `RPM` واحد مقصود، وجميع الكاميرات المقصودة، وعملية الإشغال لأجهزة `RS350`.
 5. صحّح تهيئة الوحدات الفرعية عند اللزوم وتأكد من وصول كل وحدة مطلوبة إلى حالة **قيد التشغيل (`Started`)**.
@@ -659,6 +686,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#17، 32.4 ثانية): تهيئة Vehicle OCR ومقارنة العبورات المتعددة والبتّ في الإنذار</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 إنشاء نظام كاشف متنقل (`RS-350` حقيبة الظهر وأجهزة السير `Kromek D5`)
 
-لمراقبة حقيبة ظهر قابلة للارتداء **`RS-350`** أو جهاز سير محمول باليد **`Kromek D5`** دون بوابات مركبات ثابتة، انقر بزر الفأرة الأيمن على **الحساسات (`Sensors`) -> إضافة وحدة جديدة (`Add New Module`)** واختر **نظام الكاشف المتنقل (`Mobile Detector System`)**:
+لمراقبة حقيبة ظهر قابلة للارتداء **`RS-350`** أو جهاز سير محمول باليد **`Kromek D5`** دون بوابات مركبات ثابتة، انقر بزر الفأرة الأيمن على **الحساسات (`Sensors`) -> إضافة وحدة جديدة (`Add Module`)** واختر **نظام الكاشف المتنقل (`Mobile Detector System`)**:
 
 1. أدخل **اسم الوحدة (`Module Name`)** (`12` حرفاً أو أقل، مثل `Walker01`)، و**المعرّف الفريد (`Unique ID`)** (مثل `backpack-01` الذي يرتبط بالمعرّف `urn:osh:system:lane:backpack-01`)، واختيارياً **مفاتيح العروض التشغيلية (`Operational View Keys`)**.
-2. ضمن **اتصال الكاشف (`Detector Connection`)**، اختر **حقيبة ظهر RS-350 (`RS-350 Backpack`)** (بث XML وفق معيار ANSI N42.42، مثلاً `198.51.100.40` على المنفذ `10110`) أو **`Kromek D5`** (بروتوكول SLIP باستقصاء 1 Hz، مثلاً `198.51.100.41` على المنفذ `10111`)، ثم اختر **تطبيق التغييرات (`Apply Changes`)**، وشغّل الوحدة، وانقر على **حفظ (`Save`)** العام.
+2. ضمن **اتصال الكاشف (`Detector Connection`)**، اختر **حقيبة ظهر RS-350 (`RS-350 Backpack`)** (بث XML وفق معيار ANSI N42.42، مثلاً `198.51.100.40` على المنفذ `10110`) أو **`Kromek D5`** (بروتوكول SLIP باستقصاء 1 Hz، مثلاً `198.51.100.41` على المنفذ `10111`)، ثم اختر **حفظ وتطبيق (`Save & Apply`)**، وشغّل الوحدة، وانقر على **حفظ (`Save`)** العام.
 3. يُفعّل **نظام الكاشف المتنقل (`Mobile Detector System`)** تتبّع موقع GPS تلقائياً مع إبقاء بوابات `RS-350`/`D5` الثابتة منفصلة وإخفاء خيارات الكاميرا الثابتة وVehicle OCR والإشغال الممتد (`Code 9998`) وWebRelay. وتُؤرشف جميع تدفقات الموقع والإنذارات والقياسات الإشعاعية المتنقلة تلقائياً في `PARQUET_PRIMARY`.
 4. في عارض OSCAR، ترسم **الخريطة (`Map`)** (`/map`) مسارات GPS الحية بمعدل `1 Hz` ونوافذ الإنذار الساخنة المنبثقة، وتحافظ صفحة **حالة سلامة النظام (`Status of Health`)** (`/health`) على حالة الاتصال `Online` داخل المباني دون إشارة GPS (`Indoor / GPS unavailable`)، بينما يعرض **عرض المسار (`Lane View`)** (`/lane-view`) أطياف الطاقة الحية ذات **1,024 قناة** لجهاز `RS-350` (`WebID`) أو **4,096 قناة** لجهاز `Kromek D5` جنباً إلى جنب مع البتّ في الإنذارات.
 
@@ -681,6 +710,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#33): تهيئة وتتبع كواشف الإشعاع المتنقلة (حقيبة الظهر RS-350 وجهاز Kromek D5)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### كاشفات هواتف Android OSCAR-MIKE (`4.5.5+`) ودور `mobile-ingest`
+
+من `/admin/` ← **الكاشفات المتنقلة** ← **إضافة كاشف متنقل**، اختر **هاتف OSCAR-MIKE** (دون مضيف أو منفذ؛ يرفع الهاتف القراءات عبر HTTPS إلى `/sensorhub/buckets/mobile/<laneKey>`). أنشئ حساب **`mobile-ingest`** مخصصاً للرفع فقط في `/users` وأضفه إلى المستخدمين المسموح بهم، وفعّل عند الحاجة مسار Hub عبر `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on`.
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>دليل الفيديو (#43): كاشفات هواتف OSCAR-MIKE ودور mobile-ingest ومسار Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية" default>
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. تشغيل عارض OSCAR
@@ -734,6 +793,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#09، 12.9 ثانية): مراقبة لوحة المعلومات الحية لـ 50 مساراً وفحص صفوف الإنذارات</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 البتّ السريع من لوحة المعلومات
@@ -780,6 +841,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#12، 27.0 ثانية): تصفية سجل الأحداث عبر فئات UpSet ومعرّف المركبة ورمز البتّ وEvent UUID</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 تفاصيل الحدث (`Event Details`)
@@ -812,6 +875,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#13، 19.4 ثانية): مراجعة وسائط الإطارات الخمسة المحتفظ بها ومخرجات الملف اليومي والبتّ في الإنذار</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 سير العمل الكامل للبتّ في الإنذار وإدارة الأدلة
@@ -894,6 +959,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#14، 25.2 ثانية): تصدير رمز QR للإنذار والتحقق منه دون اتصال عبر النقل المعزول شبكياً</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 مراقبة حالة سلامة النظام (`Status of Health`)
@@ -921,6 +988,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#15، 10.2 ثانية): مراقبة حالة سلامة بوابات RPM والكاميرات وخريطة الموقع المرجّعة جغرافياً</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### الصحة التنبؤية للأنظمة الفرعية ("حالة سلامة النظام طويلة الأمد")
@@ -987,6 +1056,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#37، 71 ثانية): فرز مشكلات الصحة التنبؤية للأنظمة الفرعية والتحقق بعد الصيانة ومصفوفة الأسطول</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### مراقبة UPS الأصلية وتنبيهات انقطاع التيار النشطة
@@ -1010,6 +1081,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#36): تهيئة مراقبة UPS الأصلية وتنبيهات انقطاع التيار والإيقاف المنظّم</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 استخدام محطة عمل بعرض تشغيلي محدد النطاق
@@ -1027,6 +1100,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#10، 11.4 ثانية): تحديد نطاق مسارات محطة العمل عبر العروض التشغيلية مغلقة الفشل</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 مشاهدة فيديو المسار المباشر
@@ -1050,6 +1125,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#11، 12.0 ثانية): فحص البث المباشر لكاميرا المسار ومنحنيات غاما ونيوترون</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 لوحات المعلومات المخصصة الاختيارية بالأدوات (`/dashboards`)
@@ -1071,6 +1148,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#32): بناء وتحديد نطاق وتصدير لوحات المعلومات المخصصة الاختيارية بالأدوات (/dashboards)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. الإحصاءات الوطنية
@@ -1101,6 +1180,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#38، 44 ثانية): تدقيق تقييم المشغّلين وضوابط البتّ المجمّع وتقارير الإشراف</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![تبويب التحليلات التشغيلية في العرض الوطني يعرض منظور 10 سنوات لـ 120 شهراً بإجمالي الإشغالات ومعدل الإنذار ومستويات تشغيل RPM والكاميرات ومخطط اتجاه الحركة ومعدل الإنذار من 2017-01 حتى 2026-12](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#39، 51.5 ثانية): تحليل البيانات التشغيلية متعددة السنوات ومستويات التشغيل SLA والمقارنات المعيارية عبر المواقع</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. إنشاء التقارير
@@ -1163,6 +1246,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#16، 19.6 ثانية): تحليل إحصاءات العرض الوطني وتوليد تقارير متعددة الصيغ</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. اتحاد العقد
@@ -1204,6 +1289,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#08، 16.9 ثانية): تسجيل الدخول إلى عارض OSCAR وتبديل اللغة وإدارة العقد</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 البحث عن المركبات عبر عدة عقد وتقارير الحوادث الموحّدة والإلغاء المركزي للمستخدمين
@@ -1226,6 +1313,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#20، 28.4 ثانية): اتحاد العقد متعددة المواقع والبحث عن المركبات عبر البوابات وتوليد التقارير</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#21، 24.0 ثانية): ضمّ مستخدمي Authentik SSO عبر Passkey وإلغاء الوصول عبر جميع الطبقات</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. الاحتفاظ بالبيانات وسلوك التخزين
 
-يستخدم نظام OSCAR 4.5.0 (Gelato) بنية تخزين متدرجة تعتمد على PostgreSQL 19.0 + PostGIS 3.7.0 وApache Parquet V2 مصممة للتشغيل المستمر لمدة 10 سنوات على نطاق 50 مساراً:
+يستخدم نظام OSCAR 4.5.5 (Gelato) بنية تخزين متدرجة تعتمد على PostgreSQL 19.0 + PostGIS 3.7.0 وApache Parquet V2 مصممة للتشغيل المستمر لمدة 10 سنوات على نطاق 50 مساراً:
 
-- **التخزين المتدرج عبر PostgreSQL وParquet (`PARQUET_PRIMARY`):** يُعدّ `PARQUET_PRIMARY` وضع التخزين الوحيد في OSCAR 4.5.0 (وتعمل بيئة التدريب المؤقتة أيضاً في وضع `PARQUET_PRIMARY` مع تعطيل الأرشفة الباردة). تصل مخرجات التشغيل والأدلة والكواشف المتنقلة إلى نوافذ تجهيز مرحلي في PostgreSQL مدتها `30` دقيقة وتُؤرشف تلقائياً في ملفات Apache Parquet V2 مضغوطة بعد خمس دقائق من إغلاق كل نافذة — مما يفصل بيانات القياس عالية المعدل التي تُكتب مرة واحدة عن أرشيفات الأحداث المضغوطة القابلة للبحث (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). وبعد التحقق الدقيق من عدد الصفوف وسلامتها، تُسقط أقسام التجهيز المكتملة تلقائياً ليظل حجم PostgreSQL صغيراً. وتُطبّق عمليات البتّ وإعادة البتّ للأحداث المؤرشفة بنظافة دون إعادة كتابة ملفات Parquet التاريخية، وتتحقق كل عملية حذف من ملكية الأرشيف وسلامته وتجميدات الاحتفاظ القانوني النشطة بنهج الإغلاق الآمن (`fail-closed`).
+- **التخزين المتدرج عبر PostgreSQL وParquet (`PARQUET_PRIMARY`):** يُعدّ `PARQUET_PRIMARY` وضع التخزين الوحيد في OSCAR 4.5.5 (وتعمل بيئة التدريب المؤقتة أيضاً في وضع `PARQUET_PRIMARY` مع تعطيل الأرشفة الباردة). تصل مخرجات التشغيل والأدلة والكواشف المتنقلة إلى نوافذ تجهيز مرحلي في PostgreSQL مدتها `30` دقيقة وتُؤرشف تلقائياً في ملفات Apache Parquet V2 مضغوطة بعد خمس دقائق من إغلاق كل نافذة — مما يفصل بيانات القياس عالية المعدل التي تُكتب مرة واحدة عن أرشيفات الأحداث المضغوطة القابلة للبحث (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). وبعد التحقق الدقيق من عدد الصفوف وسلامتها، تُسقط أقسام التجهيز المكتملة تلقائياً ليظل حجم PostgreSQL صغيراً. وتُطبّق عمليات البتّ وإعادة البتّ للأحداث المؤرشفة بنظافة دون إعادة كتابة ملفات Parquet التاريخية، وتتحقق كل عملية حذف من ملكية الأرشيف وسلامته وتجميدات الاحتفاظ القانوني النشطة بنهج الإغلاق الآمن (`fail-closed`).
 - **يومية الملفات اليومية المباشرة (`Direct daily-file journal`):** يكتب كل مشغّل `RPM` رسائل البوابة الخام بشكل متزامن في يومية ثنائية قابلة للاسترداد بعد الأعطال، وينشر كل يوم تقويمي مكتمل كملف CSV غير قابل للتعديل مع بيان `SHA-256`. وتتدفق الملفات اليومية مباشرةً إلى اليومية دون تخزين ثلاثي في PostgreSQL أو Parquet، وتقدّم صفحتا **تفاصيل الحدث** و**عرض المسار** بسلاسة يومية اليوم النشطة وملفات CSV للأيام المكتملة (بما يشمل النوافذ الممتدة عبر منتصف الليل). وتُحفظ شرائح اليومية المختومة لمدة `30` يوماً بعد النشر المتحقَّق منه، مع بوابة اختيارية لتأكيد النسخ الاحتياطي (`requireBackupBeforeSealedJournalDeletion`). ولا يجوز أبداً الاستعاضة بالاحتفاظ في قاعدة البيانات عن هذه اليومية.
 - **فيديو الإنذار المحتفظ به ووسائط الإطارات الخمسة:** يرتبط كل تسجيل إشغال بمساره وكاميرته وطابعه الزمني وجيل تسجيله بالضبط؛ وتُزال التسجيلات الفاشلة أو غير الإنذارية أو الجزئية بنظافة بدلاً من إرفاقها بحدث آخر. وتتحول مقاطع الإنذار المؤهلة بشكل غير متزامن إلى خمس صور JPEG موثّقة (راجع القسمين 4.3 و4.4 للافتراضيات التوقيتية وضغط التخزين)، مع الاحتفاظ بملف MP4 المصدر لمهلة تراجع قدرها `24` ساعة، وتقليم الإطارات الثانوية بعد `30` يوماً مع إبقاء الإطار المفتاحي الأوسط (`frame-03.jpg`). ولا يزيل التنظيف عند ضغط التخزين سوى مجموعات الوسائط المؤهلة الكاملة، ولا يحذف أبداً الملفات اليومية أو التقارير أو سجلات البتّ أو التجميدات القانونية أو أرشيفات Parquet.
 - **تجميعات الصحة التنبؤية والمشغّلين والتحليلات التشغيلية (`<stateDir>/subsystem-health/`):** تُحفظ التجميعات الساعية المحدودة `O(1)` وملخصات التحليلات التشغيلية المخزّنة للأشهر المغلقة (`operational-analytics-cache.v1.json.gz`) وتجميعات تقييم المشغّلين الشهرية المدمجة وتعليقات الصيانة وحالة إقرار المؤشرات في ملفات JSON ذرية وأجزاء NDJSON شهرية مضغوطة (`YYYY-MM.ndjson.gz`)، دون إضافة أي فهارس SQL متنامية أو ترحيلات لمخطط قاعدة البيانات أو فتح DuckDB في طلبات الواجهة أو التقارير التفاعلية.
@@ -1261,6 +1352,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#01، 11.2 ثانية): تهيئة نشر OSCAR وبيانات اعتماد المسؤول وشهادات TLS</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#02، 12.8 ثانية): ترقية OSCAR في دليل إصدار نظيف</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#03، 11.4 ثانية): التحقق من أرشيفات الطبقة الباردة Parquet والنسخ الاحتياطي باللقطة الواحدة</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 افتح **النسخ الاحتياطي عبر USB (`USB Backups`)** (`/usb-backups`، المشار إليه بـ**أيقونة رمز USB**) لفحص أقراص النسخ الاحتياطي USB NVMe المستمرة والدورية وتنفيذ الإخراج الميداني الآمن. وافتح **الإضافات التشغيلية (`Runtime Extensions`)** (`/extensions`، المشار إليها بـ**أيقونة قطعة الأحجية**) للتبديل الفوري لحزم OCR، وخرائط الأساس الإقليمية غير المتصلة `.pmtiles` على **الخريطة (`/map`، أيقونة دبوس الخريطة)**، ومشاركات Cargo NII، وحزم **الصيانة التنبؤية (`Predictive Maintenance`)** الآمنة للترقية بصيغة `.json` أو إضافات SPI بصيغة `.jar`/`.zip`. كما يستطيع المسؤولون ضبط جميع القواعد المدمجة الـ 20 مباشرةً في **محرّر العتبات المرئي لـ 20 قاعدة** (`/extensions?tab=diagnostics`، المحفوظ في `/var/lib/oscar/extensions/diagnostics/` مع زر **إعادة الضبط للافتراضي المدمج** بنقرة واحدة).
@@ -1300,6 +1397,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#24، 16.7 ثانية): إدارة النسخ الاحتياطي المستمر والدوري عبر USB NVMe والإخراج الميداني الآمن</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![مركز الإضافات التشغيلية القابلة للتوصيل والحزم الإقليمية](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#25، 20.7 ثانية): تبديل حزم OCR القابلة للتوصيل وخرائط الأساس الإقليمية غير المتصلة .pmtiles</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![محرّر قواعد وعتبات الصيانة التنبؤية المرئي ضمن الإضافات التشغيلية يعرض جميع القواعد الـ 20 المدمجة ومفاتيح التفعيل ومدخلات الحدود الدنيا والقصوى](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#40، 68.5 ثانية): ضبط قواعد الصيانة التنبؤية مرئياً وتشغيل إدارة المضيف دون SSH</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![واجهة أداة صيانة OSCAR الرسومية على Windows 11 تعرض تفويض وسيط S4U متعدد المسؤولين دون كلمة مرور مشتركة وحالة ضيف OSCAR-Linux المباشرة وملخص مساحة VHDX القابلة للاسترداد وشريط WAITING_FOR_BACKUP مع زر إلغاء الانتظار والأزرار الثمانية الإرشادية ومخرجات وحدة التحكم المباشرة](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#23، 53 ثانية): تجهيز مضيفي Windows 11 WSL 2 وتشغيل أداة الصيانة الرسومية وتحديد حجم OCR بنسبة 100%</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#26، 15.6 ثانية): التجهيز المسبق لخادم Ubuntu 24.04 خارج الموقع والانتقال إلى شبكات البوابات المعزولة</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### مشاركة فحص البضائع غير المتلف (`WCO UFF 2.0` و`3.0`) وفحص صور الأشعة السينية بعمق 16 بت
@@ -1382,6 +1489,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#27، 24.5 ثانية): ربط مشاركات Cargo UFF SMB والبحث عبر UUID وفحص صور الأشعة بعمق 16 بت</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. قائمة التحقق والاعتماد
@@ -1405,7 +1514,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - [ ] معرّف العقدة (`Node ID`) فريد وثابت.
 - [ ] يتوافق معرّف قاعدة البيانات وجذر `WebID` وفاصل الإحصاءات والتشغيل التلقائي مع سياسة الموقع.
 - [ ] تمت مراجعة إعدادات الاحتفاظ بالفيديو وضغط التخزين قبل تفعيل التنظيف.
-- [ ] تم استخدام قاعدة بيانات وتهيئة جديدة لنظام OSCAR 4.5.0 أو ترقية معتمدة في المكان من الإصدار 4.x، واجتاز التحقق من حالة الأرشيف وسلامته بنجاح.
+- [ ] تم استخدام قاعدة بيانات وتهيئة جديدة لنظام OSCAR 4.5.5 أو ترقية معتمدة في المكان من الإصدار 4.x، واجتاز التحقق من حالة الأرشيف وسلامته بنجاح.
 - [ ] تم توثيق وضع النسخ الاحتياطي؛ فالوضع المعطّل لا ينشئ نسخاً احتياطية مُدارة من OSCAR، وعند تفعيل `single` تم التحقق من اللقطة الحالية وحفظ مفتاحها الخارجي بشكل منفصل واجتياز تمرين استعادة معزول.
 - [ ] ينشر مسار تجريبي ملف CSV يومياً وبياناً مدعوماً باليومية، وتعرض الأحداث المحتفظ بها خمس صور JPEG بينما تظل الأحداث القديمة قابلة للتشغيل.
 - [ ] تعمل كل من خدمة تخزين الحاويات ووحدة خدمة OSCAR بحالة قيد التشغيل (`Started`).
@@ -1456,6 +1565,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#28): التدريب الآمن في بيئة التدريب العملية المؤقتة والأكاديمية الإرشادية (:8444)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### تحديث النظام دون تسجيل دخول GitHub أو دون اتصال ومنشئ USB للتثبيت التلقائي على الخادم الفعلي
@@ -1477,6 +1588,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#30): تحديث OSCAR من الواجهة الرسومية دون تسجيل دخول GitHub (عبر GitHub أو ملف .zip دون اتصال)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 للنشرات الإنتاجية الجديدة، تُعدّ **وسائط USB للتثبيت التلقائي على الخادم الفعلي بنظام Ubuntu Server** (Ubuntu Server 24.04 أو 26.04 LTS) **طريقة النشر المفضّلة والموصى بها** (مع بقاء التثبيت اليدوي لـ Docker على Ubuntu Server عبر `oscar.sh` وWindows 11 + WSL 2 عبر `oscar.bat` بديلين مدعومين). نزّل ملف **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) إلى جانب صورة Ubuntu Server ISO وحزمة `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (دون الحاجة لفك ضغط الحزمة الكاملة أولاً):
@@ -1496,6 +1609,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#31): إنشاء قرص USB للتثبيت التلقائي المعزول لنظام Ubuntu 24.04 (عبر GUI وTUI وCLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. استكشاف الأخطاء وإصلاحها
@@ -1511,13 +1626,13 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | --- | --- |
 | استمرار تحذير المتصفح بعد استيراد الشهادة | تأكد من تطابق اسم المضيف و`SAN`، وتواريخ صلاحية الشهادة، ومخزن الثقة الصحيح ونطاق المستخدم/الجهاز، ثم أعد تشغيل المتصفح بالكامل. لا تتجاوز أبداً عدم تطابق البصمة. |
 | يفيد رفع مخطط الموقع بأن الحدود غير صالحة | أضف كائني الحدود كليهما، وأدخل الإحداثيات الأربعة المحدودة، وتحقق من نطاقات خط العرض وخط الطول ومن أن قيم الزاوية السفلية اليسرى أصغر من العلوية اليمنى. |
-| ينجح الرفع لكن مخطط الموقع غائب | اختر **تطبيق التغييرات (`Apply Changes`)** ثم **حفظ (`Save`)**، وتأكد من تشغيل خدمة OSCAR وخدمة تخزين الحاويات، وأعد تحميل العارض، وتحقق من استمرار وجود الكائن المرفوع. |
+| ينجح الرفع لكن مخطط الموقع غائب | اختر **حفظ وتطبيق (`Save & Apply`)** ثم **حفظ (`Save`)**، وتأكد من تشغيل خدمة OSCAR وخدمة تخزين الحاويات، وأعد تحميل العارض، وتحقق من استمرار وجود الكائن المرفوع. |
 | يظهر المخطط صغيراً جداً | أعد التقاط مستطيل أضيق وأدخل الإحداثيات الدقيقة لزوايا الصورة؛ إذ يتبع نطاق الخريطة الافتراضي تلك الحدود. |
 | علامة المسار غائبة | تأكد من ضبط الموقع الثابت للمسار، وحفظ خط العرض وخط الطول، ووقوع الموقع داخل حدود المخطط. إن أي علامة مرسومة داخل الصورة المصدر ليست علامة OSCAR. |
 | تظهر بلاطات `OSM` خطأ `403` أو محجوبة | لا توجّه حركة الإنتاج مباشرةً إلى خوادم بلاطات `OSM` التطوعية بما يخالف سياسة الاستخدام. استخدم مزوّد أو وكيل `OSM` المعتمد للموقع أو اختر `Esri` ريثما تُصحّح تهيئة خدمة البلاطات. |
 | رفض ملف CSV | قارن الترويسة وترتيب الأعمدة بدقة، ومجموعات الكاميرات السداسية بفهارس متسلسلة، وعدد الخلايا في كل صف، والحقول الرقمية، والخلايا الفارغة دون علامات تنصيص، وأزل أي فواصل من داخل القيم. |
 | يفيد CSV بالنجاح لكن مساراً مفقوداً | تحقّق من عدم وجود مسار محمّل بالفعل بالمعرّف `UniqueID` نفسه، أو اسم أطول من `12` حرفاً، أو أخطاء تهيئة وحدات الأجهزة الفرعية، وتأكد من اكتمال التحميل غير المتزامن. |
-| قسم **الحساسات (`Sensors`)** فارغ بعد إعادة التشغيل عقب رفع CSV | أنشأ الرفع الوحدات في الذاكرة فقط دون حفظ التهيئة الكاملة على القرص. أعد الرفع عند اللزوم، وانتظر ظهور كل مسار ووحداته الفرعية، واختر **حفظ (`Save`)** العام، ثم أعد تشغيل OSCAR وتحقق مجدداً. وإذا استمر فقدان المسارات في عقدة OSCAR 4.5.0، فافحص سجلات OSCAR وتحقق من قابلية كتابة `/var/lib/oscar/config.json` للمالك. |
+| قسم **الحساسات (`Sensors`)** فارغ بعد إعادة التشغيل عقب رفع CSV | أنشأ الرفع الوحدات في الذاكرة فقط دون حفظ التهيئة الكاملة على القرص. أعد الرفع عند اللزوم، وانتظر ظهور كل مسار ووحداته الفرعية، واختر **حفظ (`Save`)** العام، ثم أعد تشغيل OSCAR وتحقق مجدداً. وإذا استمر فقدان المسارات في عقدة OSCAR 4.5.5، فافحص سجلات OSCAR وتحقق من قابلية كتابة `/var/lib/oscar/config.json` للمالك. |
 | العرض التشغيلي محدد النطاق فارغ أو يرفض مفتاحه | تأكد من احتواء **مفاتيح العروض التشغيلية (`Operational View Keys`)** للمسار على المفتاح المطابق بأحرف صغيرة، وطبّق التهيئة واحفظها عالمياً، وأعد تشغيل المسار عند الحاجة، واستخدم `?view=<key>` أو `/view/<key>`. التعيين الفارغ لا يطابق أي عرض محدد النطاق أبداً. |
 | لا يعمل جهاز `RPM` | تحقّق من إمكانية الوصول إلى المضيف، ومنفذ TCP الدقيق، وجدار الحماية، ونطاق `Aspect`، وتوفر الجهاز. راجع حالة وخطأ المشغّل الفرعي لا المسار الأصل فقط. |
 | لا تعمل الكاميرا | تحقّق من قابلية الوصول عبر RTSP وبيانات الاعتماد، واحذف `rtsp://` من المضيف، وأدرج المنفذ عند الحاجة مرة واحدة فقط، وتأكد من ترميز `Axis` أو مسار `Custom`، واختبر نقطة النهاية المولّدة من مضيف OSCAR. |
@@ -1550,6 +1665,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>دليل فيديو (#18، 10.9 ثانية): استخدام الدليل السريع للمشغّل (?) وتصدير حزمة الدعم المنقّحة</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. الوثائق ذات الصلة
@@ -1585,4 +1702,4 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 ---
 
-الخط المرجعي للوثيقة: سلوك المصدر لإصدار OSCAR 4.5.0 (Gelato)، تمت المراجعة في 2026-12-06. إذا غيّر إصدار لاحق الحقول أو مسارات العمل، فيجب تحديث الدليل الإنجليزي المرجعي وجميع الترجمات معاً.
+الخط المرجعي للوثيقة: سلوك المصدر لإصدار OSCAR 4.5.5 (Gelato)، تمت المراجعة في 2026-12-06. إذا غيّر إصدار لاحق الحقول أو مسارات العمل، فيجب تحديث الدليل الإنجليزي المرجعي وجميع الترجمات معاً.

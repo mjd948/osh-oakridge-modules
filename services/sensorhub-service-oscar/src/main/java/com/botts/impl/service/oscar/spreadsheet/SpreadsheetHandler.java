@@ -80,20 +80,47 @@ public class SpreadsheetHandler implements IFileHandler {
         // Check file got saved successfully
         if (!store.objectExists(SPREADSHEET_BUCKET, filename))
             return false;
-        try {
-            // Get object stream and load it to the module registry
-            var stream = store.getObject(SPREADSHEET_BUCKET, filename);
-            handleCSV(new String(stream.readAllBytes()));
-        } catch (IOException | SensorHubException e) {
-            logger.error("Could not load config file " + filename);
+        try (InputStream stream = store.getObject(SPREADSHEET_BUCKET, filename)) {
+            handleCSV(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException | SensorHubException | IllegalArgumentException e) {
+            logger.error("Could not load config file {}: {}", filename, e.getMessage());
             return false;
         }
         return true;
     }
 
+    /**
+     * Parses, validates, and imports a lane/retention CSV strictly in memory
+     * without writing raw credential-bearing CSV content to the buckets store.
+     */
+    public void importCsvContent(String csvData) throws IOException, SensorHubException {
+        handleCSV(csvData);
+    }
+
     @Override
     public boolean isValidFileType(String fileName, String mimeType) {
-        return fileName.endsWith(".csv") || mimeType.contains("csv");
+        if (fileName == null || fileName.isBlank()) {
+            return false;
+        }
+        String trimmed = fileName.trim();
+        if (trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..")) {
+            return false;
+        }
+        if (!trimmed.toLowerCase(java.util.Locale.ROOT).endsWith(".csv")) {
+            return false;
+        }
+        if (mimeType == null || mimeType.isBlank()) {
+            return true;
+        }
+        String lowerMime = mimeType.trim().toLowerCase(java.util.Locale.ROOT);
+        int semi = lowerMime.indexOf(';');
+        if (semi >= 0) {
+            lowerMime = lowerMime.substring(0, semi).trim();
+        }
+        return "text/csv".equals(lowerMime)
+                || "application/csv".equals(lowerMime)
+                || "application/vnd.ms-excel".equals(lowerMime)
+                || "text/plain".equals(lowerMime);
     }
 
     public InputStream getDownloadStream() {
@@ -104,26 +131,123 @@ public class SpreadsheetHandler implements IFileHandler {
         var laneConfigs = lanes.stream().map(LaneSystem::getConfiguration).toList();
         if (laneConfigs.isEmpty())
             return null;
-        try {
-            syncRetentionPolicyFromModules();
-            // Serialize current config to spreadsheet
-            var serialized = parser.serialize(laneConfigs);
-
-            // Save spreadsheet just in case file gets lost
-            store.putObject(SPREADSHEET_BUCKET, CONFIG_KEY,
-                    new ByteArrayInputStream(serialized.getBytes(StandardCharsets.UTF_8)),
-                    Collections.emptyMap());
-            return store.getObject(SPREADSHEET_BUCKET, CONFIG_KEY);
-        } catch (DataStoreException e) {
-            logger.error("Unable to save and serve spreadsheet");
-            return null;
-        }
+        syncRetentionPolicyFromModules();
+        // Serialize current config to CSV strictly in memory without mutating bucket state on read
+        var serialized = parser.serialize(laneConfigs);
+        return new ByteArrayInputStream(serialized.getBytes(StandardCharsets.UTF_8));
     }
 
     private void handleCSV(String csvData) throws IOException, SensorHubException {
         Collection<LaneConfig> lanes = parser.deserialize(csvData);
+        validateRetentionPolicy(parser.getRetentionPolicyConfig(), resolveOscarConfig(), hasActiveTieredArchive(reg));
         applyRetentionPolicyToModules();
         loadModules(lanes);
+    }
+
+    public static boolean hasActiveTieredArchive(ModuleRegistry registry) {
+        if (registry == null || registry.getLoadedModules() == null) {
+            return false;
+        }
+        for (IModule<?> module : registry.getLoadedModules()) {
+            Object cfg = module != null ? module.getConfiguration() : null;
+            if (cfg == null) {
+                continue;
+            }
+            String className = cfg.getClass().getName();
+            if ("org.sensorhub.impl.datastore.postgis.database.OscarTieredObsSystemDatabaseConfig".equals(className)) {
+                return true;
+            }
+            if ("org.sensorhub.impl.database.system.SystemDriverDatabaseConfig".equals(className)) {
+                Object dbConfig = getFieldValue(cfg, "dbConfig");
+                if (dbConfig != null && getFieldValue(dbConfig, "archive") != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static void validateRetentionPolicy(
+            SpreadsheetParser.RetentionPolicyConfig retention,
+            OSCARServiceConfig existingOscarConfig,
+            boolean tieredArchiveActive
+    ) {
+        if (retention == null) {
+            return;
+        }
+        if (!retention.archiveEnabled) {
+            throw new IllegalArgumentException("CSV retention policy cannot disable PARQUET_PRIMARY cold archiving");
+        }
+        if (retention.archiveStorageMode == null
+                || !"PARQUET_PRIMARY".equalsIgnoreCase(retention.archiveStorageMode.trim())) {
+            throw new IllegalArgumentException(
+                    "CSV retention policy must keep archiveStorageMode=PARQUET_PRIMARY (got: "
+                            + retention.archiveStorageMode + ")");
+        }
+        if (!retention.archiveDeleteHotAfterArchive) {
+            throw new IllegalArgumentException(
+                    "CSV retention policy cannot disable deleteHotAfterArchive under PARQUET_PRIMARY storage");
+        }
+        if (tieredArchiveActive && !retention.delegateObservationLifecycleToDatabase) {
+            throw new IllegalArgumentException(
+                    "CSV retention policy cannot disable delegateObservationLifecycleToDatabase while PARQUET_PRIMARY is active");
+        }
+        if (retention.storagePressureStoragePath != null && !retention.storagePressureStoragePath.isBlank()) {
+            String candidate = retention.storagePressureStoragePath.trim();
+            if (candidate.indexOf('\0') >= 0 || candidate.contains("..")) {
+                throw new IllegalArgumentException("Invalid storagePressureStoragePath in CSV retention policy");
+            }
+            String existingPath = (existingOscarConfig != null && existingOscarConfig.storagePressureRetentionConfig != null
+                    && existingOscarConfig.storagePressureRetentionConfig.storagePath != null)
+                    ? existingOscarConfig.storagePressureRetentionConfig.storagePath.trim()
+                    : "";
+            if (!existingPath.isEmpty() && !existingPath.equals(candidate)) {
+                throw new IllegalArgumentException(
+                        "CSV retention policy cannot modify host-managed storagePressureRetention.storagePath");
+            }
+        }
+        if (retention.timeToRetentionDays < 0) {
+            throw new IllegalArgumentException("timeToRetentionDays must be zero or positive");
+        }
+        if (retention.videoQueryPeriodMinutes < 1) {
+            throw new IllegalArgumentException("videoQueryPeriodMinutes must be at least 1");
+        }
+        if (retention.frameRetentionCount < 0) {
+            throw new IllegalArgumentException("frameRetentionCount must be zero or positive");
+        }
+        if (retention.jpegQuality < 1 || retention.jpegQuality > 100) {
+            throw new IllegalArgumentException("jpegQuality must be between 1 and 100");
+        }
+        if (retention.storagePressureTriggerUsagePercent < 1 || retention.storagePressureTriggerUsagePercent > 99) {
+            throw new IllegalArgumentException("storagePressureTriggerUsagePercent must be between 1 and 99");
+        }
+        if (retention.storagePressureTargetUsagePercent < 0 || retention.storagePressureTargetUsagePercent > 98
+                || retention.storagePressureTargetUsagePercent >= retention.storagePressureTriggerUsagePercent) {
+            throw new IllegalArgumentException(
+                    "storagePressureTargetUsagePercent must be in [0, 98] and strictly below triggerUsagePercent");
+        }
+        if (retention.sealedJournalRetentionDays < 0) {
+            throw new IllegalArgumentException("sealedJournalRetentionDays must be zero or positive");
+        }
+        if (retention.archiveParquetPrimaryDelayMinutes < 1) {
+            throw new IllegalArgumentException("archiveParquetPrimaryDelayMinutes must be at least 1");
+        }
+        if (retention.archiveImmutableStageWindowMinutes < 1
+                || retention.archiveImmutableStageWindowMinutes > 60
+                || (1440 % retention.archiveImmutableStageWindowMinutes) != 0) {
+            throw new IllegalArgumentException(
+                    "archiveImmutableStageWindowMinutes must be in [1, 60] and divide 1440 evenly");
+        }
+        if (retention.archiveMaximumFutureSkewMinutes < 0 || retention.archiveMaximumFutureSkewMinutes > 15) {
+            throw new IllegalArgumentException("archiveMaximumFutureSkewMinutes must be between 0 and 15");
+        }
+        if (retention.archiveParquetPrimaryIntervalMinutes < 1
+                || retention.archiveMaximumStagePartitionsPerCycle < 1
+                || retention.archiveMaximumGenerationsPerCycle < 1
+                || retention.archiveMaximumVerificationsPerCycle < 1
+                || retention.archiveMaximumCycleMinutes < 1) {
+            throw new IllegalArgumentException("Archive cycle limits and intervals must be at least 1");
+        }
     }
 
     private OSCARServiceConfig resolveOscarConfig() {
@@ -161,7 +285,15 @@ public class SpreadsheetHandler implements IFileHandler {
 
     void applyRetentionPolicyToModules() {
         SpreadsheetParser.RetentionPolicyConfig retention = parser.getRetentionPolicyConfig();
-        retention.applyToOscarConfig(resolveOscarConfig());
+        OSCARServiceConfig oscarCfg = resolveOscarConfig();
+        validateRetentionPolicy(retention, oscarCfg, hasActiveTieredArchive(reg));
+        String preservedStoragePath = (oscarCfg != null && oscarCfg.storagePressureRetentionConfig != null)
+                ? oscarCfg.storagePressureRetentionConfig.storagePath
+                : null;
+        retention.applyToOscarConfig(oscarCfg);
+        if (oscarCfg != null && oscarCfg.storagePressureRetentionConfig != null && preservedStoragePath != null) {
+            oscarCfg.storagePressureRetentionConfig.storagePath = preservedStoragePath;
+        }
         if (reg == null)
             return;
         for (IModule<?> module : reg.getLoadedModules()) {

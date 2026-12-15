@@ -40,6 +40,26 @@ public final class AdminConfigSecretGuard {
     public static final String SECRETS_META_KEY = "__secrets";
     public static final String CLEAR_SECRETS_KEY = "__clearSecrets";
 
+    private static final Set<String> ENDPOINT_BINDING_KEYS = Set.of(
+            "remoteHost",
+            "primaryHost",
+            "ancillaryHost",
+            "host",
+            "hostname",
+            "url",
+            "uri",
+            "connectionString",
+            "endpoint",
+            "streamPath",
+            "shareUrl",
+            "serverUrl",
+            "baseUrl",
+            "remotePort",
+            "primaryPort",
+            "ancillaryPort",
+            "port"
+    );
+
     private static final Set<String> PROTECTED_READ_ONLY_CONFIG_CLASSES = Set.of(
             "org.sensorhub.impl.security.BasicSecurityRealmConfig",
             "org.sensorhub.impl.security.session.BasicSessionConfig"
@@ -241,9 +261,11 @@ public final class AdminConfigSecretGuard {
     ) {
         Class<?> effectiveClass = resolveRuntimeClass(incoming, declaredClass);
         JsonObject out = new JsonObject();
+        boolean endpointChanged = hasEndpointBindingChanged(existing, incoming);
 
-        // Preserve any secret fields from existing that the client omitted completely
-        if (existing != null) {
+        // Preserve any secret fields from existing that the client omitted completely,
+        // unless a sibling endpoint changed (prevents forwarding a stored credential to a new host).
+        if (existing != null && !endpointChanged) {
             for (Map.Entry<String, JsonElement> entry : existing.entrySet()) {
                 String key = entry.getKey();
                 if (!incoming.has(key) && !SECRETS_META_KEY.equals(key) && !CLEAR_SECRETS_KEY.equals(key)) {
@@ -270,10 +292,14 @@ public final class AdminConfigSecretGuard {
             if (secret) {
                 if (clearSecrets.contains(dotPath)) {
                     out.addProperty(key, "");
-                } else if (isBlankOrNull(inVal) && prevVal != null && !prevVal.isJsonNull()) {
-                    out.add(key, prevVal.deepCopy());
+                } else if (isBlankOrNull(inVal)) {
+                    if (!endpointChanged && prevVal != null && !prevVal.isJsonNull()) {
+                        out.add(key, prevVal.deepCopy());
+                    } else {
+                        out.addProperty(key, "");
+                    }
                 } else {
-                    out.add(key, inVal != null ? inVal.deepCopy() : JsonNull.INSTANCE);
+                    out.add(key, inVal.deepCopy());
                 }
             } else if (inVal == null || inVal.isJsonNull()) {
                 out.add(key, JsonNull.INSTANCE);
@@ -287,11 +313,11 @@ public final class AdminConfigSecretGuard {
             } else if (inVal.isJsonPrimitive() && inVal.getAsJsonPrimitive().isString()
                     && prevVal != null && prevVal.isJsonPrimitive() && prevVal.getAsJsonPrimitive().isString()) {
                 // If previous string was a URL with userinfo and incoming matches the stripped URL,
-                // keep the original credentialed URL unless explicitly cleared.
+                // keep the original credentialed URL unless explicitly cleared or redirected.
                 String prevStr = prevVal.getAsString();
                 String inStr = inVal.getAsString();
                 SupportBundleRedactor.SanitizedUri prevUri = SupportBundleRedactor.stripUriUserinfo(prevStr);
-                if (prevUri.authConfigured() && prevUri.url().equals(inStr) && !clearSecrets.contains(dotPath)) {
+                if (!endpointChanged && prevUri.authConfigured() && prevUri.url().equals(inStr) && !clearSecrets.contains(dotPath)) {
                     out.addProperty(key, prevStr);
                 } else {
                     out.addProperty(key, inStr);
@@ -303,6 +329,45 @@ public final class AdminConfigSecretGuard {
         return out;
     }
 
+    private static boolean hasEndpointBindingChanged(JsonObject existing, JsonObject incoming) {
+        if (existing == null || incoming == null) {
+            return false;
+        }
+        for (String key : ENDPOINT_BINDING_KEYS) {
+            if (!incoming.has(key) && !existing.has(key)) {
+                continue;
+            }
+            if (!incoming.has(key)) {
+                // Omitted in partial patch; not explicitly redirected.
+                continue;
+            }
+            String prevNorm = normalizeEndpointValue(existing.get(key));
+            String inNorm = normalizeEndpointValue(incoming.get(key));
+            if (!prevNorm.equals(inNorm)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeEndpointValue(JsonElement el) {
+        if (el == null || el.isJsonNull()) {
+            return "";
+        }
+        if (el.isJsonPrimitive()) {
+            JsonPrimitive prim = el.getAsJsonPrimitive();
+            if (prim.isString()) {
+                String raw = prim.getAsString().trim();
+                if (raw.isEmpty()) {
+                    return "";
+                }
+                return SupportBundleRedactor.stripUriUserinfo(raw).url().trim();
+            }
+            return prim.getAsString().trim();
+        }
+        return el.toString();
+    }
+
     private static JsonArray mergeArray(
             JsonArray existing,
             JsonArray incoming,
@@ -310,23 +375,33 @@ public final class AdminConfigSecretGuard {
             Set<String> clearSecrets
     ) {
         JsonArray out = new JsonArray(incoming.size());
+        boolean[] claimed = existing != null ? new boolean[existing.size()] : new boolean[0];
         for (int i = 0; i < incoming.size(); i++) {
             JsonElement inItem = incoming.get(i);
-            JsonElement prevItem = (existing != null && i < existing.size()) ? existing.get(i) : null;
             String elemPath = pathPrefix + "[" + i + "]";
             if (inItem == null || inItem.isJsonNull()) {
                 out.add(JsonNull.INSTANCE);
             } else if (inItem.isJsonObject()) {
-                JsonObject prevObj = (prevItem != null && prevItem.isJsonObject()) ? prevItem.getAsJsonObject() : null;
-                out.add(mergeObject(prevObj, inItem.getAsJsonObject(), null, elemPath, clearSecrets));
+                JsonObject inObj = inItem.getAsJsonObject();
+                JsonObject prevObj = matchExistingArrayObject(existing, claimed, inObj, i);
+                out.add(mergeObject(prevObj, inObj, null, elemPath, clearSecrets));
             } else if (inItem.isJsonArray()) {
+                JsonElement prevItem = (existing != null && i < existing.size() && !claimed[i]) ? existing.get(i) : null;
+                if (prevItem != null) {
+                    claimed[i] = true;
+                }
                 JsonArray prevArr = (prevItem != null && prevItem.isJsonArray()) ? prevItem.getAsJsonArray() : null;
                 out.add(mergeArray(prevArr, inItem.getAsJsonArray(), elemPath, clearSecrets));
-            } else if (inItem.isJsonPrimitive() && inItem.getAsJsonPrimitive().isString()
-                    && prevItem != null && prevItem.isJsonPrimitive() && prevItem.getAsJsonPrimitive().isString()) {
-                SupportBundleRedactor.SanitizedUri prevUri = SupportBundleRedactor.stripUriUserinfo(prevItem.getAsString());
-                if (prevUri.authConfigured() && prevUri.url().equals(inItem.getAsString()) && !clearSecrets.contains(elemPath)) {
-                    out.add(prevItem.getAsString());
+            } else if (inItem.isJsonPrimitive() && inItem.getAsJsonPrimitive().isString()) {
+                JsonElement prevItem = (existing != null && i < existing.size() && !claimed[i]) ? existing.get(i) : null;
+                if (prevItem != null && prevItem.isJsonPrimitive() && prevItem.getAsJsonPrimitive().isString()) {
+                    claimed[i] = true;
+                    SupportBundleRedactor.SanitizedUri prevUri = SupportBundleRedactor.stripUriUserinfo(prevItem.getAsString());
+                    if (prevUri.authConfigured() && prevUri.url().equals(inItem.getAsString()) && !clearSecrets.contains(elemPath)) {
+                        out.add(prevItem.getAsString());
+                    } else {
+                        out.add(inItem.getAsString());
+                    }
                 } else {
                     out.add(inItem.getAsString());
                 }
@@ -335,6 +410,85 @@ public final class AdminConfigSecretGuard {
             }
         }
         return out;
+    }
+
+    private static JsonObject matchExistingArrayObject(
+            JsonArray existing,
+            boolean[] claimed,
+            JsonObject incoming,
+            int fallbackIndex
+    ) {
+        if (existing == null || existing.size() == 0) {
+            return null;
+        }
+        String inIdentity = stableObjectIdentity(incoming);
+        if (inIdentity != null) {
+            for (int j = 0; j < existing.size(); j++) {
+                if (claimed[j]) {
+                    continue;
+                }
+                JsonElement cand = existing.get(j);
+                if (cand != null && cand.isJsonObject()) {
+                    String candIdentity = stableObjectIdentity(cand.getAsJsonObject());
+                    if (inIdentity.equals(candIdentity)) {
+                        claimed[j] = true;
+                        return cand.getAsJsonObject();
+                    }
+                }
+            }
+            return null;
+        }
+        if (fallbackIndex < existing.size() && !claimed[fallbackIndex]) {
+            JsonElement cand = existing.get(fallbackIndex);
+            if (cand != null && cand.isJsonObject()) {
+                claimed[fallbackIndex] = true;
+                return cand.getAsJsonObject();
+            }
+        }
+        return null;
+    }
+
+    private static String stableObjectIdentity(JsonObject obj) {
+        if (obj == null) {
+            return null;
+        }
+        String id = nonBlankString(obj, "id");
+        if (id != null) {
+            return "id:" + id;
+        }
+        String objClass = nonBlankString(obj, AdminConfigJsonCodec.OBJ_CLASS_FIELD);
+        String host = firstNonBlankEndpoint(obj);
+        String streamPath = nonBlankString(obj, "streamPath");
+        if (host != null || streamPath != null) {
+            return "ep:" + (objClass != null ? objClass : "")
+                    + "|" + (host != null ? host : "")
+                    + "|" + (streamPath != null ? streamPath : "");
+        }
+        String username = nonBlankString(obj, "username");
+        if (username != null) {
+            return "user:" + username;
+        }
+        return null;
+    }
+
+    private static String firstNonBlankEndpoint(JsonObject obj) {
+        for (String key : new String[]{"remoteHost", "primaryHost", "host", "hostname", "url", "uri", "connectionString", "endpoint", "shareUrl"}) {
+            if (obj.has(key)) {
+                String norm = normalizeEndpointValue(obj.get(key));
+                if (!norm.isEmpty()) {
+                    return norm;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String nonBlankString(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull() || !obj.get(key).isJsonPrimitive()) {
+            return null;
+        }
+        String val = obj.get(key).getAsString().trim();
+        return val.isEmpty() ? null : val;
     }
 
     private static boolean isBlankOrNull(JsonElement el) {
@@ -353,8 +507,8 @@ public final class AdminConfigSecretGuard {
             String name = obj.get("objClass").getAsString();
             if (name != null && !name.isBlank()) {
                 try {
-                    return Class.forName(name);
-                } catch (ClassNotFoundException ignored) {
+                    return AdminConfigJsonCodec.resolveClassForInspection(name);
+                } catch (ClassNotFoundException | IllegalArgumentException ignored) {
                     // Fall back to declared type
                 }
             }

@@ -1,4 +1,4 @@
-# Руководство администратора и оператора OSCAR 4.5.0 (Gelato)
+# Руководство администратора и оператора OSCAR 4.5.5 (Gelato)
 
 Настоящее руководство охватывает полный цикл первичной настройки и повседневной эксплуатации: установление доверия к сертификату, вход в систему, геопривязку схемы объекта, импорт и ручное создание полос, обработку (адъюдикацию) тревог и сбор доказательных материалов, просмотр событий, национальную статистику, формирование отчётов и федерацию узлов.
 
@@ -39,7 +39,7 @@
 
 Вам потребуются:
 
-- установленный и работающий экземпляр OSCAR 4.5.0;
+- установленный и работающий экземпляр OSCAR 4.5.5;
 - URL-адрес OSCAR — обычно `https://oscar.local/`, если при развёртывании не было выбрано другое имя хоста;
 - учётная запись администратора для доступа к `/admin/`;
 - утверждённое изображение схемы объекта и значения широты и долготы её нижнего левого и верхнего правого углов;
@@ -72,7 +72,7 @@
 | **Суточный файл (Daily File) и коды записей (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Суточный CSV-журнал сырых сообщений РПМ по каждой полосе, синхронно записываемый в отказоустойчивый суточный журнал OSCAR (в потоковом режиме в реальном времени без дублирования строк в PostgreSQL или Parquet) и бесшовно доступный как для текущего активного журнала, так и для CSV завершённых суток. Основные коды: `GB`/`NB` = гамма-/нейтронный фон, `GS` = начало занятия полосы, `GC`/`NC` = профиль счёта гамма-/нейтронного излучения, `GA`/`NA`/`NS` = гамма-/нейтронная тревога, `GX` = окончание занятия полосы, `TT`/`TC` = срабатывание/сброс вскрытия (тампера), а `SG1`–`SG3`/`SN1`–`SN2` = суточные аппаратные параметры настройки гамма-/нейтронных каналов (применяются к драйверу Rapiscan автоматически). |
 | **UUID события (Event UUID)** | Глобально уникальный идентификатор (`UUID`), присваиваемый каждому событию занятия полосы, чтобы операторы могли искать события, экспортировать QR-сводки и точно отслеживать событие в отчётах и на объединённых в федерацию узлах. |
 | **Оперативное представление (Operational View)** | Именованный фильтр, выбираемый в раскрывающемся списке **Scoped View** верхней панели (или через URL `?view=<key>` / `/view/<key>`), который ограничивает разделы Dashboard, Events, Status of Health, Map и Report Generator на рабочей станции заданной группой полос с учётом назначенных пользователю прав доступа к представлениям. |
-| **Холодный уровень Parquet (`PARQUET_PRIMARY`)** | Единственный режим хранения OSCAR 4.5.0 на базе PostgreSQL и PostGIS. PostgreSQL удерживает 30-минутное активное буферное окно, после чего фоновая архивация автоматически экспортирует завершённые разделы в сжатые архивы Apache Parquet — отделяя высокочастотную однократно записываемую телеметрию от уплотнённых индексируемых архивов событий, — в то время как суточные файлы пишутся в журнал напрямую без тройного хранения. |
+| **Холодный уровень Parquet (`PARQUET_PRIMARY`)** | Единственный режим хранения OSCAR 4.5.5 на базе PostgreSQL и PostGIS. PostgreSQL удерживает 30-минутное активное буферное окно, после чего фоновая архивация автоматически экспортирует завершённые разделы в сжатые архивы Apache Parquet — отделяя высокочастотную однократно записываемую телеметрию от уплотнённых индексируемых архивов событий, — в то время как суточные файлы пишутся в журнал напрямую без тройного хранения. |
 | **Удерживаемый 5-кадровый набор (Retained 5-Frame Media)** | Для каждого тревожного занятия полосы OSCAR извлекает 5 равномерно распределённых снимков JPEG (`frame-01.jpg` – `frame-05.jpg`). Через 30 дней второстепенные кадры (`01`, `02`, `04`, `05`) удаляются, а центральный ключевой кадр (`frame-03.jpg`) сохраняется. |
 | **Распознавание номеров контейнеров и госномеров (`Vehicle OCR`)** | Необязательное фоновое распознавание по каждой полосе (по умолчанию отключено), которое асинхронно считывает коды морских контейнеров ISO 6346 (с проверкой контрольной цифры) и номерные знаки при наличии свободных ресурсов ЦП и памяти сервера. Сохраняет вырезки-доказательства JPEG по датам рядом с `frame-03.jpg` (срок хранения по умолчанию — 365 дней) и автоматически заполняет **Vehicle ID** для проверенных контейнеров или номеров с высокой уверенностью (`>= 85%`); при снятом флажке **Alarms Only** клипы без тревоги сканируются и немедленно удаляются. |
 | **Инспекция грузов ИДК (`Cargo NII`, `WCO UFF 2.0` и `3.0.0`)** | Необязательная интеграция (по умолчанию отключена) с архивами коммерческих рентгеновских инспекционно-досмотровых комплексов (`.uff`). Операторы могут загружать локальные файлы `.uff` в разделе **Secondary Inspection** в любой момент, а администраторы — подключать сетевой ресурс только для чтения для асинхронного шардированного индексирования от новых к старым, просмотра 16-битных рентгенограмм и точного или нечёткого (с точностью до 1 символа) сопоставления контейнеров и номерных знаков. |
@@ -85,7 +85,7 @@
 | **Светозвуковая сигнализация РПМ (`WebRelay-Quad`)** | Необязательная интеграция сетевого реле по полосам (по умолчанию отключена) для модулей сухих контактов стоек и вспомогательного оборудования ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`). Поддерживает **автоматический режим (`AUTO`)** фильтрации тревог (подавление физических ламп и сирены при `Code 9999: EML Non-Threat` и опционально при `Code 9998`, импульсную подачу сигналов гамма/нейтрон при реальных тревогах и безопасный отказ при остановке), **сквозной режим (`PASS_THROUGH`)**, **отключение звука (`MUTED`)** и ручное управление администратором в реальном времени. |
 | **Пограничный прокси РПМ для параллельной работы с CAS (`oscar-rpm-proxy`)** | Необязательный изолированный контейнерный сервис (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) для порталов, где OSCAR работает параллельно с существующей центральной станцией тревог (CAS). Разветвляет от `1` до `50` TCP-потоков РПМ Rapiscan с задержкой `< 1 ms` в режиме сопоставления портов (`11601..11650`) или прозрачного виртуального IP `:1600`, воспроизводит кэшированные кадры настройки, сохраняет подключение CAS при перезапусках и обновлениях OSCAR и передаёт физический обрыв связи РПМ за `<= 4.0 s`. |
 | **Пользовательские панели мониторинга (`/dashboards`)** | Подключаемое многовиджетное рабочее пространство в левой панели навигации, не изменяющее стандартные страницы OSCAR. Предоставляет готовые шаблоны (**Multi-Lane Wallboard**, **Alarm & Map Overview**, **Statistics Overview**, **Dashboard** и **Blank dashboard**), изоляцию по операторам и представлениям, проверяемый импорт/экспорт JSON (`<= 512 KiB`), глобальный звуковой контроль тревог и ограничители производительности для 50 полос (`<= 4` виджетов живого видео, `<= 6` живых графиков и автообновление статистики `>= 60 s`). |
-| **Система мобильных детекторов (Mobile Detector System)** | Отдельный модуль SensorHub Admin для носимых рюкзаков **RS-350** (спектры на 1024 канала + `WebID`) и портативных детекторов **Kromek D5** (спектры на 4096 каналов), позволяющий чётко отделять мобильные устройства от стационарных транспортных порталов. Регистрирует GPS-маршруты патрулирования и очаги тревог на **Карте (`/map`)**, поддерживает сигналы присутствия в помещениях/без GPS на странице **Состояние системы (`/health`)** и отображает спектры в реальном времени в **Lane View (`/lane-view`)**. |
+| **Система мобильных детекторов (Mobile Detector System)** | Отдельный модуль Консоли администратора (`/admin/`) для носимых рюкзаков **RS-350** (спектры на 1024 канала + `WebID`) и портативных детекторов **Kromek D5** (спектры на 4096 каналов), позволяющий чётко отделять мобильные устройства от стационарных транспортных порталов. Регистрирует GPS-маршруты патрулирования и очаги тревог на **Карте (`/map`)**, поддерживает сигналы присутствия в помещениях/без GPS на странице **Состояние системы (`/health`)** и отображает спектры в реальном времени в **Lane View (`/lane-view`)**. |
 | **ИБП и управляемое корректное выключение (UPS & Controlled Graceful Shutdown)** | Необязательный встроенный мониторинг электропитания хоста (`oscar.sh ups` в Linux; `oscar.bat ups` в Windows 11), скрытый, если не настроен. При включении раздел **Состояние системы (`/health`)** отображает текущий заряд батареи, оставшееся время работы и нагрузку, на каждой странице OSCAR Viewer появляется верхний баннер **UPS Power Alert** при пропадании сетевого питания или неисправности, а достижение порогов низкого заряда запускает упорядоченное, безопасное для базы данных выключение (завершение операций OSCAR и сброс буферов PostgreSQL перед отключением питания). |
 | **Долгосрочное состояние системы (Предиктивное состояние подсистем / Predictive Subsystem Health)** | Ограниченный по сложности `O(1)` механизм почасовой агрегации и многомесячного анализа трендов, отслеживающий детекторы порталов, камеры, OCR, мобильные устройства, сеть объекта, накопители/температуру хоста, питание ИБП и контроллеры в сжатых месячных шардах (`<stateDir>/subsystem-health/`) без SQL-индексов и без запросов к DuckDB при обращениях пользовательского интерфейса. |
 | **Индикатор обслуживания (`DTC`)** | Диагностический код неисправности (`DIAG-...`), выставляемый с уровнем серьёзности `ADVISORY`, `MAINTENANCE` или `CRITICAL`, когда устойчивая телеметрия нарушает откалиброванные правила. Каждая карточка содержит наблюдаемые данные, влияние на работу оператора, вероятные причины, полевые проверки и происхождение правила (`Diagnosed by:` / `ruleId@version`), а также поддерживает интеллектуальное повторное взведение (Smart Re-Arming: `Snooze`, `Dismiss at Baseline`, `Resolve`). |
@@ -164,13 +164,34 @@ OSCAR использует протокол HTTPS. При развёртыван
 
 Используйте переключатель языка (или раздел **Settings**, отмеченный **значком шестерёнки**) в верхней части интерфейса администрирования или OSCAR Viewer. На узких экранах смартфонов (`< 900 px`) в верхней панели OSCAR Viewer отображается компактная кнопка со значком глобуса и кодом языка (например, `RU`), открывающая полное меню выбора; переключатель также доступен в боковом меню навигации и в разделе **Settings**. Поддерживаются английский, испанский, французский и греческий языки. Выбранный язык является общим для обоих интерфейсов и вступает в силу при загрузке или перезагрузке целевого интерфейса. Данная вкладка README автоматически открывает локализованную версию руководства, а все 40 встроенных автономных видеоинструкций в формате `1080p` `30 fps` содержат дорожки субтитров на английском (`en`), испанском (`es`), французском (`fr`) и греческом (`el`) языках, которые переключаются автоматически в соответствии с выбранным языком оператора. После любого обновления OSCAR откройте **Help (`?`) → What's New**, чтобы ознакомиться с изменениями элементов управления и сразу перейти к обновлённым вкладкам справки и видеоинструкциям.
 
-### 3.2 Три действия, которые легко перепутать
+### 3.2 Единая консоль администратора (`/admin/`), предупреждения, Опасная зона и журнал аудита
 
-- **Upload** (Загрузить) немедленно отправляет выбранный файл в OSCAR и, в случае CSV, создаёт новые полосы в активном реестре модулей в оперативной памяти. При этом постоянная конфигурация модулей на диск не записывается.
-- **Apply Changes** (Применить изменения) фиксирует отображаемую в данный момент форму модуля и обновляет его рабочую конфигурацию во время выполнения.
-- **Save** (Сохранить) в заголовке интерфейса администрирования открывает диалог подтверждения. Выберите **Yes** и дождитесь сообщения **SensorHub Configuration Saved** — только после этого полная конфигурация модулей записана на диск и сохранится после перезапуска.
+OSCAR `4.5.0+` заменяет устаревший интерфейс Vaadin `/sensorhub/admin` (`302 -> /admin/`) на нативную **Консоль администратора** на 11 языках (`/admin/`). Кнопка **Save & Apply** атомарно сохраняет `config.json` за один шаг; поддерживаются маскирование секретов (`hasSecret`), предупреждения, красная **Опасная зона**, заблокированные на сервере инфраструктурные поля и ограниченный **Журнал аудита настроек** (`/admin?tab=auditLog`, `<= 10 МиБ`, экспорт CSV/JSON и включение в пакет поддержки).
 
-После любой успешной настройки нажимайте **Apply Changes**, где это доступно, а затем **Save**. Сообщение об успешной загрузке файла подтверждает лишь то, что файл принят системой; само по себе оно не доказывает, что каждое устройство может подключиться или что все изменения сохранены на диске.
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>Видеогид (#44): Предупреждения, Опасная зона, заблокированные поля и журнал аудита</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский" default>
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 Управление пользователями и доступом без ИТ (`/users`), автономные Passkey, постоянные сеансы и массовая регистрация по QR
 
@@ -194,6 +215,7 @@ OSCAR использует протокол HTTPS. При развёртыван
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#19, 24.4s): Управление пользователями, массовые QR-приглашения, автономные Passkey и токены федерации</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@ OSCAR использует протокол HTTPS. При развёртыван
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 Встроенный 4-уровневый справочник архитектуры и сети объекта без секретов (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@ OSCAR `4.5.0+` формирует актуальный **Справочник а
 
 ## 4. Настройка модуля службы OSCAR
 
-В левой панели навигации откройте **Services > OSCAR Service Module**.
+Откройте **`/admin/`** и выберите вкладку **Служба OSCAR**.
 
 ![Общая конфигурация модуля службы OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -302,6 +325,7 @@ OSCAR отслеживает обработанные наблюдения и м
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#04, 12.3s): Настройка хранения в модуле службы OSCAR и пользовательских кодов диспозиции</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@ OSCAR отслеживает обработанные наблюдения и м
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#07, 11.8s): Загрузка внешнего плагина EML VM-250 и включение EML для отдельных полос</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@ OSCAR отслеживает обработанные наблюдения и м
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. Создание и загрузка геопривязанной схемы объекта
@@ -379,13 +406,14 @@ OSCAR отслеживает обработанные наблюдения и м
 
 ![Успешная загрузка схемы объекта](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. Нажмите **Apply Changes**, а затем общую кнопку **Save**.
+4. Нажмите **Save & Apply**, а затем общую кнопку **Save**.
 5. Откройте или перезагрузите OSCAR Viewer и убедитесь, что изображение совпадает с картой и заполняет начальную область просмотра.
 
 Загрузка другого корректного изображения заменяет активную ссылку на схему, не изменяя координаты полос. Если при загрузке сообщается о некорректных или отсутствующих границах, исправьте порядок и диапазон координат и повторите попытку.
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#06, 14.9s): Настройка системы полосы и геопривязанной схемы объекта</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@ OSCAR отслеживает обработанные наблюдения и м
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. Импорт и экспорт полос с помощью `config.csv`
@@ -411,7 +440,7 @@ OSCAR отслеживает обработанные наблюдения и м
 ![Успешная загрузка CSV-файла](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. Откройте раздел **Sensors** и проверьте каждую новую полосу и её сгенерированные дочерние модули РПМ/камер. Загрузка выполняется асинхронно, поэтому подождите, пока появятся все строки.
-5. Скорректируйте необходимые параметры отдельных полос, нажмите **Apply Changes**, затем общую кнопку **Save**, подтвердите выбор кнопкой **Yes** и дождитесь сообщения **SensorHub Configuration Saved**. Открытие диалога подтверждения без нажатия **Yes** не сохраняет изменения. Пока глобальное сохранение **Save** не завершится успешно, импортированные полосы существуют только в оперативной памяти и могут исчезнуть при перезапуске.
+5. Скорректируйте необходимые параметры отдельных полос, нажмите **Save & Apply**, затем общую кнопку **Save**, подтвердите выбор кнопкой **Yes** и дождитесь сообщения **SensorHub Configuration Saved**. Открытие диалога подтверждения без нажатия **Yes** не сохраняет изменения. Пока глобальное сохранение **Save** не завершится успешно, импортированные полосы существуют только в оперативной памяти и могут исчезнуть при перезапуске.
 6. Во время запланированного окна проверки перезапустите OSCAR с помощью поддерживаемой команды развёртывания, войдите в систему повторно и убедитесь, что все ожидаемые полосы и их дочерние модули РПМ/камер снова отображаются в разделе **Sensors**. Не считайте импорт завершённым, пока не пройдёте эту проверку с перезапуском.
 
 ![Импортированные полосы в разделе Sensors](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@ OSCAR отслеживает обработанные наблюдения и м
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#05, 10.6s): Синхронизация конфигурации нескольких полос через таблицу (config.csv)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@ OSCAR отслеживает обработанные наблюдения и м
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 Точная схема CSV
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv`, а затем `.\oscar.bat rpm-proxy start`
 
-Загрузите сгенерированный файл `oscar-proxied-lanes.csv` в OSCAR (**Upload Lane Configuration Spreadsheet (CSV)** -> **Apply Changes** -> глобальная кнопка **Save**), чтобы OSCAR подключался к локальным слушателям `oscar-rpm-proxy`, пока действующая система CAS продолжает работать без перерывов.
+Загрузите сгенерированный файл `oscar-proxied-lanes.csv` в OSCAR (**`/admin/` → Lanes & CSV → Import CSV → Confirm & Import**), чтобы OSCAR подключался к локальным слушателям `oscar-rpm-proxy`, пока действующая система CAS продолжает работать без перерывов.
 
 ## 7. Ручное создание системы полосы
 
 Ручное создание удобно при добавлении одной полосы, настройке нестандартного оборудования или поиске неисправностей. На объектах с большим количеством полос рекомендуется использовать импорт CSV с последующей проверкой каждой полосы.
 
-### 7.1 Выбор правильного действия добавления
+### 7.1 Добавление, настройка или вывод полосы из эксплуатации в `/admin/`
 
-Щёлкните правой кнопкой мыши по узлу **Sensors** или воспользуйтесь кнопкой добавления, чтобы создать полосу верхнего уровня. В контекстном меню:
-
-- **Add New Module** создаёт модуль верхнего уровня. Используйте этот пункт для новой **Lane System**.
-- **Add Submodule** создаёт дочерний модуль внутри выбранной системы. Используйте его для ручного добавления драйвера к существующей полосе. Не создавайте одну Lane System внутри другой, если вложенные системы не требуются намеренно.
-- **Restart**, **Stop** и **Force Init** управляют выбранным модулем.
-- **Remove Module** удаляет конфигурацию модуля. Если для полосы включён параметр **Delete Data on Lane Removal**, удаление также стирает накопленные наблюдения, потоки данных и системные записи этой полосы.
-- **Select/Deselect All** изменяет только выделение элементов в дереве.
+В **Консоли администратора** (`/admin/`) откройте **Полосы и CSV** и нажмите **Добавить полосу** (или **Все модули** → **Добавить модуль**). Удаление полосы (`4.5.5+`) мгновенно скрывает её с живой **Карты** (`/map`), **Панели** и **Состояния систем**, полностью сохраняя 100% исторических событий, тревог, спектров N42 и отчётов в **Журнале событий** и **Отчётах**.
 
 ![Контекстное меню раздела Sensors](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -561,7 +586,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Operational View Keys | Необязательный список ключей представлений рабочих станций, которым разрешено отображать эту полосу. Добавляйте каждый ключ отдельно; используйте 1–63 строчные буквы ASCII (`a`–`z`), цифры или дефисы без дефиса в начале или конце. Оставьте пустым, если полоса не должна привязываться к ограниченному представлению. |
 | Extended Occupancy Threshold (min) | Длительность в минутах (`1`–`1440`, по умолчанию `1`), по истечении которой активное занятие полосы публикует наблюдение `Fault - Extended Occupancy` и увеличивает счётчик неисправностей `Ext-Occ` полосы. Когда длительное занятие завершается только гамма-тревогой (без нейтронной тревоги), OSCAR скрывает его из активной очереди панели мониторинга и автоматически адъюдицирует как **Code 9998: Extended Occupancy Gamma Alarm**. |
 | Vehicle OCR | Необязательное распознавание кодов контейнеров и номерных знаков по полосам (отключено по умолчанию, при отключении не создаёт накладных расходов во время работы). Параметры настройки OCR по полосам см. в разделе 7.5. |
-| RPM Lights & Sound (`WebRelay-Quad`) | Необязательные параметры реле ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) для полосы (отключены по умолчанию): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, хост и тайминги основного/вспомогательного реле, ручное управление **Lights & Sound** (**значок мегафона**) в реальном времени в SensorHub Admin и Viewer, а также сохранение при двустороннем обмене в `config.csv`. |
+| RPM Lights & Sound (`WebRelay-Quad`) | Необязательные параметры реле ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) для полосы (отключены по умолчанию): `Operating Mode` (`AUTO`, `PASS_THROUGH`, `MUTED`), `Suppress Extended Occupancy Gamma (Code 9998)`, хост и тайминги основного/вспомогательного реле, ручное управление **Lights & Sound** (**значок мегафона**) в реальном времени в Admin Console (`/admin/`) и Viewer, а также сохранение при двустороннем обмене в `config.csv`. |
 | Delete Data on Lane Removal | По умолчанию включено. При включении удаление полосы стирает её записи в базе данных. Снимите этот флажок, если при выводе из эксплуатации необходимо сохранить исторические данные. |
 | Data Source Info | Необязательные унаследованные метаданные, отображаемые в некоторых сборках; используйте только при наличии требований модели SensorML/источников данных объекта. |
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#29): Настройка и управление физической светозвуковой сигнализацией РПМ по полосам (WebRelay-Quad)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 Вкладка Fixed Location
@@ -649,7 +676,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 ### 7.6 Завершение и проверка
 
 1. Проверьте каждую вкладку.
-2. Добавьте модуль или нажмите **Apply Changes**, если редактируете существующую полосу.
+2. Добавьте модуль или нажмите **Save & Apply**, если редактируете существующую полосу.
 3. Дождитесь инициализации полосы и сгенерированных дочерних модулей.
 4. Раскройте полосу в дереве **Sensors**. Убедитесь в наличии одного нужного РПМ, всех нужных камер и — для RS350 — процесса занятия полосы.
 5. При необходимости скорректируйте настройки дочерних модулей и убедитесь, что каждый обязательный модуль перешёл в состояние **Started**.
@@ -659,6 +686,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#17, 32.4s): Настройка Vehicle OCR, сравнение повторных проездов и адъюдикация</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 Создание системы мобильных детекторов (рюкзак `RS-350` и детекторы `Kromek D5`)
 
-Чтобы вести мониторинг носимого рюкзака **RS-350** или портативного детектора **Kromek D5** без стационарных транспортных порталов, щёлкните правой кнопкой мыши **Sensors -> Add New Module** и выберите **Mobile Detector System**:
+Чтобы вести мониторинг носимого рюкзака **RS-350** или портативного детектора **Kromek D5** без стационарных транспортных порталов, щёлкните правой кнопкой мыши **`/admin/` → Mobile Detectors → Add Mobile Detector** и выберите **Mobile Detector System**:
 
 1. Введите **Module Name** (`12` символов или меньше, например `Walker01`), **Unique ID** (например `backpack-01`, преобразуется в `urn:osh:system:lane:backpack-01`) и при необходимости **Operational View Keys**.
-2. В разделе **Detector Connection** выберите **RS-350 Backpack** (поток ANSI N42.42 XML, например `198.51.100.40`, порт `10110`) или **Kromek D5** (опрос по протоколу SLIP с частотой 1 Гц, например `198.51.100.41`, порт `10111`), затем нажмите **Apply Changes**, запустите модуль и нажмите глобальную кнопку **Save**.
+2. В разделе **Detector Connection** выберите **RS-350 Backpack** (поток ANSI N42.42 XML, например `198.51.100.40`, порт `10110`) или **Kromek D5** (опрос по протоколу SLIP с частотой 1 Гц, например `198.51.100.41`, порт `10111`), затем нажмите **Save & Apply**, запустите модуль и нажмите глобальную кнопку **Save**.
 3. Модуль **Mobile Detector System** автоматически включает отслеживание GPS-местоположения, отделяя мобильные приборы от стационарных порталов RS-350/D5 и скрывая параметры стационарных камер, Vehicle OCR, длительного занятия (`Code 9998`) и WebRelay. Все потоки координат, тревог и радиометрии мобильных приборов автоматически архивируются в `PARQUET_PRIMARY`.
 4. В OSCAR Viewer раздел **Map** (`/map`) отображает живые GPS-треки с частотой `1 Hz` и всплывающие маркеры очагов тревоги, **Status of Health** (`/health`) сохраняет статус `Online` внутри помещений при отсутствии GPS (`Indoor / GPS unavailable`), а **Lane View** (`/lane-view`) в реальном времени выводит **1024-канальные** спектры RS-350 (`WebID`) или **4096-канальные** спектры Kromek D5 наряду с формой адъюдикации тревог.
 
@@ -681,6 +710,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#33): Настройка и отслеживание мобильных детекторов излучения (рюкзак RS-350 и Kromek D5)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### Телефонные детекторы Android OSCAR-MIKE (`4.5.5+`) и роль `mobile-ingest`
+
+В `/admin/` → **Мобильные детекторы** → **Добавить мобильный детектор** выберите **Телефон OSCAR-MIKE** (хост и порт не требуются; телефон отправляет данные по HTTPS на `/sensorhub/buckets/mobile/<laneKey>`). Создайте учётную запись **`mobile-ingest`** в `/users` (только загрузка, без доступа к веб-интерфейсу) и при необходимости включите маршрут Hub командой `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on`.
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>Видеогид (#43): Телефонные детекторы OSCAR-MIKE, роль mobile-ingest и Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский" default>
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. Работа в OSCAR Viewer
@@ -734,6 +793,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#09, 12.9s): Мониторинг живой панели на 50 полос и просмотр строк тревог</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 Быстрая адъюдикация на панели мониторинга
@@ -780,6 +841,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#12, 27.0s): Фильтрация журнала событий по категориям UpSet, Vehicle ID, коду адъюдикации и Event UUID</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 Подробности события (Event Details)
@@ -812,6 +875,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#13, 19.4s): Просмотр удерживаемых 5-кадровых медиафайлов, вывода суточного файла и адъюдикация</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 Полный цикл адъюдикации и сбора доказательств
@@ -894,6 +959,7 @@ OSCAR может упаковать компактную сводку трево
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#14, 25.2s): Экспорт тревоги по QR и автономная проверка в изолированной передаче</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ OSCAR может упаковать компактную сводку трево
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 Мониторинг состояния системы (Status of Health)
@@ -913,7 +980,7 @@ OSCAR может упаковать компактную сводку трево
 - **Last update** — локальное время браузера, когда для данной строки поступило последнее обновление подключения или неисправности.
 - **Баннер TLS-сертификата шлюза** появляется автоматически в верхней части `/health` (через `GET /sensorhub/oscar/diagnostics/tls-status`) только тогда, когда до истечения срока действия активного HTTPS-сертификата шлюза остаётся менее `30 days` (предупреждение), менее `7 days` (критично) либо сертификат истёк, предлагая администраторам обновить его командой `sudo bash oscar.sh refresh-tls` (Ubuntu) или `.\oscar.bat refresh-tls` (Windows 11).
 
-Для каждой полосы на стороне сервера задаётся **порог длительного занятия (мин)** (`extendedOccupancyThresholdMinutes`, от `1` до `1440` минут, по умолчанию `1` минута) в SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Когда транспортное средство занимает полосу не менее этого порога, полоса публикует `Fault - Extended Occupancy` в потоке `occupancyStatus`, активирует индикатор **Extended occupancy** и увеличивает счётчик неисправностей `Ext-Occ` полосы в Национальной статистике и отчётах по полосам до освобождения полосы. Если такое длительное занятие завершается **только гамма-тревогой** (`gammaAlarm = true` и `neutronAlarm = false`), OSCAR скрывает его из активной очереди панели мониторинга и автоматически адъюдицирует как **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`), тогда как любое длительное занятие с нейтронной тревогой остаётся активной тревогой, требующей адъюдикации оператором. На странице `/health` операторы также могут ввести локальное для браузера значение от 1 до 1440 минут в поле **Extended occupancy threshold**, чтобы мгновенно пересчитать отображение длительности занятия в этом браузере без изменения серверных наблюдений, адъюдикаций или отчётов.
+Для каждой полосы на стороне сервера задаётся **порог длительного занятия (мин)** (`extendedOccupancyThresholdMinutes`, от `1` до `1440` минут, по умолчанию `1` минута) в Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Когда транспортное средство занимает полосу не менее этого порога, полоса публикует `Fault - Extended Occupancy` в потоке `occupancyStatus`, активирует индикатор **Extended occupancy** и увеличивает счётчик неисправностей `Ext-Occ` полосы в Национальной статистике и отчётах по полосам до освобождения полосы. Если такое длительное занятие завершается **только гамма-тревогой** (`gammaAlarm = true` и `neutronAlarm = false`), OSCAR скрывает его из активной очереди панели мониторинга и автоматически адъюдицирует как **Code 9998: Extended Occupancy Gamma Alarm** (`username = "AUTO"`), тогда как любое длительное занятие с нейтронной тревогой остаётся активной тревогой, требующей адъюдикации оператором. На странице `/health` операторы также могут ввести локальное для браузера значение от 1 до 1440 минут в поле **Extended occupancy threshold**, чтобы мгновенно пересчитать отображение длительности занятия в этом браузере без изменения серверных наблюдений, адъюдикаций или отчётов.
 
 Сообщения о вскрытии (tamper) у Rapiscan передают переходы состояний, а не периодически повторяемый снимок. [Руководство DOE/PNNL по обслуживанию Rapiscan](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) указывает, что РПМ отправляет `TT` один раз при срабатывании контролируемой двери или питания и `TC` один раз при снятии этого состояния. По политике OSCAR каждое вновь установленное соединение Rapiscan сначала публикует базовый статус вскрытия **Clear** перед обработкой сообщений устройства. Последующий код `TT` немедленно переводит его в **Fault**, а последующий `TC` восстанавливает **Clear**. Отсутствующий или нечитаемый поток данных о вскрытии остаётся в статусе **Unknown**.
 
@@ -921,6 +988,7 @@ OSCAR может упаковать компактную сводку трево
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#15, 10.2s): Мониторинг состояния РПМ/камер и геопривязанной карты объекта</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ OSCAR может упаковать компактную сводку трево
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Предиктивное состояние подсистем («Долгосрочное состояние системы»)
@@ -987,6 +1056,7 @@ OSCAR выполняет взаимную нормализацию полос п
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#37, 71s): Сортировка предиктивного состояния подсистем, проверка после обслуживания и матрица парка</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ OSCAR выполняет взаимную нормализацию полос п
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Встроенный мониторинг ИБП и активные оповещения об отключении питания
@@ -1010,6 +1081,7 @@ OSCAR выполняет взаимную нормализацию полос п
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#36): Настройка встроенного мониторинга ИБП, оповещений о потере питания и управляемого выключения</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ OSCAR выполняет взаимную нормализацию полос п
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 Работа на рабочей станции с оперативным представлением
@@ -1027,6 +1100,7 @@ OSCAR выполняет взаимную нормализацию полос п
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#10, 11.4s): Ограничение полос рабочей станции с помощью безопасных оперативных представлений</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ OSCAR выполняет взаимную нормализацию полос п
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 Просмотр живого видео полосы
@@ -1050,6 +1125,7 @@ OSCAR выполняет взаимную нормализацию полос п
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#11, 12.0s): Просмотр живого видеопотока камеры полосы и гамма-/нейтронных кривых</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ OSCAR выполняет взаимную нормализацию полос п
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 Подключаемые пользовательские панели виджетов (`/dashboards`)
@@ -1071,6 +1148,7 @@ OSCAR выполняет взаимную нормализацию полос п
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#32): Создание, ограничение области и экспорт пользовательских панелей виджетов (/dashboards)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ OSCAR выполняет взаимную нормализацию полос п
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. Национальная статистика
@@ -1101,6 +1180,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#38, 44s): Аудит оценки операторов, ограничителей массовой адъюдикации и контрольных отчётов</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Вкладка Operational Analytics в National View с 10-летним 120-месячным представлением, общими занятиями и долей тревог, SLA доступности РПМ и камер и графиком динамики трафика и тревог с 2017-01 по 2026-12](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#39, 51.5s): Анализ многолетней оперативной аналитики, SLA доступности и межобъектных сравнений парка</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. Формирование отчётов
@@ -1163,6 +1246,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#16, 19.6s): Анализ национальной статистики и генерация многоформатных отчётов</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. Федерация узлов
@@ -1204,6 +1289,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#08, 16.9s): Вход в OSCAR Viewer, смена языка и управление узлами</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 Многоузловой поиск транспортных средств, сводные отчёты об инцидентах и централизованный отзыв пользователей
@@ -1226,6 +1313,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#20, 28.4s): Федерация многообъектных узлов, поиск транспортных средств по порталам и отчёты</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#21, 24.0s): Подключение пользователей Authentik SSO с Passkey и отзыв доступа на всех уровнях</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. Хранение и сроки удержания данных
 
-В OSCAR 4.5.0 (Gelato) применяется многоуровневая архитектура хранения на базе PostgreSQL 19.0 + PostGIS 3.7.0 и Apache Parquet V2, рассчитанная на 10-летнюю эксплуатацию на объектах с 50 полосами:
+В OSCAR 4.5.5 (Gelato) применяется многоуровневая архитектура хранения на базе PostgreSQL 19.0 + PostGIS 3.7.0 и Apache Parquet V2, рассчитанная на 10-летнюю эксплуатацию на объектах с 50 полосами:
 
-- **Многоуровневое хранилище PostgreSQL и Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` является единственным режимом хранения OSCAR 4.5.0 (временная учебная песочница Training Sandbox также работает в режиме `PARQUET_PRIMARY` с отключённой холодной архивацией). Оперативные, доказательные данные и данные мобильных детекторов поступают в 30-минутные буферные окна PostgreSQL и автоматически архивируются в сжатые файлы Apache Parquet V2 через пять минут после закрытия каждого окна — отделяя высокочастотную однократно записываемую телеметрию от уплотнённых индексируемых архивов событий (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). После точной проверки количества строк и целостности завершённые буферные разделы удаляются автоматически, удерживая размер PostgreSQL небольшим. Адъюдикации и повторные адъюдикации архивных событий применяются корректно без перезаписи исторических файлов Parquet, а каждое удаление проверяет принадлежность архива, целостность и активные юридические удержания по принципу безопасного отказа (fail-closed).
+- **Многоуровневое хранилище PostgreSQL и Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` является единственным режимом хранения OSCAR 4.5.5 (временная учебная песочница Training Sandbox также работает в режиме `PARQUET_PRIMARY` с отключённой холодной архивацией). Оперативные, доказательные данные и данные мобильных детекторов поступают в 30-минутные буферные окна PostgreSQL и автоматически архивируются в сжатые файлы Apache Parquet V2 через пять минут после закрытия каждого окна — отделяя высокочастотную однократно записываемую телеметрию от уплотнённых индексируемых архивов событий (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). После точной проверки количества строк и целостности завершённые буферные разделы удаляются автоматически, удерживая размер PostgreSQL небольшим. Адъюдикации и повторные адъюдикации архивных событий применяются корректно без перезаписи исторических файлов Parquet, а каждое удаление проверяет принадлежность архива, целостность и активные юридические удержания по принципу безопасного отказа (fail-closed).
 - **Прямой журнал суточных файлов:** каждый драйвер РПМ синхронно записывает сырые сообщения портала в отказоустойчивый бинарный журнал и публикует каждые завершённые календарные сутки в виде неизменяемого CSV-файла с манифестом SHA-256. Суточные файлы пишутся в журнал напрямую без тройного хранения в PostgreSQL или Parquet, а разделы **Event Details** и **Lane View** бесшовно обслуживают как активный журнал текущих суток, так и CSV завершённых суток (включая окна, пересекающие полночь). Запечатанные сегменты журнала хранятся 30 дней после подтверждённой публикации с необязательным шлюзом подтверждения резервной копии (`requireBackupBeforeSealedJournalDeletion`). Хранение в базе данных никогда не должно подменять этот журнал.
 - **Удерживаемое видео тревог и 5-кадровые медиафайлы:** каждая запись занятия полосы привязана к конкретной полосе, камере, временной метке и поколению записи; сбойные, нетревожные и неполные записи аккуратно удаляются, а не прикрепляются к другому событию. Подходящие тревожные клипы асинхронно преобразуются в пять проверенных снимков JPEG (значения по умолчанию по срокам и очистке по давлению хранилища см. в разделах 4.3 и 4.4), сохраняют исходный MP4 на 24-часовой льготный период отката и через 30 дней удаляют второстепенные кадры, оставляя центральный ключевой кадр (`frame-03.jpg`). Очистка по давлению хранилища удаляет только полные подходящие наборы медиафайлов и никогда не удаляет суточные файлы, отчёты, адъюдикации, юридические удержания или архивы Parquet.
 - **Сводки предиктивного состояния подсистем, операторов и оперативной аналитики (`<stateDir>/subsystem-health/`):** ограниченные по сложности `O(1)` почасовые сводки, кэшированные сводки оперативной аналитики закрытых месяцев (`operational-analytics-cache.v1.json.gz`), компактные ежемесячные сводки оценки операторов, сервисные аннотации и состояния подтверждения индикаторов сохраняются в виде атомарных JSON-файлов и сжатых месячных шардов NDJSON (`YYYY-MM.ndjson.gz`), не добавляя растущих SQL-индексов, миграций схемы базы данных и открытий DuckDB при интерактивных запросах интерфейса или отчётов.
@@ -1261,6 +1352,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#01, 11.2s): Инициализация развёртывания OSCAR, учётных данных администратора и TLS</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#02, 12.8s): Обновление OSCAR в чистом каталоге релиза</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#03, 11.4s): Проверка холодных архивов Parquet и одиночного снимка резервной копии</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Откройте **USB Backups** (`/usb-backups`, отмечен **значком трезубца USB**), чтобы просматривать накопители непрерывного (Continual) и периодического (Occasional) резервного копирования USB NVMe и выполнять безопасное полевое извлечение. Откройте **Runtime Extensions** (`/extensions`, отмечен **значком элемента пазла**), чтобы без перезапуска заменять пакеты OCR, автономные региональные базовые карты `.pmtiles` на странице **Map** (`/map`, **значок геометки**), сетевые ресурсы Cargo NII и сохраняемые при обновлениях пакеты правил `.json` или SPI-плагины `.jar`/`.zip` **предиктивного обслуживания (Predictive Maintenance)**. Администраторы также могут настраивать все 20 встроенных правил непосредственно в браузерном **Визуальном редакторе порогов 20 правил (Visual 20-Rule Threshold Editor)** (`/extensions?tab=diagnostics`, сохраняется в `/var/lib/oscar/extensions/diagnostics/` со сбросом в один клик **Reset to Shipped Default**).
@@ -1300,6 +1397,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#24, 16.7s): Управление непрерывным и периодическим резервным копированием USB NVMe и безопасным извлечением</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Центр подключаемых расширений среды выполнения и региональных пакетов](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#25, 20.7s): Замена подключаемых пакетов OCR и автономных региональных базовых карт .pmtiles</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Визуальный редактор правил и порогов предиктивного обслуживания в Runtime Extensions со всеми 20 встроенными правилами, переключателями включения и ограниченными полями параметров min/max](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#40, 68.5s): Визуальная настройка правил предиктивного обслуживания и администрирование хоста без SSH</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Графическая утилита обслуживания OSCAR для Windows 11 с делегированием Multi-Admin S4U Broker без общего пароля, живым состоянием гостевой ОС OSCAR-Linux и сводкой свободного места неразреженного VHDX, баннером WAITING_FOR_BACKUP с кнопкой отмены ожидания, восемью кнопками действий и живым журналом](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>Видеогид (#23, 53 с): Подготовка хостов Windows 11 WSL 2, графическая утилита обслуживания и расчёт масштаба 100% OCR</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#26, 15.6s): Выездная подготовка Ubuntu 24.04 и переключение на изолированные подсети порталов</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Неинтрузивная инспекция грузов (WCO UFF 2.0 и 3.0): сетевой ресурс и просмотр 16-битных рентгенограмм
@@ -1382,6 +1489,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#27, 24.5s): Подключение ресурсов SMB Cargo UFF, поиск по UUID и просмотр 16-битных рентгенограмм</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. Контрольный список проверки
@@ -1405,7 +1514,7 @@ Viewer кэширует предустановленные диапазоны д
 - [ ] Значение Node ID уникально и стабильно.
 - [ ] Database ID, корневой URL WebID, интервал статистики и Auto Start соответствуют политике объекта.
 - [ ] Параметры хранения видео и очистки по давлению хранилища проверены до включения очистки.
-- [ ] Использована чистая база данных/конфигурация OSCAR 4.5.0 или одобренное обновление 4.x на месте; проверки статуса и целостности архивов проходят успешно.
+- [ ] Использована чистая база данных/конфигурация OSCAR 4.5.5 или одобренное обновление 4.x на месте; проверки статуса и целостности архивов проходят успешно.
 - [ ] Режим резервного копирования зафиксирован. При отключённом режиме резервные копии под управлением OSCAR не создаются; если включён режим `single`, текущий снимок проходит проверку, внешний ключ хранится отдельно, а изолированные учения по восстановлению прошли успешно.
 - [ ] Пробная полоса публикует суточный CSV/манифест на базе журнала; удержанные события отображают пять JPEG, а более ранние события по-прежнему воспроизводятся.
 - [ ] Службы Bucket Storage Service и OSCAR Service Module запущены.
@@ -1414,7 +1523,7 @@ Viewer кэширует предустановленные диапазоны д
 
 - [ ] Изображение ориентировано строго на север, плотно обрезано и имеет формат PNG/JPG/JPEG.
 - [ ] Координаты нижнего левого и верхнего правого углов корректны, правильно упорядочены и не равны нулю.
-- [ ] Загрузка завершилась успешно; нажата кнопка Apply Changes; глобальная кнопка Save подтверждена кнопкой Yes; появилось уведомление о сохранении.
+- [ ] Загрузка завершилась успешно; нажата кнопка Save & Apply; глобальная кнопка Save подтверждена кнопкой Yes; появилось уведомление о сохранении.
 - [ ] OSCAR Viewer открывается в границах схемы; выравнивание изображения и положение маркеров полос верны.
 
 ### Полосы и устройства
@@ -1452,10 +1561,11 @@ Viewer кэширует предустановленные диапазоны д
 
 ![Наставник учебной песочницы и лабораторная работа оператора](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![Разделённый экран SensorHub Admin и наставника обучения](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![Разделённый экран Admin Console (`/admin/`) и наставника обучения](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#28): Безопасная практика во временной учебной песочнице и академии (:8444)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Обновление системы из GitHub без входа, автономные обновления и мастер создания Autoinstall USB на физическое оборудование
@@ -1477,6 +1588,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#30): Обновление OSCAR из графического интерфейса без входа в GitHub (GitHub и автономный .zip)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Для новых промышленных развёртываний **предпочтительным и рекомендуемым методом** является **USB-носитель автоустановки Ubuntu Server на физическое оборудование (Ubuntu Server Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 или 26.04 LTS), при этом ручная установка Docker на Ubuntu Server через `oscar.sh` и Windows 11 + WSL 2 через `oscar.bat` остаются поддерживаемыми альтернативами. Скачайте **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) вместе с ISO-образом Ubuntu Server и архивом `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (предварительно распаковывать автономный пакет не требуется):
@@ -1496,6 +1609,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#31): Создание автономного USB автоустановки Ubuntu 24.04 (GUI, TUI и CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. Устранение неполадок
@@ -1511,13 +1626,13 @@ Viewer кэширует предустановленные диапазоны д
 | --- | --- |
 | Браузер продолжает выдавать предупреждение после импорта | Проверьте совпадение имени хоста и SAN, срок действия сертификата, правильность хранилища доверия и области пользователь/компьютер, затем полностью перезапустите браузер. Никогда не обходите несовпадение отпечатка. |
 | При загрузке схемы сообщается о некорректных границах | Добавьте оба объекта границ; введите все четыре конечные координаты; проверьте допустимые диапазоны широты/долготы и убедитесь, что значения нижнего левого угла меньше значений верхнего правого угла. |
-| Загрузка успешна, но схема не отображается | Нажмите Apply Changes и Save, убедитесь, что службы OSCAR Service и Bucket Storage запущены (Started), перезагрузите Viewer и проверьте, что загруженный объект по-прежнему существует. |
+| Загрузка успешна, но схема не отображается | Нажмите Save & Apply и Save, убедитесь, что службы OSCAR Service и Bucket Storage запущены (Started), перезагрузите Viewer и проверьте, что загруженный объект по-прежнему существует. |
 | Схема выглядит слишком мелкой | Захватите более плотный прямоугольник и введите точные координаты углов изображения. Масштаб карты по умолчанию определяется именно этими границами. |
 | Маркер полосы отсутствует | Убедитесь, что у полосы задано Fixed Location, широта/долгота сохранены, а точка лежит внутри границ схемы. Метка, присутствующая только на исходном изображении, не является маркером OSCAR. |
 | Тайлы OSM возвращают 403 или заблокированы | Не направляйте промышленный трафик напрямую на волонтёрские тайлы OSM с нарушением их политики использования. Используйте утверждённый провайдер/прокси OSM развёртывания или выберите Esri на время исправления конфигурации тайлового сервиса. |
 | Файл CSV отклонён | Сверьте точный состав и порядок заголовков, шестистолбцовые группы камер с последовательными индексами, число ячеек в каждой строке, числовые поля и пустые ячейки без кавычек. Удалите запятые из значений. |
 | CSV сообщает об успехе, но полоса отсутствует | Проверьте, нет ли уже загруженной полосы с тем же UniqueID, не превышает ли имя 12 символов, нет ли ошибок инициализации дочерних устройств и завершилась ли асинхронная загрузка. |
-| Раздел **Sensors** пуст после перезапуска вслед за загрузкой CSV | Загрузка создала модули в памяти, но полная конфигурация не была сохранена на диск. При необходимости загрузите файл повторно, дождитесь появления всех полос и дочерних модулей, нажмите глобальную кнопку **Save**, перезапустите OSCAR и снова проверьте **Sensors**. Если узел OSCAR 4.5.0 всё равно теряет полосы, проверьте журналы OSCAR и убедитесь, что файл `/var/lib/oscar/config.json` доступен владельцу для записи. |
+| Раздел **Sensors** пуст после перезапуска вслед за загрузкой CSV | Загрузка создала модули в памяти, но полная конфигурация не была сохранена на диск. При необходимости загрузите файл повторно, дождитесь появления всех полос и дочерних модулей, нажмите глобальную кнопку **Save**, перезапустите OSCAR и снова проверьте **Sensors**. Если узел OSCAR 4.5.5 всё равно теряет полосы, проверьте журналы OSCAR и убедитесь, что файл `/var/lib/oscar/config.json` доступен владельцу для записи. |
 | Ограниченное оперативное представление пусто или отклоняет ключ | Убедитесь, что поле **Operational View Keys** полосы содержит точный ключ в нижнем регистре, примените и глобально сохраните конфигурацию, при необходимости перезапустите полосу и используйте `?view=<key>` или `/view/<key>`. Пустое значение никогда не соответствует ограниченному представлению. |
 | РПМ не запускается | Проверьте сетевую доступность хоста, точный TCP-порт, межсетевой экран, диапазон адресов Aspect и доступность устройства. Изучите статус и ошибки дочернего драйвера, а не только родительской полосы. |
 | Камера не запускается | Проверьте доступность RTSP и учётные данные, уберите `rtsp://` из поля хоста, укажите нужный порт ровно один раз, проверьте кодек Axis или путь Custom и протестируйте сформированный адрес с хоста OSCAR. |
@@ -1530,7 +1645,7 @@ Viewer кэширует предустановленные диапазоны д
 | Автономное сравнение парка отклоняет экспорт с кодом HTTP `422` | Обязательный шлюз проверки конфиденциальности заблокировал экспорт, содержащий IP-адрес, имя хоста, GPS-координаты, путь к медиафайлу или необезличенный свободный текст. Сформируйте файл заново с помощью встроенного в OSCAR инструмента **Fleet Reliability Export** и повторите попытку. |
 | Приостановленный или снятый индикатор обслуживания появился снова, либо заполнение истории ещё продолжается | Интеллектуальное повторное взведение (Smart Re-Arming) намеренно реактивирует индикаторы при повышении серьёзности или удвоении частоты неисправностей (`>= 2.0x` подтверждённого базового уровня). Во время многолетнего заполнения история последних 90 дней загружается первой, пока более ранние месяцы Parquet индексируются в фоне от новых к старым; администраторы могут нажимать **Pause**, **Resume** или **Rebuild Historical Rollups** на `/health`. |
 | Неисправность или статус вскрытия имеет значение Unknown | Убедитесь, что соответствующий поток данных существует и содержит читаемое последнее наблюдение. Актуальный драйвер Rapiscan публикует базовый статус вскрытия Clear при каждом установлении подключения к РПМ; проверьте, что дочерний драйвер переподключился и базовое наблюдение читается. Последующий аппаратный код `TT` по-прежнему обязан переводить состояние в Fault. |
-| Длительное занятие (Extended occupancy) не отображается | Убедитесь, что Lane System публикует `occupancyStatus`, проверьте, что вход суточного файла/статуса РПМ передаёт сигналы входа и выхода, проверьте параметр полосы **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 мин) в SensorHub Admin и локальный порог 1–1440 минут в браузере, и дождитесь превышения устойчивого времени занятия. |
+| Длительное занятие (Extended occupancy) не отображается | Убедитесь, что Lane System публикует `occupancyStatus`, проверьте, что вход суточного файла/статуса РПМ передаёт сигналы входа и выхода, проверьте параметр полосы **Extended Occupancy Threshold (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 мин) в Admin Console (`/admin/`) и локальный порог 1–1440 минут в браузере, и дождитесь превышения устойчивого времени занятия. |
 | Массовая адъюдикация завершилась с частичными ошибками | Оставьте строки с ошибками выделенными, проверьте связь с полосой/узлом и управляющий поток адъюдикации, затем нажмите **Retry failed**. Успешно обработанные строки повторно не отправляются. |
 | Адъюдикация не проходит | Убедитесь, что выбран код, полоса и узел доступны, управляющий поток адъюдикации существует, а загрузка файлов доказательств завершена. Не отправляйте форму повторно, пока не станет известен результат первой попытки. |
 | У элементов WebID отсутствуют DRF или результаты | Проверьте доступ к настроенной службе Sandia Full Spectrum, выберите DRF и тип Foreground/Background, а также изучите возвращённые столбцы предупреждений/ошибок. Ответственность за ручную адъюдикацию остаётся за оператором. |
@@ -1540,7 +1655,7 @@ Viewer кэширует предустановленные диапазоны д
 | Федеративный узел исчезает или отклоняет запросы после перезагрузки | Узлам на основе сеансов требуется действительный удалённый cookie; секреты узлов Basic-only намеренно хранятся только в памяти и должны вводиться заново. Проверьте TLS, CORS, пути, порт и авторизацию на удалённой стороне. |
 | Не удаётся сформировать QR-код тревоги | Убедитесь, что полоса события доступна, а её гамма- или нейтронный поток данных содержит сохранённые наблюдения за интервал события. Очень большие необязательные метаданные могут превышать ёмкость одного QR-кода — в таком случае используйте скачиваемый файл тревоги. |
 | QR-код тревоги не сканируется или не импортируется | Увеличьте яркость экрана или используйте скачанное PNG-изображение в исходном размере. В противном случае импортируйте файл `.oscar-alarm.json`. Ошибка проверки целостности означает, что пакет неполон или изменён — получите новый экспорт вместо обхода проверки. |
-| Изменения пропадают после перезапуска | Примените форму модуля (Apply Changes), нажмите глобальную кнопку Save в заголовке администрирования, подтвердите Yes и дождитесь уведомления о сохранении перед перезапуском. |
+| Изменения пропадают после перезапуска | Примените форму модуля (Save & Apply), нажмите глобальную кнопку Save в заголовке администрирования, подтвердите Yes и дождитесь уведомления о сохранении перед перезапуском. |
 
 При сборе диагностических сведений экспортируйте обезличенный пакет поддержки для устранения неполадок (`.zip`):
 - **Из OSCAR Viewer (когда интерфейс доступен):** откройте **Help (`?`)** (отмечена **значком вопросительного знака в круге (`?`)** в верхней панели навигации, где также находятся кнопки **Highlight Icon** в один клик для **Status of Health** и всех страниц/инструментов консоли) и выберите **Export Support Bundle** (также доступно в разделе **Troubleshooting & FAQ**). OSCAR упаковывает недавние предупреждения и ошибки браузера, неудачные или медленные API-запросы, состояния модулей и полос, сводки JVM и хранилища, обезличенную конфигурацию и ротируемые журналы сервера (`oscar-support-<UTC>.zip`) либо скачивает клиентский пакет (`oscar-client-support-<UTC>.zip`), если сервер недоступен.
@@ -1550,6 +1665,7 @@ Viewer кэширует предустановленные диапазоны д
 
 <details class="oscar-video-guide">
   <summary>Видеоинструкция (#18, 10.9s): Использование краткого руководства оператора (?) и экспорт обезличенного пакета поддержки</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ Viewer кэширует предустановленные диапазоны д
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. Связанная документация
@@ -1585,4 +1702,4 @@ Viewer кэширует предустановленные диапазоны д
 
 ---
 
-Базовая версия документа: поведение исходного кода OSCAR 4.5.0 (Gelato), проверено 2026-12-06. Если в последующем релизе изменяются поля или рабочие процессы, обновляйте каноническое англоязычное руководство и все локализованные переводы совместно.
+Базовая версия документа: поведение исходного кода OSCAR 4.5.5 (Gelato), проверено 2026-12-06. Если в последующем релизе изменяются поля или рабочие процессы, обновляйте каноническое англоязычное руководство и все локализованные переводы совместно.

@@ -444,7 +444,7 @@ public class LaneEndpointSyncTest {
         RS350Config rs350 = new RS350Config();
         rs350.id = "rpm-1";
         rs350.commSettings = new TCPCommProviderConfig();
-        rs350.commSettings.protocol.remoteHost = "10.5.5.5";
+        rs350.commSettings.protocol.remoteHost = "192.0.2.5";
         var swap = LaneEndpointSync.reconcileRpm(lane, new PhoneRPMConfig(), rs350);
         assertEquals(LaneEndpointSync.SyncAction.UPDATE_CHILD, swap.action());
         assertTrue(swap.childConfig() instanceof PhonePushConfig);

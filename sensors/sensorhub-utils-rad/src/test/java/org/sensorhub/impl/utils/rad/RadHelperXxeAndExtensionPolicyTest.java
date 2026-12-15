@@ -145,4 +145,53 @@ public class RadHelperXxeAndExtensionPolicyTest {
             assertTrue(expected.getMessage().contains("allowlist"));
         }
     }
+
+    @Test
+    public void tarGzArtifactContainingBytecodeEnforcesJarExtensionPolicy() throws Exception {
+        Path tgzPath = tempFolder.newFile("extension-bundle.tar.gz").toPath();
+        byte[] classBytes = new byte[]{(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE};
+        byte[] header = new byte[512];
+        byte[] name = "lib/CustomPlugin.class".getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(name, 0, header, 0, name.length);
+        System.arraycopy("0000644\0".getBytes(StandardCharsets.US_ASCII), 0, header, 100, 8);
+        System.arraycopy("0000000\0".getBytes(StandardCharsets.US_ASCII), 0, header, 108, 8);
+        System.arraycopy("0000000\0".getBytes(StandardCharsets.US_ASCII), 0, header, 116, 8);
+        System.arraycopy(String.format("%011o\0", classBytes.length).getBytes(StandardCharsets.US_ASCII), 0, header, 124, 12);
+        System.arraycopy("00000000000\0".getBytes(StandardCharsets.US_ASCII), 0, header, 136, 12);
+        for (int i = 148; i < 156; i++) header[i] = ' ';
+        header[156] = '0';
+        System.arraycopy("ustar\0".getBytes(StandardCharsets.US_ASCII), 0, header, 257, 6);
+        System.arraycopy("00".getBytes(StandardCharsets.US_ASCII), 0, header, 263, 2);
+        int sum = 0;
+        for (byte b : header) sum += (b & 0xFF);
+        System.arraycopy(String.format("%06o\0 ", sum).getBytes(StandardCharsets.US_ASCII), 0, header, 148, 8);
+
+        try (var gos = new java.util.zip.GZIPOutputStream(Files.newOutputStream(tgzPath))) {
+            gos.write(header);
+            gos.write(classBytes);
+            gos.write(new byte[512 - classBytes.length]);
+            gos.write(new byte[1024]);
+        }
+
+        System.setProperty(EmlLoadedRuntime.PROP_DISABLE_UNSIGNED_JARS, "true");
+        try {
+            EmlLoadedRuntime.enforceUploadedArtifactJarPolicy("extension-bundle.tar.gz", tgzPath);
+            fail("Expected SecurityException for unsigned .tar.gz containing .class bytecode");
+        } catch (SecurityException expected) {
+            assertTrue(expected.getMessage().contains("bytecode"));
+        }
+    }
+
+    @Test
+    public void n42CountedZeroesExpansionEnforcesCumulativeChannelCap() {
+        com.botts.impl.utils.n42.ChannelDataType cd =
+                new com.botts.impl.utils.n42.ChannelDataType();
+        cd.setCompressionCode(com.botts.impl.utils.n42.CompressionCodeSimpleType.COUNTED_ZEROES);
+        for (int i = 0; i < 20; i++) {
+            cd.getValue().add(0.0);
+            cd.getValue().add(65536.0);
+        }
+        List<Double> expanded = org.sensorhub.impl.utils.rad.output.N42Output.expandChannelData(cd);
+        assertEquals(org.sensorhub.impl.utils.rad.output.N42Output.MAX_EXPANDED_CHANNELS, expanded.size());
+    }
 }

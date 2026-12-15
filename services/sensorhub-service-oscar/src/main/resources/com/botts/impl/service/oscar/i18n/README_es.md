@@ -1,4 +1,4 @@
-# Manual de administración y operación de OSCAR 4.5.0 (Gelato)
+# Manual de administración y operación de OSCAR 4.5.5 (Gelato)
 
 Este manual cubre el primer uso y la operación completa: certificado, acceso, plano georreferenciado, importación/creación de carriles, adjudicación y evidencias, eventos, estadísticas nacionales, informes y federación de nodos.
 
@@ -39,7 +39,7 @@ La interfaz de administración selecciona automáticamente la versión del manua
 
 Necesita:
 
-- un despliegue OSCAR 4.5.0 instalado y en ejecución;
+- un despliegue OSCAR 4.5.5 instalado y en ejecución;
 - la URL de OSCAR, normalmente `https://oscar.local/` salvo que se haya elegido otro host;
 - una cuenta administradora para `/admin/`;
 - la imagen aprobada del sitio y la latitud/longitud de sus esquinas inferior izquierda y superior derecha;
@@ -72,7 +72,7 @@ Para nuevos sitios en producción, la **instalación automática en servidor fí
 | **Archivo diario y códigos (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | Registro CSV diario por carril con los mensajes brutos del RPM capturados de forma síncrona en el diario recuperable ante fallos (sin duplicar filas en PostgreSQL ni en Parquet) y consultados sin cortes entre la actividad en curso y los días cerrados. Códigos clave: `GB`/`NB` = fondo gamma/neutrones, `GS` = inicio de ocupación, `GC`/`NC` = perfil de conteo, `GA`/`NA`/`NS` = alarma gamma/neutrones, `GX` = fin de ocupación, `TT`/`TC` = fallo/restablecimiento de manipulación, y `SG1`–`SG3`/`SN1`–`SN2` = parámetros diarios de configuración del equipo (aplicados automáticamente al controlador Rapiscan). |
 | **UUID de evento (`Event UUID`)** | Identificador único global asignado a cada evento de ocupación para buscarlo, exportar resúmenes QR y rastrearlo en informes y nodos federados. |
 | **Vista operativa (`Operational View`)** | Filtro con nombre seleccionable desde el menú desplegable **Vista operativa** de la barra superior (o mediante URLs `?view=<clave>` / `/view/<clave>`) que limita el Panel, Eventos, Estado de salud, Mapa y Generador de informes a un grupo específico de carriles respetando los permisos de vista asignados a cada usuario. |
-| **Nivel frío Parquet (`PARQUET_PRIMARY`)** | Único modo de almacenamiento de OSCAR 4.5.0 sobre PostgreSQL y PostGIS. PostgreSQL mantiene una ventana activa de 30 minutos antes de archivar automáticamente las particiones cerradas en archivos Apache Parquet comprimidos —separando la telemetría de escritura única de los eventos compactados y buscables—, mientras el archivo diario fluye directo al diario sin triple almacenamiento. |
+| **Nivel frío Parquet (`PARQUET_PRIMARY`)** | Único modo de almacenamiento de OSCAR 4.5.5 sobre PostgreSQL y PostGIS. PostgreSQL mantiene una ventana activa de 30 minutos antes de archivar automáticamente las particiones cerradas en archivos Apache Parquet comprimidos —separando la telemetría de escritura única de los eventos compactados y buscables—, mientras el archivo diario fluye directo al diario sin triple almacenamiento. |
 | **Medios retenidos de 5 fotogramas** | En cada ocupación con alarma, OSCAR extrae 5 instantáneas JPEG (`frame-01.jpg` a `frame-05.jpg`). Tras 30 días, se depuran los fotogramas secundarios (`01`, `02`, `04`, `05`) y se conserva el fotograma central (`frame-03.jpg`). |
 | **OCR de contenedores y matrículas (`OCR de vehículos`)** | Reconocimiento óptico opcional por carril (desactivado por defecto) que lee de forma asíncrona códigos de contenedor ISO 6346 (con dígito de control) y matrículas según los recursos disponibles del servidor. Conserva recortes JPEG organizados por fecha junto a `frame-03.jpg` (365 días por defecto) y autocompleta **ID del vehículo** para contenedores verificados o matrículas con confianza `>= 85%`; si se desmarca **Solo alarmas**, los clips sin alarma se analizan y descartan de inmediato. |
 | **Carga NII (`WCO UFF 2.0` y `3.0.0`)** | Integración opcional (desactivada por defecto) para archivos de inspección radiográfica de carga (`.uff`). Los operadores pueden cargar archivos `.uff` locales en **Inspección secundaria** en cualquier momento, o los administradores pueden conectar un recurso de red de solo lectura con indexación fragmentada asíncrona de lo más reciente a lo más antiguo, visualización de radiografías de 16 bits y correlación exacta o difusa de 1 carácter. |
@@ -85,7 +85,7 @@ Para nuevos sitios en producción, la **instalación automática en servidor fí
 | **Luces y sonido del RPM (`WebRelay-Quad`)** | Integración opcional de relés en red por carril (desactivada por defecto) para unidades ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`) primaria y auxiliar de contactos secos. Admite control **Automático (`AUTO`)** (suprimiendo luces y sirena en `Code 9999: EML Non-Threat` y opcionalmente en `Code 9998`, activando indicadores gamma/neutrones en alarmas reales y volviendo a modo seguro al detenerse), **Paso directo (`PASS_THROUGH`)**, **Silenciado (`MUTED`)** y controles manuales en vivo para administradores. |
 | **Proxy de borde RPM para operación paralela con CAS (`oscar-rpm-proxy`)** | Servicio de contenedor aislado opcional (`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`) para operar OSCAR junto a una estación central de alarmas (CAS) existente. Distribuye `1–50` flujos TCP Rapiscan RPM en tiempo real (`< 1 ms`) mediante puertos mapeados (`11601..11650`) o IP virtual transparente `:1600`, reproduce tramas de configuración en caché, mantiene la CAS conectada durante reinicios/actualizaciones y propaga desconexiones físicas en `<= 4,0 s`. |
 | **Paneles personalizados (`/dashboards`)** | Espacio de trabajo opcional con múltiples widgets en la barra lateral izquierda que mantiene intactas todas las pantallas estándar de OSCAR. Ofrece plantillas iniciales (**Muro multicarril**, **Resumen de alarmas y mapa**, **Resumen estadístico**, **Panel** y **Panel en blanco**), aislamiento por operador y vista operativa, importación/exportación JSON validada (`<= 512 KiB`), audio global de alarma y salvaguardas para 50 carriles (`<= 4` widgets de vídeo en vivo, `<= 6` gráficos en vivo y actualización estadística automática `>= 60 s`). |
-| **Sistema de detector móvil** | Módulo dedicado en SensorHub Admin para detectores portátiles **mochila RS-350** (espectros de 1.024 canales + `WebID`) y **Kromek D5** (espectros de 4.096 canales), separado de los pórticos fijos de vehículos. Muestra trazas GPS y puntos de alarma en **Mapa (`/map`)**, mantiene el estado en línea en interiores sin GPS en **Estado de salud (`/health`)** y presenta espectros en tiempo real en **Vista de carril (`/lane-view`)**. |
+| **Sistema de detector móvil** | Módulo dedicado en la Consola de Administración (`/admin/`) para detectores portátiles **mochila RS-350** (espectros de 1.024 canales + `WebID`) y **Kromek D5** (espectros de 4.096 canales), separado de los pórticos fijos de vehículos. Muestra trazas GPS y puntos de alarma en **Mapa (`/map`)**, mantiene el estado en línea en interiores sin GPS en **Estado de salud (`/health`)** y presenta espectros en tiempo real en **Vista de carril (`/lane-view`)**. |
 | **SAI / UPS y apagado controlado ordenado** | Supervisión eléctrica nativa opcional del servidor anfitrión (`oscar.sh ups` en Linux; `oscar.bat ups` en Windows 11), oculta cuando no está configurada. Al habilitarla, **Estado de salud (`/health`)** muestra batería, autonomía y carga en vivo, aparece una franja superior **Alerta de energía UPS** ante cortes o fallos, y al alcanzarse los umbrales de batería baja se ejecuta un apagado ordenado seguro para la base de datos (vaciando OSCAR y confirmando PostgreSQL antes de apagar el equipo). |
 | **Estado de salud a largo plazo (Salud predictiva de subsistemas)** | Motor acotado `O(1)` de resúmenes horarios y tendencias multimensuales que supervisa detectores de pórtico, cámaras, OCR, unidades móviles, red, almacenamiento/temperatura del servidor, SAI/UPS y controladores en fragmentos mensuales comprimidos (`<stateDir>/subsystem-health/`), sin índices SQL crecientes ni consultas DuckDB en solicitudes de la interfaz. |
 | **Indicador de mantenimiento (`DTC`)** | Código de diagnóstico estructurado (`DIAG-...`) emitido con gravedad `ADVISORY`, `MAINTENANCE` o `CRITICAL` cuando la telemetría sostenida supera reglas calibradas. Cada tarjeta muestra evidencia observada, impacto operativo, causas probables, verificaciones de campo y trazabilidad de regla (`Diagnosed by:` / `ruleId@version`), con reactivación inteligente (**Posponer**, **Descartar**, **Marcar como resuelto**). |
@@ -162,15 +162,41 @@ Abra `https://<host-oscar>/admin/` e introduzca las credenciales creadas durante
 
 ### 3.1 Idioma
 
-Use el selector de idioma (o **Configuración**, identificada por el **icono de engranaje**) de la parte superior de la administración o de OSCAR Viewer. En pantallas estrechas de teléfono (`< 900 px`), la barra superior de OSCAR Viewer muestra un botón compacto con globo y código de idioma (por ejemplo, `ES`) que abre el menú completo, manteniéndolo también disponible en el menú lateral y en **Configuración**. Se admiten inglés, español, francés y griego. La preferencia se comparte entre ambas interfaces y se aplica al cargar o recargar la otra interfaz. Esta pestaña README abre automáticamente el manual localizado, y las 42 videoguías sin conexión `1080p` a `30 fps` incluyen pistas nativas de subtítulos en inglés (`en`), español (`es`), francés (`fr`) y griego (`el`) que cambian automáticamente según el idioma seleccionado por el operador. Tras cada actualización de OSCAR, abra **Ayuda (`?`) → Novedades** para revisar cambios en controles y enlaces directos a la ayuda y videoguías actualizadas.
+Use el selector de idioma (o **Configuración**, identificada por el **icono de engranaje**) de la parte superior de la administración o de OSCAR Viewer. En pantallas estrechas de teléfono (`< 900 px`), la barra superior de OSCAR Viewer muestra un botón compacto con globo y código de idioma (por ejemplo, `ES`) que abre el menú completo, manteniéndolo también disponible en el menú lateral y en **Configuración**. Se admiten inglés, español, francés y griego. La preferencia se comparte entre ambas interfaces y se aplica al cargar o recargar la otra interfaz. Esta pestaña README abre automáticamente el manual localizado, y las 44 videoguías sin conexión `1080p` a `30 fps` incluyen pistas nativas de subtítulos en inglés (`en`), español (`es`), francés (`fr`) y griego (`el`) que cambian automáticamente según el idioma seleccionado por el operador. Tras cada actualización de OSCAR, abra **Ayuda (`?`) → Novedades** para revisar cambios en controles y enlaces directos a la ayuda y videoguías actualizadas.
 
-### 3.2 Tres acciones distintas
+### 3.2 Consola de Administración Unificada (`/admin/`), Avisos de Precaución, Zona de Peligro y Registro de Auditoría
 
-- **Cargar** envía inmediatamente el archivo; en el caso del CSV, crea los carriles en el registro activo de módulos en memoria. No escribe la configuración persistente de los módulos.
-- **Aplicar cambios** confirma el formulario del módulo mostrado y actualiza su configuración en ejecución.
-- **Guardar** en el encabezado abre un diálogo de confirmación. Seleccione **Sí** y espere **Configuración de SensorHub guardada**; solo entonces se escribe la configuración completa para conservarla después de reiniciar.
+OSCAR `4.5.0+` reemplaza la antigua interfaz Vaadin `/sensorhub/admin` (que redirige `302 -> /admin/`) por la **Consola de Administración** nativa en Next.js en 11 idiomas (`/admin/`). Cada cambio se guarda de forma atómica en `config.json` con un solo paso (**Guardar y aplicar**):
 
-Después de configurar, use **Aplicar cambios** cuando esté disponible y luego **Guardar**. El mensaje de carga correcta demuestra que el archivo fue aceptado, no que todos los dispositivos se conectaron ni que todo quedó persistido.
+- **Administración por pestañas:** Gestione **Carriles y CSV**, **Servicio OSCAR**, **Detectores Móviles** (`RS-350`, `Kromek D5` y `Teléfono OSCAR-MIKE`), **Diagrama del Sitio**, **Todos los Módulos**, **Referencia del Sitio** y **Registro de Auditoría** mediante los endpoints protegidos `/sensorhub/oscar/admin/...`.
+- **Ocultación de secretos (`hasSecret`):** Las contraseñas de cámaras, WebRelay y servicios remotos nunca se devuelven al navegador; dejar el campo vacío conserva el secreto guardado.
+- **Avisos de Precaución, Zona de Peligro y Campos Bloqueados (`4.5.5+`):** Las secciones sensibles y acciones destructivas muestran avisos claros y una **Zona de Peligro** en rojo. Las rutas del sistema de archivos y puertos en módulos críticos de infraestructura están bloqueados en el servidor.
+- **Registro de Auditoría de Configuración (`/admin?tab=auditLog`):** Cada cambio administrativo en `/admin`, `/users`, WebRelay, Extensiones, Sandbox, Actualización del Sistema y Administración del Host se guarda de forma acotada y redactada (`<= 10 MiB`, sin contraseñas ni secretos), con filtros, diferencias antes/después, exportación CSV/JSON e inclusión en el **Paquete de Soporte**.
+
+![Zona de Peligro, Avisos de Precaución y Campos Bloqueados en /admin](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Registro de Auditoría de Configuración en /admin?tab=auditLog](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>Videoguía (#44): Avisos de Precaución, Zona de Peligro, Campos Bloqueados y Registro de Auditoría</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español" default>
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 Usuarios y acceso (`/users`), Passkeys sin conexión, sesiones persistentes y alta masiva por QR
 
@@ -194,6 +220,7 @@ Abra **Usuarios y acceso** (`/users`, identificado por el **icono de persona y e
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#19, 24.4s): Gestionar usuarios, invitaciones QR masivas, Passkeys sin conexión y tokens de federación</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English">
@@ -201,6 +228,7 @@ Abra **Usuarios y acceso** (`/users`, identificado por el **icono de persona y e
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 Referencia Integrada de Arquitectura y Red del Sitio sin Secretos en 4 Niveles (`/admin?tab=siteReference`)
@@ -216,7 +244,7 @@ OSCAR `4.5.0+` genera en vivo una **Referencia de Arquitectura y Red del Sitio**
 
 ## 4. Configurar el módulo de servicio OSCAR
 
-En la navegación izquierda, abra **Servicios > Módulo de servicio OSCAR**.
+Abra **`/admin/`** y seleccione la pestaña **Servicio OSCAR**.
 
 ![Configuración general del servicio OSCAR](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -319,6 +347,7 @@ Aplique la configuración del servicio antes de enviar `adjudicationCode: 12`. L
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#04, 12.3s): Configurar retención del Servicio OSCAR y códigos personalizados</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English">
@@ -326,10 +355,12 @@ Aplique la configuración del servicio antes de enviar `adjudicationCode: 12`. L
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#07, 11.8s): Cargar complemento externo EML VM-250 y activar EML por carril</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English">
@@ -337,6 +368,7 @@ Aplique la configuración del servicio antes de enviar `adjudicationCode: 12`. L
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. Crear y cargar un plano georreferenciado
@@ -396,13 +428,14 @@ Compruebe que:
 
 ![Carga correcta del plano](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. Pulse **Aplicar cambios** y después **Guardar** global.
+4. Pulse **Guardar y aplicar**.
 5. Abra o recargue Viewer y compruebe que el plano se alinee y ocupe la extensión inicial.
 
 Otra carga válida sustituye la referencia activa, pero no cambia las coordenadas de los carriles. Si los límites son inválidos, corrija el orden y rango antes de reintentar.
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#06, 14.9s): Configurar un sistema de carril y plano georreferenciado del sitio</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English">
@@ -410,6 +443,7 @@ Otra carga válida sustituye la referencia activa, pero no cambia las coordenada
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. Importar o exportar carriles con `config.csv`
@@ -437,6 +471,7 @@ Se omite una fila cuyo `UniqueID` ya pertenezca a un Sistema de carril cargado; 
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#05, 10.6s): Sincronizar hoja de cálculo multicarril (config.csv)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English">
@@ -444,6 +479,7 @@ Se omite una fila cuyo `UniqueID` ya pertenezca a un Sistema de carril cargado; 
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 Esquema exacto
@@ -522,21 +558,20 @@ Los portales que operan OSCAR junto a una Estación Central de Alarmas (CAS) exi
 - **Ubuntu Server 24.04:** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2:** `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv` seguido de `.\oscar.bat rpm-proxy start`
 
-Importe el archivo generado `oscar-proxied-lanes.csv` en OSCAR (**Cargar hoja de carriles (CSV)** -> **Aplicar cambios** -> **Guardar** global) para que OSCAR se conecte a los puertos locales de `oscar-rpm-proxy` sin afectar a la CAS existente.
+Importe el archivo generado `oscar-proxied-lanes.csv` en OSCAR (**`/admin/` → Carriles y CSV → Importar CSV → Confirmar e importar**) para que OSCAR se conecte a los puertos locales de `oscar-rpm-proxy` sin afectar a la CAS existente.
 
 ## 7. Crear manualmente un Sistema de carril
 
 La creación manual es útil para un solo carril, hardware inusual o diagnóstico. Para sitios grandes, importe CSV y revise después cada carril.
 
-### 7.1 Elegir la acción correcta
+### 7.1 Añadir, configurar o retirar un carril en `/admin/`
 
-Haga clic derecho en **Sensores** o use su acción de alta:
+En la **Consola de Administración** (`/admin/`), abra **Carriles y CSV** y pulse **Añadir carril** (o **Todos los Módulos** → **Añadir Módulo**):
 
-- **Añadir nuevo módulo** crea un módulo de nivel superior. Úselo para un **Sistema de carril** nuevo.
-- **Añadir submódulo** crea un hijo del sistema seleccionado. Úselo para adjuntar manualmente un controlador a un carril existente. No anide un Sistema de carril dentro de otro salvo que sea intencionado.
-- **Reiniciar**, **Detener** y **Forzar inicialización** controlan el módulo seleccionado.
-- **Eliminar módulo** borra su configuración. Si **Eliminar datos al eliminar el carril** está activo, también se borran observaciones, flujos y registros del carril.
-- **Seleccionar/Deseleccionar todo** solo cambia la selección del árbol.
+- **Añadir carril / Añadir Módulo** crea el módulo y guarda `config.json` atómicamente en un solo paso.
+- **Iniciar / Detener / Reiniciar** controla el estado de ejecución en vivo desde los botones de la fila.
+- **Editar** abre el formulario localizado con ocultación de secretos, avisos de precaución, **Zona de Peligro** y documentación integrada.
+- **Retirar / Eliminar carril (`4.5.5+`):** Eliminar un carril detiene la ingesta y lo oculta inmediatamente del **Mapa** (`/map`), **Panel** (`/`) y **Estado de Salud** (`/health`), manteniendo intacto el 100 % de sus eventos, alarmas, espectros N42 e informes históricos en **Registro de Eventos** e **Informes** (salvo que **Eliminar datos al eliminar el carril** esté activado explícitamente).
 
 ![Menú contextual del sensor](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -578,7 +613,7 @@ La lista varía con los paquetes instalados. Para un carril normal, seleccione *
 | Claves de vista operativa | Lista opcional de claves de estación autorizadas para mostrar este carril. Añada cada clave por separado; use entre 1 y 63 letras ASCII minúsculas (`a`–`z`), números o guiones, sin guion inicial ni final. Déjela vacía si el carril no debe pertenecer a una vista delimitada. |
 | Umbral de ocupación prolongada (min) | Duración en minutos (`1`–`1440`, predeterminado `1`) antes de que una ocupación activa publique `Fault - Extended Occupancy` e incremente el contador de fallas `Ext-Occ`. Cuando una ocupación prolongada termina con una alarma solo gamma (sin alarma de neutrones), OSCAR la suprime del panel activo y la adjudica automáticamente como **Código 9998: Alarma gamma de ocupación prolongada**. |
 | OCR de vehículos | Reconocimiento opcional por carril de contenedores y matrículas (desactivado por defecto, sin consumo de recursos cuando está apagado). Consulte la sección 7.5 para ajustar sus parámetros. |
-| Luces y sonido del RPM (`WebRelay-Quad`) | Ajuste opcional por carril para ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, desactivado por defecto): modos `AUTO`, `PASS_THROUGH` y `MUTED`, supresión configurable de `Code 9998`, conexión y tiempos de relé primario/auxiliar, botones manuales **Luces y sonido** (**icono de megáfono**) en SensorHub Admin y Viewer, y conservación en `config.csv`. |
+| Luces y sonido del RPM (`WebRelay-Quad`) | Ajuste opcional por carril para ControlByWeb WebRelay-Quad (`X-WR-4R3-E` / `X-410`, desactivado por defecto): modos `AUTO`, `PASS_THROUGH` y `MUTED`, supresión configurable de `Code 9998`, conexión y tiempos de relé primario/auxiliar, botones manuales **Luces y sonido** (**icono de megáfono**) en Admin Console (`/admin/`) y Viewer, y conservación en `config.csv`. |
 | Eliminar datos al eliminar el carril | Activo de forma predeterminada. Al eliminar el carril borra sus registros de base de datos. Desactívelo si debe conservar el historial. |
 | Información de fuente de datos | Metadatos heredados opcionales; úselos solo si el modelo SensorML del sitio los exige. |
 
@@ -586,6 +621,7 @@ La lista varía con los paquetes instalados. Para un carril normal, seleccione *
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#29): Configurar y controlar luces y sonido físico del RPM por carril (WebRelay-Quad)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English">
@@ -593,6 +629,7 @@ La lista varía con los paquetes instalados. Para un carril normal, seleccione *
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 Pestaña Ubicación fija
@@ -664,6 +701,7 @@ Consulte la documentación de [Rapiscan](https://github.com/ORNL/osh-oakridge-mo
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#17, 32.4s): Configurar OCR de vehículos, comparar múltiples pasadas y adjudicar</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English">
@@ -671,6 +709,7 @@ Consulte la documentación de [Rapiscan](https://github.com/ORNL/osh-oakridge-mo
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 Crear un Sistema de detector móvil (mochila `RS-350` y `Kromek D5`)
@@ -678,7 +717,7 @@ Consulte la documentación de [Rapiscan](https://github.com/ORNL/osh-oakridge-mo
 Para supervisar una **mochila RS-350** o un detector portátil **Kromek D5** sin pórticos fijos de vehículos, haga clic derecho en **Sensores -> Añadir nuevo módulo** y seleccione **Sistema de detector móvil**:
 
 1. Introduzca **Nombre del módulo** (`12` caracteres o menos, p. ej., `Walker01`), **ID único** (p. ej., `backpack-01`, asociado a `urn:osh:system:lane:backpack-01`) y **Claves de vista operativa** opcionales.
-2. En **Conexión del detector**, elija **RS-350 Backpack** (flujo XML ANSI N42.42, p. ej., `198.51.100.40` puerto `10110`) o **Kromek D5** (protocolo SLIP a 1 Hz, p. ej., `198.51.100.41` puerto `10111`), pulse **Aplicar cambios**, inicie el módulo y seleccione **Guardar** global.
+2. En **Conexión del detector**, elija **RS-350 Backpack** (flujo XML ANSI N42.42, p. ej., `198.51.100.40` puerto `10110`) o **Kromek D5** (protocolo SLIP a 1 Hz, p. ej., `198.51.100.41` puerto `10111`), pulse **Guardar y aplicar**, inicie el módulo y seleccione **Guardar** global.
 3. El **Sistema de detector móvil** activa automáticamente el seguimiento GPS manteniendo separados los pórticos fijos RS-350/D5 y ocultando cámaras, OCR de vehículos, Ocupación prolongada (`Code 9998`) y WebRelay. Todos los flujos de ubicación, alarmas y radiometría se archivan automáticamente en `PARQUET_PRIMARY`.
 4. En OSCAR Viewer, **Mapa** (`/map`) dibuja trazas GPS de `1 Hz` y ventanas emergentes de alarmas, **Estado de salud** (`/health`) mantiene el estado `En línea` en interiores sin GPS (`Interior / GPS no disponible`), y **Vista de carril** (`/lane-view`) muestra espectros en tiempo real de **1.024 canales** para RS-350 (`WebID`) o **4.096 canales** para Kromek D5 junto con la adjudicación de alarmas.
 
@@ -686,6 +725,7 @@ Para supervisar una **mochila RS-350** o un detector portátil **Kromek D5** sin
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#33): Configurar y rastrear detectores de radiación móviles (mochila RS-350 y Kromek D5)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English">
@@ -693,6 +733,35 @@ Para supervisar una **mochila RS-350** o un detector portátil **Kromek D5** sin
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### Detectores Telefónicos Android OSCAR-MIKE (`4.5.5+`) y Rol `mobile-ingest`
+
+En `/admin/` → **Detectores Móviles** → **Añadir detector móvil**, seleccione **Teléfono OSCAR-MIKE** (sin host ni puerto; el teléfono envía lecturas por HTTPS a `/sensorhub/buckets/mobile/<laneKey>`). Cree una cuenta dedicada con rol **`mobile-ingest`** en `/users` (solo carga, sin acceso a la interfaz web) y añádala a **Usuarios permitidos** del carril. En nodos conectados a un **Federation Hub**, habilite la ruta opcional L7 con `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on`.
+
+![Teléfono OSCAR-MIKE en /admin y telemetría en vivo en /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>Videoguía (#43): Detectores Telefónicos OSCAR-MIKE, Rol mobile-ingest y Ruta Hub</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español" default>
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文">
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. Operar OSCAR Viewer
@@ -739,6 +808,7 @@ Cada página y herramienta de OSCAR Viewer se identifica mediante un símbolo vi
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#09, 12.9s): Supervisar el panel en vivo de 50 carriles e inspeccionar alarmas</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English">
@@ -746,6 +816,7 @@ Cada página y herramienta de OSCAR Viewer se identifica mediante un símbolo vi
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 Adjudicación rápida en el panel
@@ -785,6 +856,7 @@ El envío añade un registro de adjudicación; no modifica la observación del d
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#12, 27.0s): Filtrar el registro de eventos por categorías UpSet, vehículo, código de adjudicación y UUID</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English">
@@ -792,6 +864,7 @@ El envío añade un registro de adjudicación; no modifica la observación del d
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 Detalles del evento
@@ -817,6 +890,7 @@ La disponibilidad depende del detector, cámara, retención, antigüedad, permis
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#13, 19.4s): Revisar los 5 fotogramas retenidos, el archivo diario y adjudicar</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English">
@@ -824,6 +898,7 @@ La disponibilidad depende del detector, cámara, retención, antigüedad, permis
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 Adjudicación completa y evidencias
@@ -896,6 +971,7 @@ Para recibir:
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#14, 25.2s): Exportar código QR firmado y verificar alarmas sin conexión</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English">
@@ -903,6 +979,7 @@ Para recibir:
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 Supervisar el Estado de salud
@@ -915,7 +992,7 @@ Abra **Estado de salud** (`/health`) mediante el **icono de monitor de pulso car
 - **Última actualización** usa la hora local del navegador para la actualización más reciente de conexión o falla.
 - **Aviso de vencimiento del certificado TLS de la pasarela** aparece automáticamente en la parte superior de `/health` (vía `GET /sensorhub/oscar/diagnostics/tls-status`) únicamente cuando al certificado HTTPS le quedan `30 días` o menos (advertencia), `7 días` o menos (crítico) o está vencido, indicando a los administradores renovarlo con `sudo bash oscar.sh refresh-tls` (Ubuntu) o `.\oscar.bat refresh-tls` (Windows 11).
 
-Cada carril configura un **Umbral de ocupación prolongada (min)** en el servidor (`extendedOccupancyThresholdMinutes`, de `1` a `1440` minutos, predeterminado `1` minuto) en SensorHub Admin (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Cuando un vehículo ocupa un carril durante al menos ese umbral, el carril publica `Fault - Extended Occupancy` en `occupancyStatus`, activa el indicador de **Ocupación prolongada** e incrementa el contador de fallas `Ext-Occ` en Estadísticas nacionales e Informes de carril hasta que se despeja el carril. Si esa ocupación prolongada termina con una **alarma solo gamma** (`gammaAlarm = true`, `neutronAlarm = false`), OSCAR la suprime de la cola activa del panel y la adjudica automáticamente como **Código 9998: Alarma gamma de ocupación prolongada** (`username = "AUTO"`), mientras que cualquier ocupación prolongada con alarma de neutrones permanece activa para adjudicación del operador. En `/health`, también puede introducir de 1 a 1440 minutos en **Umbral de ocupación prolongada** para reevaluar la visualización en ese navegador sin modificar observaciones, adjudicaciones ni informes del servidor.
+Cada carril configura un **Umbral de ocupación prolongada (min)** en el servidor (`extendedOccupancyThresholdMinutes`, de `1` a `1440` minutos, predeterminado `1` minuto) en Admin Console (`/admin/`) (**Lane Sensor System > General > Extended Occupancy Threshold (min)**). Cuando un vehículo ocupa un carril durante al menos ese umbral, el carril publica `Fault - Extended Occupancy` en `occupancyStatus`, activa el indicador de **Ocupación prolongada** e incrementa el contador de fallas `Ext-Occ` en Estadísticas nacionales e Informes de carril hasta que se despeja el carril. Si esa ocupación prolongada termina con una **alarma solo gamma** (`gammaAlarm = true`, `neutronAlarm = false`), OSCAR la suprime de la cola activa del panel y la adjudica automáticamente como **Código 9998: Alarma gamma de ocupación prolongada** (`username = "AUTO"`), mientras que cualquier ocupación prolongada con alarma de neutrones permanece activa para adjudicación del operador. En `/health`, también puede introducir de 1 a 1440 minutos en **Umbral de ocupación prolongada** para reevaluar la visualización en ese navegador sin modificar observaciones, adjudicaciones ni informes del servidor.
 
 Los mensajes de manipulación de Rapiscan informan transiciones, no una instantánea que se repite periódicamente. La [guía de mantenimiento Rapiscan del DOE/PNNL](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf) especifica que el RPM envía `TT` una sola vez al entrar en manipulación y `TC` una sola vez al restablecerse. Por política de OSCAR, cada conexión Rapiscan recién establecida publica una línea base de manipulación **Normal** antes de procesar los mensajes del dispositivo. Un `TT` posterior la cambia inmediatamente a **Falla** y un `TC` posterior restablece **Normal**. Un flujo de manipulación ausente o ilegible permanece **Desconocido**.
 
@@ -923,6 +1000,7 @@ Después de actualizar, confirme que cada Sistema de carril publica `occupancySt
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#15, 10.2s): Supervisar el Estado de salud de RPM/cámaras y el Mapa del sitio</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English">
@@ -930,6 +1008,7 @@ Después de actualizar, confirme que cada Sistema de carril publica `occupancySt
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Salud predictiva de subsistemas («Estado de salud a largo plazo»)
@@ -989,6 +1068,7 @@ Para consultar fórmulas completas, salvaguardas contra falsos positivos, límit
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#37, 71s): Diagnosticar salud predictiva de subsistemas, verificación post-mantenimiento y matriz de flota</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English">
@@ -996,6 +1076,7 @@ Para consultar fórmulas completas, salvaguardas contra falsos positivos, límit
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### Supervisión nativa de SAI/UPS y alertas activas de corte eléctrico
@@ -1012,6 +1093,7 @@ Cuando la supervisión de UPS del host está configurada, **Estado de salud** (`
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#36): Configurar supervisión nativa de UPS, alertas de corte eléctrico y apagado controlado</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English">
@@ -1019,6 +1101,7 @@ Cuando la supervisión de UPS del host está configurada, **Estado de salud** (`
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 Usar una estación con vista operativa
@@ -1029,6 +1112,7 @@ Las vistas operativas separan la presentación de estaciones; no son un límite 
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#10, 11.4s): Delimitar carriles por estación mediante Vistas Operativas seguras</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English">
@@ -1036,6 +1120,7 @@ Las vistas operativas separan la presentación de estaciones; no son un límite 
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 Ver el vídeo en directo de un carril
@@ -1052,6 +1137,7 @@ Si se agota la recuperación automática limitada, el panel muestra **No se pudo
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#11, 12.0s): Inspeccionar vídeo en vivo del carril y curvas gamma/neutrones</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English">
@@ -1059,6 +1145,7 @@ Si se agota la recuperación automática limitada, el panel muestra **No se pudo
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 Paneles personalizados opcionales de widgets (`/dashboards`)
@@ -1073,6 +1160,7 @@ Abra **Paneles personalizados** (`/dashboards`, identificado por el **icono de m
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#32): Crear, delimitar y exportar Paneles personalizados de widgets (/dashboards)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English">
@@ -1080,6 +1168,7 @@ Abra **Paneles personalizados** (`/dashboards`, identificado por el **icono de m
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. Estadísticas nacionales
@@ -1103,6 +1192,7 @@ Los rangos predefinidos se almacenan en caché para cambio rápido y se recargan
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#38, 44s): Auditar evaluación de operadores, salvaguardas de adjudicación masiva e informes de supervisión</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English">
@@ -1110,6 +1200,7 @@ Los rangos predefinidos se almacenan en caché para cambio rápido y se recargan
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Pestaña Analítica operativa en Vista nacional mostrando la vista de 10 años (120 meses) con total de ocupaciones y tasa de alarmas, SLA de disponibilidad de RPM y cámaras, y el gráfico de tendencia de tráfico y tasa de alarmas (2017-01 a 2026-12)](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1118,6 +1209,7 @@ Los rangos predefinidos se almacenan en caché para cambio rápido y se recargan
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#39, 51.5s): Analizar analítica operativa multianual, SLA de disponibilidad y comparativas de flota entre sitios</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English">
@@ -1125,6 +1217,7 @@ Los rangos predefinidos se almacenan en caché para cambio rápido y se recargan
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. Generación de informes
@@ -1158,6 +1251,7 @@ Cada solicitud genera un archivo nuevo y sobrescribe cualquier informe previo co
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#16, 19.6s): Analizar estadísticas nacionales y generar informes multiformato</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English">
@@ -1165,6 +1259,7 @@ Cada solicitud genera un archivo nuevo y sobrescribe cualquier informe previo co
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. Federación de nodos
@@ -1197,6 +1292,7 @@ Se guardan nombre, red, TLS/modo y mapa, nunca usuario ni contraseña; las entra
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#08, 16.9s): Iniciar sesión en OSCAR Viewer, cambiar idioma y gestionar nodos</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English">
@@ -1204,6 +1300,7 @@ Se guardan nombre, red, TLS/modo y mapa, nunca usuario ni contraseña; las entra
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 Búsqueda multinodo de vehículos, informes consolidados y revocación de usuarios SSO
@@ -1219,6 +1316,7 @@ Se guardan nombre, red, TLS/modo y mapa, nunca usuario ni contraseña; las entra
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#20, 28.4s): Federar nodos multisede, buscar vehículos entre portales y generar informes</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English">
@@ -1226,10 +1324,12 @@ Se guardan nombre, red, TLS/modo y mapa, nunca usuario ni contraseña; las entra
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#21, 24.0s): Incorporar usuarios SSO Passkey en Authentik y revocar acceso completo</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English">
@@ -1237,13 +1337,14 @@ Se guardan nombre, red, TLS/modo y mapa, nunca usuario ni contraseña; las entra
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. Retención de datos y almacenamiento
 
-OSCAR 4.5.0 (Gelato) emplea una arquitectura de almacenamiento por niveles sobre PostgreSQL 19.0 + PostGIS 3.7.0 y Apache Parquet V2 diseñada para 10 años de operación continua con 50 carriles:
+OSCAR 4.5.5 (Gelato) emplea una arquitectura de almacenamiento por niveles sobre PostgreSQL 19.0 + PostGIS 3.7.0 y Apache Parquet V2 diseñada para 10 años de operación continua con 50 carriles:
 
-- **Almacenamiento por niveles PostgreSQL y Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` es el único modo de almacenamiento de OSCAR 4.5.0 (el entorno práctico efímero también funciona en `PARQUET_PRIMARY` con el archivado frío desactivado). Las salidas operativas, probatorias y de detectores móviles llegan a ventanas activas de 30 minutos en PostgreSQL y se archivan automáticamente en archivos Apache Parquet V2 comprimidos cinco minutos después del cierre de cada ventana, separando la telemetría de escritura única de los archivos de eventos compactados y buscables (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Tras verificar exactamente el conteo de filas y la integridad, las particiones temporales se eliminan automáticamente para mantener ligera la base de datos. Las adjudicaciones y readjudicaciones de eventos archivados se registran sin reescribir los archivos Parquet históricos, y toda eliminación valida previamente la propiedad, la integridad y las retenciones legales vigentes con fallo seguro.
+- **Almacenamiento por niveles PostgreSQL y Parquet (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` es el único modo de almacenamiento de OSCAR 4.5.5 (el entorno práctico efímero también funciona en `PARQUET_PRIMARY` con el archivado frío desactivado). Las salidas operativas, probatorias y de detectores móviles llegan a ventanas activas de 30 minutos en PostgreSQL y se archivan automáticamente en archivos Apache Parquet V2 comprimidos cinco minutos después del cierre de cada ventana, separando la telemetría de escritura única de los archivos de eventos compactados y buscables (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). Tras verificar exactamente el conteo de filas y la integridad, las particiones temporales se eliminan automáticamente para mantener ligera la base de datos. Las adjudicaciones y readjudicaciones de eventos archivados se registran sin reescribir los archivos Parquet históricos, y toda eliminación valida previamente la propiedad, la integridad y las retenciones legales vigentes con fallo seguro.
 - **Diario directo de archivos diarios:** Cada controlador RPM registra los mensajes brutos de forma síncrona en un diario binario recuperable ante fallos y publica cada día cerrado como CSV inmutable con manifiesto SHA-256. El archivo diario fluye directamente al diario sin triple almacenamiento en PostgreSQL ni en Parquet, y tanto **Detalles del evento** como **Vista de carril** muestran sin cortes la jornada en curso y los días cerrados (incluidos los cruces de medianoche). Los segmentos sellados se conservan durante 30 días tras su publicación verificada, con puerta opcional de confirmación de copia de seguridad (`requireBackupBeforeSealedJournalDeletion`). La retención de la base de datos nunca sustituye a este diario.
 - **Vídeo retenido de alarmas y medios de 5 fotogramas:** Cada grabación queda vinculada a su carril, cámara, marca temporal y generación exactas; las grabaciones fallidas, sin alarma o parciales se descartan limpiamente en lugar de reutilizarse. Los clips de alarma elegibles se convierten de forma asíncrona en cinco JPEG verificados (véanse las secciones 4.3 y 4.4 para tiempos y umbrales de presión), conservan el MP4 original durante 24 horas de gracia y podan los fotogramas secundarios tras 30 días preservando el fotograma central (`frame-03.jpg`). La limpieza por presión solo elimina conjuntos multimedia elegibles completos y nunca borra archivos diarios, informes, adjudicaciones, retenciones legales ni archivos Parquet.
 - **Resúmenes de salud predictiva, operadores y analítica (`<stateDir>/subsystem-health/`):** Los resúmenes horarios acotados `O(1)`, la caché de analítica operativa mensual cerrada (`operational-analytics-cache.v1.json.gz`), los resúmenes mensuales compactos de operadores, las anotaciones de servicio y el estado de indicadores se guardan en JSON atómicos y fragmentos NDJSON comprimidos (`YYYY-MM.ndjson.gz`), con cero índices SQL crecientes y cero sesiones DuckDB en consultas interactivas o informes.
@@ -1254,6 +1355,7 @@ Antes de modificar retención, base de datos, rutas, modo de copia o **Eliminar 
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#01, 11.2s): Inicializar despliegue de OSCAR, credenciales de administrador y TLS</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English">
@@ -1261,10 +1363,12 @@ Antes de modificar retención, base de datos, rutas, modo de copia o **Eliminar 
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#02, 12.8s): Actualizar OSCAR en un directorio de versión limpio</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English">
@@ -1272,10 +1376,12 @@ Antes de modificar retención, base de datos, rutas, modo de copia o **Eliminar 
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#03, 11.4s): Verificar archivos Parquet de nivel frío y copia de seguridad instantánea</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English">
@@ -1283,6 +1389,7 @@ Antes de modificar retención, base de datos, rutas, modo de copia o **Eliminar 
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB**) para supervisar unidades USB NVMe continuas y ocasionales y ejecutar su expulsión segura. Abra **Extensiones de ejecución** (`/extensions`, **icono de pieza de rompecabezas**) para gestionar paquetes OCR, mapas base `.pmtiles` en **Mapa** (`/map`, **icono de marcador de mapa**), recursos Carga NII y paquetes `.json` o complementos SPI `.jar`/`.zip` de **Mantenimiento predictivo**. También puede ajustar las 20 reglas directamente en el **Editor visual de umbrales de las 20 reglas** (`/extensions?tab=diagnostics`, persistente en `/var/lib/oscar/extensions/diagnostics/` con restablecimiento en un clic).
@@ -1293,6 +1400,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#24, 16.7s): Gestionar copias USB NVMe continuas y ocasionales y expulsión segura</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English">
@@ -1300,6 +1408,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Centro de extensiones de ejecución y paquetes regionales](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1308,6 +1417,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#25, 20.7s): Intercambiar paquetes OCR y mapas regionales .pmtiles sin conexión</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English">
@@ -1315,6 +1425,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Editor visual de reglas y umbrales de mantenimiento predictivo en Extensiones de ejecución mostrando las 20 reglas integradas, interruptores de activación por regla y campos de parámetros acotados](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1323,6 +1434,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#40, 68.5s): Ajustar visualmente las reglas de mantenimiento predictivo y ejecutar la administración del servidor sin SSH</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English">
@@ -1330,12 +1442,14 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Interfaz gráfica de la Utilidad de Mantenimiento de OSCAR en Windows 11 mostrando delegación Multi-Admin S4U Broker sin contraseña compartida, postura en vivo del invitado OSCAR-Linux y espacio recuperable del VHDX no disperso, el aviso WAITING_FOR_BACKUP con Cancelar espera, los ocho botones guiados y la salida en vivo](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#23, 53s): Preparar servidores Windows 11 WSL 2, usar la utilidad GUI de mantenimiento y dimensionar OCR al 100%</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1343,10 +1457,12 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#26, 15.6s): Preparar Ubuntu 24.04 fuera de sitio y migrar a subredes de portal aisladas</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English">
@@ -1354,6 +1470,7 @@ Abra **Copias USB** (`/usb-backups`, identificada por el **icono de tridente USB
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Inspección no intrusiva de carga (WCO UFF 2.0 y 3.0) e inspector de rayos X de 16 bits
@@ -1375,6 +1492,7 @@ En instalaciones que operan junto a escáneres NII de rayos X (`UFF 2.0` o `UFF 
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#27, 24.5s): Conectar recursos SMB UFF de carga, buscar por UUID e inspeccionar rayos X 16 bits</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English">
@@ -1382,6 +1500,7 @@ En instalaciones que operan junto a escáneres NII de rayos X (`UFF 2.0` o `UFF 
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. Lista de validación
@@ -1396,7 +1515,7 @@ En instalaciones que operan junto a escáneres NII de rayos X (`UFF 2.0` o `UFF 
 
 - [ ] ID de nodo único; base de datos, Web ID, estadísticas y Auto Start revisados.
 - [ ] Retención de vídeo y presión revisadas antes de activar limpieza.
-- [ ] Se usó una base/configuración OSCAR 4.5.0 nueva o una actualización en sitio 4.x aprobada; el estado y la integridad del archivo son correctos.
+- [ ] Se usó una base/configuración OSCAR 4.5.5 nueva o una actualización en sitio 4.x aprobada; el estado y la integridad del archivo son correctos.
 - [ ] Se ha registrado el modo de copia. El modo desactivado no crea copias gestionadas por OSCAR; si se activa `single`, su instantánea actual se verifica, la clave externa se custodia aparte y se ha superado una restauración aislada.
 - [ ] Un carril de muestra publica CSV/manifiesto desde el diario; eventos retenidos muestran cinco JPEG y los heredados siguen reproduciéndose.
 - [ ] Servicios de buckets y OSCAR están iniciados.
@@ -1443,10 +1562,11 @@ En instalaciones que operan junto a escáneres NII de rayos X (`UFF 2.0` o `UFF 
 
 ![Asistente de formación y laboratorio de operador en el entorno aislado](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![Vista dividida de SensorHub Admin y asistente de formación](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![Vista dividida de Admin Console (`/admin/`) y asistente de formación](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#28): Practicar de forma segura en el entorno efímero de formación y academia guiada (:8444)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English">
@@ -1454,6 +1574,7 @@ En instalaciones que operan junto a escáneres NII de rayos X (`UFF 2.0` o `UFF 
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### Actualización del sistema sin cuenta de GitHub y creador USB de autoinstalación
@@ -1468,6 +1589,7 @@ Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer ->
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#30): Actualizar OSCAR desde la GUI sin cuenta de GitHub (GitHub y .zip sin conexión)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English">
@@ -1475,6 +1597,7 @@ Los administradores pueden actualizar OSCAR directamente desde **OSCAR Viewer ->
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 Para nuevos despliegues en producción, la **instalación automática en servidor físico Ubuntu Server por USB (Bare-Metal Autoinstall USB)** (Ubuntu Server 24.04 o 26.04 LTS) es el **método preferido y recomendado**. La instalación manual Docker (`oscar.sh`) y Windows 11 + WSL 2 (`oscar.bat`) siguen siendo alternativas compatibles. Descargue **`oscar-4.4.5-autoinstall-usb-creator.zip`** (`~73 KiB`) junto con la imagen ISO de Ubuntu Server y `oscar-4.4.5-ubuntu-x86_64-offline-full.zip` (sin necesidad de descomprimir el paquete sin conexión):
@@ -1487,6 +1610,7 @@ Para nuevos despliegues en producción, la **instalación automática en servido
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#31): Crear una unidad USB de autoinstalación Ubuntu 24.04 sin conexión (GUI, TUI y CLI)</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English">
@@ -1494,6 +1618,7 @@ Para nuevos despliegues en producción, la **instalación automática en servido
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. Solución de problemas
@@ -1508,7 +1633,7 @@ Para nuevos despliegues en producción, la **instalación automática en servido
 | OSM 403/bloqueado | No use directamente servidores voluntarios incumpliendo su política. Configure proveedor/proxy OSM aprobado o use Esri mientras se corrige. |
 | CSV rechazado | Revise encabezado/orden, grupos de seis, índices secuenciales, número de celdas, numéricos, vacíos sin comillas y ausencia de comas internas. |
 | Falta un carril tras CSV | Busque UniqueID ya cargado, nombre mayor de 12, errores de hijos y espere la carga asíncrona. |
-| **Sensores** está vacío tras reiniciar después de cargar el CSV | La carga creó módulos en memoria, pero no se conservó la configuración completa. Vuelva a cargar si hace falta, espere a que aparezcan todos los carriles e hijos, pulse **Guardar** globalmente, reinicie OSCAR y compruebe otra vez **Sensores**. Si un nodo OSCAR 4.5.0 sigue perdiendo los carriles, revise los logs de OSCAR y verifique que el propietario pueda escribir en `/var/lib/oscar/config.json`. |
+| **Sensores** está vacío tras reiniciar después de cargar el CSV | La carga creó módulos en memoria, pero no se conservó la configuración completa. Vuelva a cargar si hace falta, espere a que aparezcan todos los carriles e hijos, pulse **Guardar** globalmente, reinicie OSCAR y compruebe otra vez **Sensores**. Si un nodo OSCAR 4.5.5 sigue perdiendo los carriles, revise los logs de OSCAR y verifique que el propietario pueda escribir en `/var/lib/oscar/config.json`. |
 | Una vista operativa está vacía o rechaza su clave | Confirme que **Claves de vista operativa** del carril contiene exactamente la clave en minúsculas, aplique y guarde globalmente, reinicie el carril si procede y use `?view=<clave>` o `/view/<clave>`. Una asignación vacía nunca coincide con una vista delimitada. |
 | RPM no inicia | Pruebe alcance del host, puerto, cortafuegos, rango Aspect y disponibilidad; revise el error del hijo. |
 | Cámara no inicia | Pruebe RTSP/credenciales, quite `rtsp://` del host, no duplique puerto, confirme códec Axis o ruta Custom y pruebe desde el host OSCAR. |
@@ -1521,7 +1646,7 @@ Para nuevos despliegues en producción, la **instalación automática en servido
 | La comparativa de flota sin conexión rechaza una exportación con HTTP `422` | La puerta obligatoria de privacidad bloqueó una exportación con una dirección IP, nombre de host, coordenada GPS, ruta multimedia o texto libre sin redactar. Vuelva a generar el archivo desde **Exportar fiabilidad de flota** y reintente. |
 | Un indicador de mantenimiento pospuesto o descartado volvió a aparecer, o el relleno sigue activo | La reactivación inteligente vuelve a activar el indicador si aumenta la gravedad o si la tasa de fallos se duplica (`>= 2.0x` la línea base reconocida). Durante el relleno histórico multianual, los diagnósticos de 90 días aparecen primero mientras los meses Parquet antiguos se indexan en segundo plano; los administradores pueden **Pausar**, **Reanudar** o **Reconstruir resúmenes históricos** en `/health`. |
 | Una falla o el estado de manipulación aparece como Desconocido | Confirme que existe su flujo de datos y que la última observación se puede leer. Un controlador Rapiscan actual publica una línea base Normal cada vez que establece la conexión; confirme que el controlador secundario se reconectó y que la observación es legible. Un `TT` posterior del equipo todavía debe cambiar el estado a Falla. |
-| No aparece la ocupación prolongada | Confirme que el Sistema de carril publica `occupancyStatus`, verifique que la entrada de archivo diario/estado del RPM informa inicio y fin, revise el **Umbral de ocupación prolongada (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 min) del carril en SensorHub Admin y el umbral de 1 a 1440 minutos en este navegador, y espere a que el tiempo estable supere el umbral. |
+| No aparece la ocupación prolongada | Confirme que el Sistema de carril publica `occupancyStatus`, verifique que la entrada de archivo diario/estado del RPM informa inicio y fin, revise el **Umbral de ocupación prolongada (min)** (`extendedOccupancyThresholdMinutes`, 1–1440 min) del carril en Admin Console (`/admin/`) y el umbral de 1 a 1440 minutos en este navegador, y espere a que el tiempo estable supere el umbral. |
 | La adjudicación masiva falla parcialmente | Mantenga seleccionadas las filas fallidas, revise la conectividad del carril/nodo y el flujo de control de adjudicación, y pulse **Reintentar fallidos**. Las filas correctas no se vuelven a enviar. |
 | Falla la adjudicación | Seleccione código; compruebe nodo/carril, flujo de control y carga de evidencias. No repita hasta conocer el resultado original. |
 | WebID sin DRF/resultados | Compruebe Full Spectrum, DRF, primer plano/fondo y columnas de aviso/error. La decisión sigue siendo humana. |
@@ -1541,6 +1666,7 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
 
 <details class="oscar-video-guide">
   <summary>Videoguía (#18, 10.9s): Usar la Guía rápida (?) y exportar paquete de soporte redactado</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English">
@@ -1548,6 +1674,7 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. Documentación relacionada
@@ -1576,4 +1703,4 @@ Para soporte técnico, exporte un paquete de diagnóstico saneado (`.zip`):
 
 ---
 
-Base del documento: comportamiento del código OSCAR 4.5.0 (Gelato), revisado el 2026-12-06. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.
+Base del documento: comportamiento del código OSCAR 4.5.5 (Gelato), revisado el 2026-12-06. Si una versión posterior cambia campos o flujos, actualice conjuntamente el manual canónico en inglés y las tres traducciones.

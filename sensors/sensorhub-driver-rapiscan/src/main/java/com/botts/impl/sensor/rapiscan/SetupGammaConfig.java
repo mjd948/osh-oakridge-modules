@@ -69,6 +69,9 @@ public class SetupGammaConfig {
         int newIntervals = Integer.parseInt(sg1[3].trim());
         int newHoldin = Integer.parseInt(sg1[4].trim());
         double newNsigma = Double.parseDouble(sg1[5].trim());
+        if (!Double.isFinite(newNsigma) || newNsigma < 0.0 || newNsigma > 1000.0) {
+            throw new IllegalArgumentException("Out-of-range nSigma value: " + sg1[5]);
+        }
 
         boolean changed = this.highBackgroundFault != newHighBg
                 || this.lowBackgroundFault != newLowBg

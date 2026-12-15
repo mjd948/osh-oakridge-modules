@@ -247,6 +247,10 @@ public class BucketServlet extends HttpServlet {
                 sendError(202, e.getMessage(), req, resp);
                 break;
 
+            case PAYLOAD_TOO_LARGE:
+                sendError(413, e.getMessage(), req, resp);
+                break;
+
             default:
                 sendError(SC_INTERNAL_SERVER_ERROR, e.getMessage(), req, resp);
         }

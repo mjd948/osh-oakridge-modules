@@ -1,4 +1,4 @@
-# OSCAR 4.5.0 (Gelato) 管理员与操作员手册
+# OSCAR 4.5.5 (Gelato) 管理员与操作员手册
 
 本手册涵盖完整的首次使用与日常运维工作流程，包括证书信任、登录、站点平面图地理配准、通道导入与手动创建、报警研判与证据管理、事件审查、国家级统计、报告生成以及节点联邦。
 
@@ -39,7 +39,7 @@
 
 开始操作前，您需要准备：
 
-- 一套已安装并处于运行状态的 OSCAR 4.5.0 部署环境；
+- 一套已安装并处于运行状态的 OSCAR 4.5.5 部署环境；
 - OSCAR 访问地址，除非部署时指定了其他主机名，否则通常为 `https://oscar.local/`；
 - 用于访问 `/admin/` 的管理员账号；
 - 经批准的站点平面图图像，以及其左下角和右上角的经纬度坐标；
@@ -72,7 +72,7 @@
 | **日日志文件与记录代码（`GB`、`GS`、`GA`、`NS`、`GX`、`SG1`–`SG3`、`SN1`–`SN2`）** | 按通道按日记录的原始 RPM 报文 CSV 日志，同步写入 OSCAR 的崩溃可恢复日日志（Daily Journal），实现实时流式写入且不在 PostgreSQL 或 Parquet 中重复存储，并在当日活跃日志与已归档历史日 CSV 之间无缝提供访问。关键代码：`GB`/`NB` = 伽马/中子本底，`GS` = 占用开始，`GC`/`NC` = 伽马/中子计数曲线，`GA`/`NA`/`NS` = 伽马/中子报警，`GX` = 占用结束，`TT`/`TC` = 防拆故障/恢复，`SG1`–`SG3`/`SN1`–`SN2` = 每日伽马/中子硬件设定参数（自动应用至 Rapiscan 驱动）。 |
 | **事件 UUID（Event UUID）** | 分配给每次占用事件的全局唯一标识符（`UUID`），便于操作员检索、导出二维码摘要，并在各类报告及联邦节点之间精确追溯同一事件。 |
 | **运行视图（Operational View）** | 可从顶部栏**限定视图（Scoped View）**下拉菜单（或通过 `?view=<key>` / `/view/<key>` URL）选择的命名过滤器，用于将工作站的仪表盘、事件、健康状态、地图与报告生成器限定在特定通道组内，同时严格遵守每位用户获授的视图权限。 |
-| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.5.0 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
+| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.5.5 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
 | **保留的 5 帧媒体（Retained 5-Frame Media）** | 针对每次报警占用事件，OSCAR 会均匀提取 5 张 JPEG 快照（`frame-01.jpg` 至 `frame-05.jpg`）。30 天后，辅助帧（`01`、`02`、`04`、`05`）会被清理，同时永久保留中点关键帧（`frame-03.jpg`）。 |
 | **集装箱与车牌光学字符识别（`Vehicle OCR`）** | 可选的按通道后台 OCR 功能（默认关闭），在服务器 CPU 与内存余量允许时异步识别 ISO 6346 海运集装箱箱号（带校验位验证）及车辆牌照。它会将按日期整理的 JPEG 证据裁剪图与 `frame-03.jpg` 一并保存（默认保留 365 天），并为通过校验的集装箱号或高置信度（`>= 85%`）车牌自动填入 **Vehicle ID**；若取消勾选**仅报警事件（Alarms Only）**，非报警视频片段将在扫描完成后立即丢弃。 |
 | **货物非侵入式检查（`WCO UFF 2.0` 与 `3.0.0`）** | 可选集成功能（默认关闭），面向商用货物 X 光检查归档（`.uff`）。操作员可随时在**二次查验（Secondary Inspection）**中上传本地 `.uff` 文件，管理员也可连接只读网络共享以实现异步最新优先分片索引、16 位 X 光射线图像查看以及精确或 1 字符模糊集装箱号/车牌关联。 |
@@ -85,7 +85,7 @@
 | **RPM 声光报警控制（`WebRelay-Quad`）** | 可选的按通道网络继电器集成（默认关闭），适配 ControlByWeb WebRelay-Quad（`X-WR-4R3-E` / `X-410`）立柱及辅助干接点设备。支持**自动（`AUTO`）**报警门控（对 `代码 9999：EML 非威胁` 及可选的 `代码 9998` 屏蔽物理声光报警，在需要处置的报警时脉冲触发伽马/中子指示灯，停机时进入故障安全状态）、**直通（`PASS_THROUGH`）**、**静音（`MUTED`）**以及管理员实时手动控制。 |
 | **并行 CAS RPM 边缘代理（`oscar-rpm-proxy`）** | 可选的独立容器服务（`sudo bash oscar.sh rpm-proxy` / `.\oscar.bat rpm-proxy`），面向将 OSCAR 与现有中央报警站（CAS）并行运行的门式监测站。通过端口映射模式（`11601..11650`）或透明虚拟 IP `:1600` 模式以 `< 1 ms` 延迟扇出 `1–50` 路 Rapiscan RPM TCP 数据流，自动重放缓存的设定帧，确保 OSCAR 重启或升级期间 CAS 永不断线，并在 `<= 4.0 s` 内传递物理 RPM 断连状态。 |
 | **自定义仪表盘（`/dashboards`）** | 左侧导航抽屉中可选的多组件工作区，完全不改变所有标准 OSCAR 页面。提供起始模板（**多通道监控墙 / Multi-Lane Wallboard**、**报警与地图总览 / Alarm & Map Overview**、**统计总览 / Statistics Overview**、**仪表盘 / Dashboard** 以及**空白仪表盘 / Blank dashboard**）、按操作员与视图隔离的布局保存、经校验的 JSON 导入/导出（`<= 512 KiB`）、全局声音报警监听，以及 50 通道性能护栏（最多 `<= 4` 个实时视频组件、`<= 6` 个实时图表组件，统计自动刷新间隔 `>= 60 s`）。 |
-| **移动探测器系统（Mobile Detector System）** | 专用的 SensorHub Admin 模块，面向穿戴式 **RS-350** 背包（1,024 道能谱 + `WebID`）和手持式 **Kromek D5** 巡检仪（4,096 道能谱），使移动设备与固定车辆通道保持清晰隔离。可在**地图（`/map`）**记录 GPS 巡检轨迹与报警热点，在**健康状态（`/health`）**维持室内无 GPS 在线心跳，并在**通道视图（`/lane-view`）**实时渲染能谱图。 |
+| **移动探测器系统（Mobile Detector System）** | 专用的管理控制台（`/admin/`）模块，面向穿戴式 **RS-350** 背包（1,024 道能谱 + `WebID`）和手持式 **Kromek D5** 巡检仪（4,096 道能谱），使移动设备与固定车辆通道保持清晰隔离。可在**地图（`/map`）**记录 GPS 巡检轨迹与报警热点，在**健康状态（`/health`）**维持室内无 GPS 在线心跳，并在**通道视图（`/lane-view`）**实时渲染能谱图。 |
 | **UPS 与受控优雅关机** | 可选的宿主机原生不间断电源保护监控（Linux 上执行 `oscar.sh ups`；Windows 11 上执行 `oscar.bat ups`），未配置时自动隐藏。启用后，**健康状态（`/health`）**会展示实时电池电量、预计续航和负载，每个 OSCAR Viewer 页面在市电中断或故障时顶部均显示 **UPS 电源告警（UPS Power Alert）**横幅；当电量降至低阈值时，触发有序且保障数据库安全的优雅关机（先排空 OSCAR 并刷写 PostgreSQL 检查点后再关闭主机）。 |
 | **长期健康状态（预测性子系统健康）** | 有界 `O(1)` 逐小时健康汇总与多月趋势引擎，以压缩按月分片（`<stateDir>/subsystem-health/`）追踪门式探测器、摄像头、OCR、移动单元、站点网络、宿主机存储/散热、UPS 电源与控制器，UI 请求零 SQL 索引增长、零 DuckDB 查询。 |
 | **维护指标（`DTC`）** | 当持续遥测数据超出校准规则阈值时，以 `ADVISORY`（提示）、`MAINTENANCE`（维护）或 `CRITICAL`（严重）级别触发的诊断故障代码（`DIAG-...`）。每张卡片列出观测证据、操作影响、可能原因、现场排查项及规则溯源（`Diagnosed by:` / `ruleId@version`），并支持智能重触发（**延后提醒 / Snooze**、**按基线忽略 / Dismiss at Baseline**、**已解决 / Resolve**）。 |
@@ -164,13 +164,34 @@ Android 和 iOS 上的浏览器要求具备受信任的根 CA（`CA:TRUE`）证�
 
 在管理界面或 OSCAR Viewer 顶部使用语言选择器（或点击标有**齿轮图标**的**设置 / Settings**）。在窄屏手机（`< 900 px`）上，OSCAR Viewer 顶部栏会显示紧凑的地球图标与语言代码按钮（例如 `ZH`），轻触即可展开完整语言菜单；导航抽屉与**设置**中也保留该选择器。系统支持英语、西班牙语、法语和希腊语（同时提供多语言内置手册译本）。语言选择在两个界面之间共享，并在目标界面加载或重新加载时生效。本 README 选项卡会自动打开对应语言的本地化手册；所有 40 部内置离线 `1080p` `30 fps` 视频指南均包含原生英语（`en`）、西班牙语（`es`）、法语（`fr`）和希腊语（`el`）字幕轨，并随操作员所选语言自动切换。每次 OSCAR 升级完成后，请打开**帮助（`?`）→ 新增功能（What's New）**，查看影响日常操作的界面更新并直接跳转至更新后的帮助页面与视频指南。
 
-### 3.2 三个容易混淆的操作
+### 3.2 统一管理控制台（`/admin/`）、注意提示、危险操作区与设置审计日志
 
-- **上传（Upload）** 会立即将所选文件发送至 OSCAR；对于 CSV 文件，它会在当前内存模块注册表中创建新通道，但**不会**写入持久化模块配置文件。
-- **应用更改（Apply Changes）** 提交当前显示的模块表单并更新该模块的运行时配置。
-- 管理界面顶部栏中的**保存（Save）** 会弹出确认对话框。点击**是（Yes）**并等待出现 **SensorHub Configuration Saved** 提示；只有到这一步，完整的模块配置才真正写入磁盘并在重启后保留。
+OSCAR `4.5.0+` 以原生 11 语言 Next.js **管理控制台**（`/admin/`）取代旧版 Vaadin `/sensorhub/admin`（自动 `302 -> /admin/`）。点击 **保存并应用（Save & Apply）** 即可一步原子写入 `config.json`，并内置密钥遮罩（`hasSecret`）、**注意提示**、红色 **危险操作区（Danger Zone）**、服务端锁定基础设施字段，以及受容量限制的仅追加 **设置审计日志**（`/admin?tab=auditLog`，`<= 10 MiB`，不含密钥，支持 CSV/JSON 导出并纳入支持包）。
 
-任何配置成功完成后，在存在该按钮的表单中请先点击**应用更改（Apply Changes）**，再点击全局**保存（Save）**。上传成功的提示仅代表文件已被接收，并不自动证明每台设备都已连通或所有更改都已持久化保存。
+![Admin Caution Notices, Danger Zone and Server-Locked Infrastructure Fields](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/73-admin-danger-zone-and-locked-fields.png)
+
+![Admin Settings Audit Log](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/74-admin-settings-audit-log.png)
+
+<details class="oscar-video-guide">
+  <summary>视频指南 (#44)：管理注意提示、危险操作区、服务端锁定字段与设置审计日志</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/44-admin-danger-zone-locked-fields-and-audit-log.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="zh" label="中文" default>
+    <track kind="captions" src="/video-guides/captions/hi/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/44-admin-danger-zone-locked-fields-and-audit-log.vtt" srclang="ur" label="اردو">
+  </video>
+
+</details>
 
 ### 3.3 非 IT 人员可用的用户与访问（`/users`）、离线 Passkey、持久会话与批量二维码注册
 
@@ -194,6 +215,7 @@ Android 和 iOS 上的浏览器要求具备受信任的根 CA（`CA:TRUE`）证�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#19，24.4 秒）：管理用户、批量二维码邀请、离线 Passkey 与联邦令牌</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/19-viewer-users-passkeys-and-access.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/19-viewer-users-passkeys-and-access.vtt" srclang="en" label="English" default>
@@ -201,6 +223,7 @@ Android 和 iOS 上的浏览器要求具备受信任的根 CA（`CA:TRUE`）证�
     <track kind="captions" src="/video-guides/captions/fr/19-viewer-users-passkeys-and-access.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/19-viewer-users-passkeys-and-access.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 3.4 内置 4 级零密钥站点架构与网络参考 (`/admin?tab=siteReference`)
@@ -216,7 +239,7 @@ OSCAR `4.5.0+` 支持在 `/admin/?tab=siteReference`、`/health`、**帮助（`?
 
 ## 4. 配置 OSCAR 服务模块
 
-在左侧导航树中打开 **Services > OSCAR Service Module**。
+打开 **`/admin/`** 并选择 **OSCAR 服务** 选项卡。
 
 ![OSCAR 服务模块常规配置](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/14-service-general.png)
 
@@ -302,6 +325,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#04，12.3 秒）：配置 OSCAR 服务数据保留与自定义处置代码</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/04-admin-oscar-service-and-custom-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/04-admin-oscar-service-and-custom-codes.vtt" srclang="en" label="English" default>
@@ -309,10 +333,12 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
     <track kind="captions" src="/video-guides/captions/fr/04-admin-oscar-service-and-custom-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/04-admin-oscar-service-and-custom-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>视频指南（#07，11.8 秒）：上传外部 EML VM-250 插件并启用按通道 EML</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/07-admin-eml-plugin-setup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/07-admin-eml-plugin-setup.vtt" srclang="en" label="English" default>
@@ -320,6 +346,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
     <track kind="captions" src="/video-guides/captions/fr/07-admin-eml-plugin-setup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/07-admin-eml-plugin-setup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 5. 创建并上传地理配准的站点平面图
@@ -379,13 +406,14 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
 
 ![站点平面图上传成功](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/13-site-upload-success.png)
 
-4. 点击**应用更改（Apply Changes）**，然后点击顶部全局**保存（Save）**按钮。
+4. 点击**保存并应用（Save & Apply）**。
 5. 打开或刷新 OSCAR Viewer，核实图像与地图对齐且充满初始地图视口。
 
 重新上传另一张有效图像会替换当前生效的平面图引用，但不会改动已有的通道坐标。如果上传提示边界无效或缺失，请修正坐标顺序和范围后再重试。
 
 <details class="oscar-video-guide">
   <summary>视频指南（#06，14.9 秒）：配置通道系统与地理配准站点平面图</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/06-admin-manual-lane-and-site-diagram.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/06-admin-manual-lane-and-site-diagram.vtt" srclang="en" label="English" default>
@@ -393,6 +421,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
     <track kind="captions" src="/video-guides/captions/fr/06-admin-manual-lane-and-site-diagram.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/06-admin-manual-lane-and-site-diagram.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 6. 使用 `config.csv` 导入或导出通道
@@ -411,7 +440,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
 ![CSV 上传成功](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/16-csv-upload-success.png)
 
 4. 打开 **Sensors**，逐一检查所有新建通道及其自动生成的 RPM 与摄像头子模块。由于加载是异步执行的，请稍候片刻以便所有条目完全显示。
-5. 如有需要，修正各通道参数，点击**应用更改（Apply Changes）**，再点击全局**保存（Save）**，在确认弹窗中选择**是（Yes）**并等待出现 **SensorHub Configuration Saved**。仅打开确认弹窗而未点击**是（Yes）**不会执行保存。在全局保存成功之前，导入的通道仅存在于内存中，重启后可能会丢失。
+5. 如有需要，修正各通道参数，点击**保存并应用（Save & Apply）**，在确认弹窗中选择**是（Yes）**并等待出现 **SensorHub Configuration Saved**。仅打开确认弹窗而未点击**是（Yes）**不会执行保存。在全局保存成功之前，导入的通道仅存在于内存中，重启后可能会丢失。
 6. 在计划内的验证窗口期间，使用受支持的部署命令重启 OSCAR，重新登录并确认每个预期通道及其 RPM/摄像头子模块都在 **Sensors** 下正常重现。在通过本次重启验证前，切勿将导入视为完成。
 
 ![Sensors 列表中已导入的通道](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/17-sensors-overview.png)
@@ -420,6 +449,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#05，10.6 秒）：同步多通道电子表格配置（config.csv）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/05-admin-lane-spreadsheet-sync.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/05-admin-lane-spreadsheet-sync.vtt" srclang="en" label="English" default>
@@ -427,6 +457,7 @@ OSCAR 在 `videos/retained-media/v1` 下使用紧凑的带校验和内部索引�
     <track kind="captions" src="/video-guides/captions/fr/05-admin-lane-spreadsheet-sync.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/05-admin-lane-spreadsheet-sync.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 6.2 精确表头架构
@@ -505,21 +536,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 - **Ubuntu Server 24.04：** `sudo bash oscar.sh rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv && sudo bash oscar.sh rpm-proxy start`
 - **Windows 11 + WSL 2：** 先执行 `.\oscar.bat rpm-proxy configure --from-csv config.csv --emit-oscar-csv oscar-proxied-lanes.csv`，再执行 `.\oscar.bat rpm-proxy start`
 
-将生成的 `oscar-proxied-lanes.csv` 上传至 OSCAR（**Upload Lane Configuration Spreadsheet (CSV)** -> **Apply Changes** -> 全局 **Save**），即可让 OSCAR 连接本地 `oscar-rpm-proxy` 监听端口，同时保持现有 CAS 持续在线不中断。
+将生成的 `oscar-proxied-lanes.csv` 上传至 OSCAR（**Upload Lane Configuration Spreadsheet (CSV)** -> **Save & Apply** -> 全局 **Save**），即可让 OSCAR 连接本地 `oscar-rpm-proxy` 监听端口，同时保持现有 CAS 持续在线不中断。
 
 ## 7. 手动创建通道系统
 
 手动创建适用于单个通道、特殊硬件配置或排障测试。大规模站点通常应先通过 CSV 工作流批量导入，再逐条复核。
 
-### 7.1 选择正确的添加操作
+### 7.1 在 `/admin/` 中添加、配置或停用通道
 
-右键单击 **Sensors** 或使用其添加操作来创建顶层通道。右键菜单中各项含义如下：
-
-- **Add New Module** 创建顶层模块。新建 **Lane System** 时请使用此项。
-- **Add Submodule** 在选定系统下创建子模块。仅在需要手动向已有通道挂载驱动时使用。除非确有嵌套系统需求，否则切勿在一个 Lane System 内部再创建另一个 Lane System。
-- **Restart**、**Stop** 和 **Force Init** 用于控制所选模块的运行状态。
-- **Remove Module** 移除模块配置。若通道启用了 **Delete Data on Lane Removal**，移除操作还会同时删除该通道已存储的观测记录、数据流与系统记录。
-- **Select/Deselect All** 仅改变目录树选中状态。
+在 **管理控制台**（`/admin/`）中打开 **通道与 CSV** 并点击 **添加通道**（或打开 **全部模块** → **添加模块**）。停用/删除通道（`4.5.5+`）会立即将其从实时 **地图**（`/map`）、**仪表板** 与 **健康状态** 中隐藏，同时完整保留 **事件日志**、报警、N42 谱图与 **报告** 中的全部历史记录。
 
 ![Sensors 右键上下文菜单](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/20-lane-context-menu.png)
 
@@ -561,7 +586,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 | Operational View Keys | 可选的允许显示本通道的工作站视图键列表。请逐条添加每个键；使用 1–63 位小写 ASCII 字母（`a`–`z`）、数字或连字符，且首尾不得为连字符。不需要限定视图归属时留空。 |
 | Extended Occupancy Threshold (min) | 活跃占用触发 `Fault - Extended Occupancy` 状态观测并累加通道 `Ext-Occ` 故障计数前的持续时长（`1`–`1440` 分钟，默认 `1` 分钟）。当超长占用以仅伽马报警（无中子报警）结束时，OSCAR 会将其从实时仪表盘队列隐藏，并自动研判为**代码 9998：超长占用伽马报警（Code 9998: Extended Occupancy Gamma Alarm）**。 |
 | Vehicle OCR | 可选的按通道集装箱号与车牌识别（默认关闭，关闭时零运行时开销）。各通道 OCR 微调参数见第 7.5 节。 |
-| RPM Lights & Sound (`WebRelay-Quad`) | 可选的按通道 ControlByWeb WebRelay-Quad（`X-WR-4R3-E` / `X-410`）配置（默认关闭）：支持 `Operating Mode`（`AUTO`、`PASS_THROUGH`、`MUTED`）、`Suppress Extended Occupancy Gamma (Code 9998)`、主/辅继电器主机与脉冲时序参数、SensorHub Admin 与 Viewer 中的实时**声光控制（Lights & Sound）**手动操作（**扬声器图标**），以及在 `config.csv` 中的往返导出导入保留。 |
+| RPM Lights & Sound (`WebRelay-Quad`) | 可选的按通道 ControlByWeb WebRelay-Quad（`X-WR-4R3-E` / `X-410`）配置（默认关闭）：支持 `Operating Mode`（`AUTO`、`PASS_THROUGH`、`MUTED`）、`Suppress Extended Occupancy Gamma (Code 9998)`、主/辅继电器主机与脉冲时序参数、Admin Console (`/admin/`) 与 Viewer 中的实时**声光控制（Lights & Sound）**手动操作（**扬声器图标**），以及在 `config.csv` 中的往返导出导入保留。 |
 | Delete Data on Lane Removal | 默认启用。勾选时，删除通道会连带清除该通道的数据库记录。退役通道需要保留历史数据时请取消勾选。 |
 | Data Source Info | 部分构建版本显示的继承元数据字段；仅当站点 SensorML/数据源模型有要求时填写。 |
 
@@ -569,6 +594,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>视频指南（#29）：配置与控制按通道物理 RPM 声光报警（WebRelay-Quad）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/29-lane-webrelay-lights-and-sound.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/29-lane-webrelay-lights-and-sound.vtt" srclang="en" label="English" default>
@@ -576,6 +602,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/29-lane-webrelay-lights-and-sound.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/29-lane-webrelay-lights-and-sound.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.3 固定位置（Fixed Location）选项卡
@@ -649,7 +676,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 ### 7.6 完成并验证
 
 1. 逐一复核所有选项卡配置。
-2. 点击添加模块；若为编辑现有通道，则点击**应用更改（Apply Changes）**。
+2. 点击添加模块；若为编辑现有通道，则点击**保存并应用（Save & Apply）**。
 3. 等待通道及自动生成的子模块完成初始化。
 4. 在 **Sensors** 中展开该通道，确认包含 1 台预期 RPM、全部预期摄像头，以及（针对 RS350）占用处理进程。
 5. 如有必要请修正子模块配置，确认每个必需模块均进入 **Started** 状态。
@@ -659,6 +686,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>视频指南（#17，32.4 秒）：配置车辆 OCR、比对多次通行记录并执行研判</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/17-vehicle-ocr-and-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/17-vehicle-ocr-and-adjudication.vtt" srclang="en" label="English" default>
@@ -666,14 +694,15 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/17-vehicle-ocr-and-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/17-vehicle-ocr-and-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 7.7 创建移动探测器系统（`RS-350` 背包与 `Kromek D5` 手持巡检仪）
 
-如需监控穿戴式 **RS-350** 背包或手持式 **Kromek D5** 巡检仪（无需固定车辆门架），请右键单击 **Sensors -> Add New Module** 并选择 **Mobile Detector System**：
+如需监控穿戴式 **RS-350** 背包或手持式 **Kromek D5** 巡检仪（无需固定车辆门架），请右键单击 **`/admin/` → Mobile Detectors → Add Mobile Detector** 并选择 **Mobile Detector System**：
 
 1. 输入 **Module Name**（不超过 `12` 个字符，例如 `Walker01`）、**Unique ID**（例如 `backpack-01`，映射为 `urn:osh:system:lane:backpack-01`）以及可选的 **Operational View Keys**。
-2. 在 **Detector Connection** 下选择 **RS-350 Backpack**（ANSI N42.42 XML 流，例如 `198.51.100.40` 端口 `10110`）或 **Kromek D5**（1 Hz 轮询 SLIP 协议，例如 `198.51.100.41` 端口 `10111`），然后点击**应用更改（Apply Changes）**，启动该模块，再点击全局**保存（Save）**。
+2. 在 **Detector Connection** 下选择 **RS-350 Backpack**（ANSI N42.42 XML 流，例如 `198.51.100.40` 端口 `10110`）或 **Kromek D5**（1 Hz 轮询 SLIP 协议，例如 `198.51.100.41` 端口 `10111`），然后点击**保存并应用（Save & Apply）**，启动该模块，再点击全局**保存（Save）**。
 3. **Mobile Detector System** 会自动启用 GPS 位置追踪，同时与固定式 RS-350/D5 门架清晰隔离，并自动隐藏固定通道专用的摄像头、Vehicle OCR、超长占用（`Code 9998`）及 WebRelay 选项。所有移动定位、报警与辐射测量数据流均自动归档至 `PARQUET_PRIMARY`。
 4. 在 OSCAR Viewer 中，**地图（Map）**（`/map`）会绘制实时 `1 Hz` GPS 巡检轨迹与报警热点弹窗，**健康状态（Status of Health）**（`/health`）在无 GPS 的室内环境下仍保持 `Online` 在线活性状态（显示 `Indoor / GPS unavailable`），而**通道视图（Lane View）**（`/lane-view`）可实时渲染 **1,024 道** RS-350（`WebID`）或 **4,096 道** Kromek D5 能谱图并同步支持报警研判。
 
@@ -681,6 +710,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 <details class="oscar-video-guide">
   <summary>视频指南（#33）：配置与追踪移动辐射探测器（RS-350 背包与 Kromek D5）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/33-mobile-radiation-detectors.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/33-mobile-radiation-detectors.vtt" srclang="en" label="English" default>
@@ -688,6 +718,35 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
     <track kind="captions" src="/video-guides/captions/fr/33-mobile-radiation-detectors.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/33-mobile-radiation-detectors.vtt" srclang="el" label="Ελληνικά">
   </video>
+
+</details>
+
+
+#### OSCAR-MIKE Android 手机探测器（`4.5.5+`）与专用 `mobile-ingest` 角色
+
+在 `/admin/` → **移动探测器** → **添加移动探测器** 中选择 **OSCAR-MIKE 手机**（无需填写主机或端口；手机通过 HTTPS 推送至 `/sensorhub/buckets/mobile/<laneKey>`）。在 `/users` 创建专用 **`mobile-ingest`** 上传账户（禁止登录网页控制台）并加入允许用户列表；在连接 **Federation Hub** 的站点，可选执行 `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on` 开启 L7 手机上传路由。
+
+![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
+
+<details class="oscar-video-guide">
+  <summary>视频指南 (#43)：OSCAR-MIKE 手机探测器、mobile-ingest 角色与 Hub 接入</summary>
+
+  <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
+    <source src="/video-guides/videos/43-oscar-mike-phone-detectors-and-mobile-ingest.mp4" type="video/mp4">
+    <track kind="captions" src="/video-guides/captions/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="en" label="English">
+    <track kind="captions" src="/video-guides/captions/es/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="es" label="Español">
+    <track kind="captions" src="/video-guides/captions/fr/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="fr" label="Français">
+    <track kind="captions" src="/video-guides/captions/el/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="el" label="Ελληνικά">
+
+    <track kind="captions" src="/video-guides/captions/zh/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="zh" label="中文" default>
+    <track kind="captions" src="/video-guides/captions/hi/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="hi" label="हिन्दी">
+    <track kind="captions" src="/video-guides/captions/ar/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ar" label="العربية">
+    <track kind="captions" src="/video-guides/captions/bn/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="bn" label="বাংলা">
+    <track kind="captions" src="/video-guides/captions/pt/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="pt" label="Português">
+    <track kind="captions" src="/video-guides/captions/ru/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ru" label="Русский">
+    <track kind="captions" src="/video-guides/captions/ur/43-oscar-mike-phone-detectors-and-mobile-ingest.vtt" srclang="ur" label="اردو">
+  </video>
+
 </details>
 
 ## 8. 操作 OSCAR Viewer
@@ -734,6 +793,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
 
 <details class="oscar-video-guide">
   <summary>视频指南（#09，12.9 秒）：监控 50 通道实时仪表盘并检查报警记录行</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/09-dashboard-monitoring-and-quick-adjudication.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="en" label="English" default>
@@ -741,6 +801,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
     <track kind="captions" src="/video-guides/captions/fr/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/09-dashboard-monitoring-and-quick-adjudication.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.2 在仪表盘上快速研判
@@ -780,6 +841,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
 
 <details class="oscar-video-guide">
   <summary>视频指南（#12，27.0 秒）：按 UpSet 类别、车辆编号、研判代码与事件 UUID 筛选事件日志</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/12-event-log-filtering-and-adjudication-codes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/12-event-log-filtering-and-adjudication-codes.vtt" srclang="en" label="English" default>
@@ -787,6 +849,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
     <track kind="captions" src="/video-guides/captions/fr/12-event-log-filtering-and-adjudication-codes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/12-event-log-filtering-and-adjudication-codes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.4 事件详情（Event Details）
@@ -812,6 +875,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
 
 <details class="oscar-video-guide">
   <summary>视频指南（#13，19.4 秒）：审阅保留的 5 帧媒体、日日志文件输出并完成研判</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/13-event-details-adjudication-and-daily-file.vtt" srclang="en" label="English" default>
@@ -819,6 +883,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
     <track kind="captions" src="/video-guides/captions/fr/13-event-details-adjudication-and-daily-file.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/13-event-details-adjudication-and-daily-file.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.5 完整研判与证据工作流
@@ -894,6 +959,7 @@ OSCAR 可在不连接任何互联网服务的前提下，将紧凑的报警摘�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#14，25.2 秒）：导出报警二维码并在物理隔离环境下离线验证传输</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/14-airgapped-alarm-qr-transfer.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/14-airgapped-alarm-qr-transfer.vtt" srclang="en" label="English" default>
@@ -901,6 +967,7 @@ OSCAR 可在不连接任何互联网服务的前提下，将紧凑的报警摘�
     <track kind="captions" src="/video-guides/captions/fr/14-airgapped-alarm-qr-transfer.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/14-airgapped-alarm-qr-transfer.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.7 监控健康状态（Status of Health）
@@ -913,7 +980,7 @@ OSCAR 可在不连接任何互联网服务的前提下，将紧凑的报警摘�
 - **最近更新（Last update）** 显示该行最近一次连接或故障状态更新的浏览器本地时间。
 - **网关 TLS 证书横幅（Gateway TLS certificate banner）** 通过 `GET /sensorhub/oscar/diagnostics/tls-status` 检测，仅当活跃 HTTPS 网关证书距离过期不足 `30 天`（警告）、不足 `7 天`（严重）或已过期时，自动在 `/health` 顶部出现，提示管理员运行 `sudo bash oscar.sh refresh-tls`（Ubuntu）或 `.\oscar.bat refresh-tls`（Windows 11）进行续期。
 
-每条通道都在 SensorHub Admin（**Lane Sensor System > General > Extended Occupancy Threshold (min)**）中配置服务端**超长占用阈值（分钟）**（`extendedOccupancyThresholdMinutes`，`1` 至 `1440` 分钟，默认 `1` 分钟）。当车辆占据通道达到或超过该阈值时，通道会在 `occupancyStatus` 发布 `Fault - Extended Occupancy`，点亮**超长占用（Extended occupancy）**指示器，并在国家级统计与通道报告中累加该通道的 `Ext-Occ` 故障计数直至通道清空。若该次超长占用以**仅伽马报警**（`gammaAlarm = true` 且 `neutronAlarm = false`）结束，OSCAR 会将其从实时仪表盘队列中隐藏并自动研判为**代码 9998：超长占用伽马报警**（`username = "AUTO"`）；包含中子报警的超长占用则保持为活跃报警，必须由操作员研判。在 `/health` 页面上，操作员还可在 **Extended occupancy threshold** 中输入 1 至 1440 分钟的浏览器本地阈值，以立即重新评估本浏览器中的当前占用计时显示，且不会影响服务端观测、研判或报告。
+每条通道都在 Admin Console (`/admin/`)（**Lane Sensor System > General > Extended Occupancy Threshold (min)**）中配置服务端**超长占用阈值（分钟）**（`extendedOccupancyThresholdMinutes`，`1` 至 `1440` 分钟，默认 `1` 分钟）。当车辆占据通道达到或超过该阈值时，通道会在 `occupancyStatus` 发布 `Fault - Extended Occupancy`，点亮**超长占用（Extended occupancy）**指示器，并在国家级统计与通道报告中累加该通道的 `Ext-Occ` 故障计数直至通道清空。若该次超长占用以**仅伽马报警**（`gammaAlarm = true` 且 `neutronAlarm = false`）结束，OSCAR 会将其从实时仪表盘队列中隐藏并自动研判为**代码 9998：超长占用伽马报警**（`username = "AUTO"`）；包含中子报警的超长占用则保持为活跃报警，必须由操作员研判。在 `/health` 页面上，操作员还可在 **Extended occupancy threshold** 中输入 1 至 1440 分钟的浏览器本地阈值，以立即重新评估本浏览器中的当前占用计时显示，且不会影响服务端观测、研判或报告。
 
 Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[DOE/PNNL Rapiscan 维护指南](https://d5.pnnl.gov/sites/default/files/2023-02/RPM_Maint_Guide_Drawings.pdf)规定，当受监测机柜门或电源进入防拆状态时 RPM 发送一次 `TT`，故障恢复时发送一次 `TC`。依据 OSCAR 策略，每条新建立的 Rapiscan 连接在处理设备报文前都会先发布一条 **Clear** 防拆基线；随后的 `TT` 会立即将其置为 **Fault**，随后的 `TC` 会恢复为 **Clear**；缺失或不可读的防拆数据流则保持 **Unknown**。
 
@@ -921,6 +988,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#15，10.2 秒）：监控 RPM/摄像头健康状态与地理配准站点地图</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/15-status-of-health-and-site-map.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/15-status-of-health-and-site-map.vtt" srclang="en" label="English" default>
@@ -928,6 +996,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/15-status-of-health-and-site-map.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/15-status-of-health-and-site-map.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### 预测性子系统健康（“长期健康状态”）
@@ -987,6 +1056,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#37，71 秒）：预测性子系统健康分诊、维护后对比验证与全队矩阵</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/37-predictive-subsystem-health.vtt" srclang="en" label="English" default>
@@ -994,6 +1064,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/37-predictive-subsystem-health.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/37-predictive-subsystem-health.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 #### 原生 UPS 监控与实时断电告警
@@ -1010,6 +1081,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#36）：配置原生 UPS 监控、断电告警与受控优雅关机</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/36-ups-monitoring-and-controlled-shutdown.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="en" label="English" default>
@@ -1017,6 +1089,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/36-ups-monitoring-and-controlled-shutdown.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.8 使用运行视图工作站
@@ -1027,6 +1100,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#10，11.4 秒）：使用默认拒绝的运行视图限定工作站可见通道</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/10-operational-views-scoping.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/10-operational-views-scoping.vtt" srclang="en" label="English" default>
@@ -1034,6 +1108,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/10-operational-views-scoping.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/10-operational-views-scoping.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.9 查看通道实时视频
@@ -1050,6 +1125,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#11，12.0 秒）：查看通道实时摄像头视频流与伽马/中子波形</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/11-live-lane-video-and-charts.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/11-live-lane-video-and-charts.vtt" srclang="en" label="English" default>
@@ -1057,6 +1133,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/11-live-lane-video-and-charts.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/11-live-lane-video-and-charts.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 8.10 可选自定义组件仪表盘（`/dashboards`）
@@ -1071,6 +1148,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
 
 <details class="oscar-video-guide">
   <summary>视频指南（#32）：构建、限定作用域并导出可选自定义组件仪表盘（/dashboards）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/32-custom-widget-dashboards.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/32-custom-widget-dashboards.vtt" srclang="en" label="English" default>
@@ -1078,6 +1156,7 @@ Rapiscan 防拆报文上报的是状态跳变，而非周期性重复快照。[D
     <track kind="captions" src="/video-guides/captions/fr/32-custom-widget-dashboards.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/32-custom-widget-dashboards.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 9. 国家级统计
@@ -1101,6 +1180,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#38，44 秒）：审计操作员评估、批量研判护栏与监督报告</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/38-operator-assessment-and-bulk-oversight.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/38-operator-assessment-and-bulk-oversight.vtt" srclang="en" label="English" default>
@@ -1108,6 +1188,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/38-operator-assessment-and-bulk-oversight.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/38-operator-assessment-and-bulk-oversight.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![国家级视图中的“运行分析（Operational Analytics）”选项卡，展示 10 年 120 个月视图、总占用数与报警率、RPM 与摄像头在线率 SLA 以及 2017-01 至 2026-12 通行量与报警率趋势图](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/66-operational-analytics-multi-year.png)
@@ -1116,6 +1197,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#39，51.5 秒）：分析多年运行分析、在线率 SLA 与跨站点全队基准</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/39-multi-year-operational-analytics-and-fleet-benchmarking.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="en" label="English" default>
@@ -1123,6 +1205,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/39-multi-year-operational-analytics-and-fleet-benchmarking.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 10. 报告生成
@@ -1163,6 +1246,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#16，19.6 秒）：分析国家级视图统计数据并生成多格式报告</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/16-national-statistics-and-reports.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/16-national-statistics-and-reports.vtt" srclang="en" label="English" default>
@@ -1170,6 +1254,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/16-national-statistics-and-reports.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/16-national-statistics-and-reports.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 11. 节点联邦
@@ -1204,6 +1289,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#08，16.9 秒）：登录 OSCAR Viewer、切换界面语言与管理联邦节点</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/08-viewer-signin-language-and-nodes.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/08-viewer-signin-language-and-nodes.vtt" srclang="en" label="English" default>
@@ -1211,6 +1297,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/08-viewer-signin-language-and-nodes.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/08-viewer-signin-language-and-nodes.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 11.3 跨节点车辆检索、合并事件报告与集中式用户撤销
@@ -1226,6 +1313,7 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 <details class="oscar-video-guide">
   <summary>视频指南（#20，28.4 秒）：联邦多站点节点、跨门式站点检索车辆并生成合并报告</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/20-multi-node-federation-vehicle-search-and-report.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="en" label="English" default>
@@ -1233,10 +1321,12 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/20-multi-node-federation-vehicle-search-and-report.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>视频指南（#21，24.0 秒）：引导 Authentik SSO Passkey 用户入驻并跨全层撤销权限</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/21-federated-sso-passkey-onboarding-and-revocation.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="en" label="English" default>
@@ -1244,13 +1334,14 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
     <track kind="captions" src="/video-guides/captions/fr/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/21-federated-sso-passkey-onboarding-and-revocation.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 12. 数据保留与存储行为
 
-OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
+OSCAR 4.5.5 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
 
-- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.5.0 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
+- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.5.5 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
 - **直写日日志文件（Direct daily-file journal）：** 每台 RPM 驱动均将原始门式报文同步写入崩溃可恢复的二进制日志，并在每个自然日结束后发布为不可变 CSV 与 SHA-256 清单。日日志文件实时流式写入日志，不在 PostgreSQL 或 Parquet 中三重存储，而**事件详情**与**通道视图**可无缝拼接当日活跃日志与已完成历史日 CSV（支持跨午夜窗口）。已封存日志段在校验发布后保留 30 天，并支持可选的备份确认门禁（`requireBackupBeforeSealedJournalDeletion`）。数据库保留策略绝不能替代该日日志。
 - **保留报警视频与 5 帧媒体：** 每段占用录像均严格绑定至其精确通道、摄像头、时间戳与录像代次；失败、非报警或残缺录像会被彻底清理，绝不误挂到其他事件。符合条件的报警视频片段异步转换为 5 张经校验的 JPEG（时序与压力默认参数见第 4.3 与 4.4 节），源 MP4 保留 24 小时回滚宽限期，30 天后裁剪辅助帧并继续保留中心关键帧（`frame-03.jpg`）。存储压力清理仅移除完整的符合条件媒体集，绝不删除日日志文件、报告、研判记录、法律保留或 Parquet 归档。
 - **预测性子系统健康、操作员与运行汇总（`<stateDir>/subsystem-health/`）：** 有界 `O(1)` 逐小时汇总、缓存的已结月运行分析摘要（`operational-analytics-cache.v1.json.gz`）、紧凑按月操作员评估汇总、维护服务标注及指标确认状态均以原子 JSON 文件和压缩按月 NDJSON 分片（`YYYY-MM.ndjson.gz`）持久化存储，交互式界面与报告请求零 SQL 索引增长、零数据库架构迁移、零 DuckDB 打开。
@@ -1261,6 +1352,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#01，11.2 秒）：初始化 OSCAR 部署、管理员凭据与 TLS 证书</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/01-deployment-init-and-credentials.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/01-deployment-init-and-credentials.vtt" srclang="en" label="English" default>
@@ -1268,10 +1360,12 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/01-deployment-init-and-credentials.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/01-deployment-init-and-credentials.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>视频指南（#02，12.8 秒）：在洁净发布目录中升级 OSCAR</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/02-clean-directory-upgrade.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/02-clean-directory-upgrade.vtt" srclang="en" label="English" default>
@@ -1279,10 +1373,12 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/02-clean-directory-upgrade.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/02-clean-directory-upgrade.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>视频指南（#03，11.4 秒）：校验 Parquet 冷层归档与单快照备份</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/03-archive-and-snapshot-backup.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/03-archive-and-snapshot-backup.vtt" srclang="en" label="English" default>
@@ -1290,6 +1386,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/03-archive-and-snapshot-backup.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/03-archive-and-snapshot-backup.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 打开 **USB 备份（USB Backups）**（`/usb-backups`，图标为**USB 三叉戟图标**）可检查持续与按需 USB NVMe 备份盘并触发安全现场弹出。打开**运行时扩展（Runtime Extensions）**（`/extensions`，图标为**拼图块图标**）可热替换 OCR 识别包、**地图**（`/map`，**地图图钉图标**）上的离线区域 `.pmtiles` 底图、货物 NII 共享以及升级安全的**预测性维护** `.json` 规则包或 `.jar`/`.zip` SPI 插件。管理员还可在浏览器端**可视化 20 项规则阈值编辑器**（`/extensions?tab=diagnostics`，持久化保存于 `/var/lib/oscar/extensions/diagnostics/` 并支持一键 **Reset to Shipped Default**）中直接微调全部 20 项内置规则。
@@ -1300,6 +1397,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#24，16.7 秒）：管理持续与按需 USB NVMe 备份并执行安全现场弹出</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/24-continual-and-occasional-usb-backups.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/24-continual-and-occasional-usb-backups.vtt" srclang="en" label="English" default>
@@ -1307,6 +1405,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/24-continual-and-occasional-usb-backups.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/24-continual-and-occasional-usb-backups.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![可插拔运行时扩展与区域扩展包中心](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/46-runtime-extensions-hub.png)
@@ -1315,6 +1414,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#25，20.7 秒）：热替换可插拔 OCR 识别包与物理隔离区域 .pmtiles 底图</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/25-pluggable-runtime-extensions-and-pmtiles.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="en" label="English" default>
@@ -1322,6 +1422,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/25-pluggable-runtime-extensions-and-pmtiles.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![运行时扩展下的可视化预测性维护规则与阈值编辑器，展示全部 20 条内置规则、单规则启停开关及带上下限约束的参数输入框](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/68-diagnostics-visual-rule-editor.png)
@@ -1330,6 +1431,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#40，68.5 秒）：可视化微调预测性维护规则并执行零 SSH 主机管理</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="en" label="English" default>
@@ -1337,12 +1439,14 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/40-visual-diagnostic-rule-editor-and-host-admin-console.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ![Windows 11 专用管理员 OSCAR 维护工具图形界面，展示无共享密码的多管理员 S4U 代理委派、实时 OSCAR-Linux 来宾状态与非稀疏 VHDX 冗余空间汇总、带取消等待按钮的 WAITING_FOR_BACKUP 横幅、全部八项引导式维护按钮及实时控制台输出](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/70-windows-maintenance-utility-gui.png)
 
 <details class="oscar-video-guide">
   <summary>视频指南（#23，53 秒）：配置 Windows 11 WSL 2 宿主机、运行图形维护工具并合理规划 100% OCR 规模</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/23-windows-wsl2-host-readiness-and-ocr-scaling.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="en" label="English" default>
@@ -1350,10 +1454,12 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/23-windows-wsl2-host-readiness-and-ocr-scaling.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 <details class="oscar-video-guide">
   <summary>视频指南（#26，15.6 秒）：场外预装 Ubuntu 24.04 并平稳切换至物理隔离门式监测子网</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/26-ubuntu-hotel-staging-and-airgapped-cutover.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="en" label="English" default>
@@ -1361,6 +1467,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/26-ubuntu-hotel-staging-and-airgapped-cutover.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 货物非侵入式检查（WCO UFF 2.0 与 3.0）共享与 16 位 X 光射线图像审查
@@ -1382,6 +1489,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#27，24.5 秒）：连接货物 UFF SMB 共享、按 UUID 检索并审查 16 位 X 光射线图像</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/27-cargo-uff-smb-and-xray-inspection.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="en" label="English" default>
@@ -1389,6 +1497,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/27-cargo-uff-smb-and-xray-inspection.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 13. 验证清单
@@ -1405,7 +1514,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 - [ ] Node ID 唯一且长期稳定。
 - [ ] Database ID、WebID 根 URL、统计间隔与 Auto Start 符合站点策略。
 - [ ] 启用清理前已逐项复核视频保留与存储压力保留参数。
-- [ ] 使用了全新的 OSCAR 4.5.0 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
+- [ ] 使用了全新的 OSCAR 4.5.5 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
 - [ ] 已记录备份模式：禁用模式不生成 OSCAR 托管备份；若启用 `single` 模式，其当前快照校验通过、外部加密密钥已独立托管，且隔离恢复演练已通过。
 - [ ] 抽检通道正常发布基于日志的每日 CSV 与清单；新保留事件正常显示 5 张 JPEG，历史遗留事件视频仍可播放。
 - [ ] Bucket Storage Service 与 OSCAR Service Module 均处于 Started 状态。
@@ -1414,7 +1523,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 - [ ] 图像正北朝上、裁剪紧凑且为 PNG/JPG/JPEG 格式。
 - [ ] 左下与右上边界坐标有效、顺序正确且均不为零。
-- [ ] 上传提示成功；已点击 Apply Changes；全局 Save 已确认 Yes 并出现保存成功通知。
+- [ ] 上传提示成功；已点击 Save & Apply；全局 Save 已确认 Yes 并出现保存成功通知。
 - [ ] Viewer 初始视口与平面图边界一致；底图对齐及通道标记位置准确。
 
 ### 通道与设备
@@ -1452,10 +1561,11 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 ![实操培训沙盒教练与操作员实验界面](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/51-training-sandbox-coach-and-operator-lab.png)
 
-![分屏 SensorHub Admin 与培训教练界面](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
+![分屏 Admin Console (`/admin/`) 与培训教练界面](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/52-training-sandbox-admin-split-pane.png)
 
 <details class="oscar-video-guide">
   <summary>视频指南（#28）：在临时实操培训沙盒与引导学院（:8444）中安全演练</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/28-hands-on-training-sandbox.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/28-hands-on-training-sandbox.vtt" srclang="en" label="English" default>
@@ -1463,6 +1573,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/28-hands-on-training-sandbox.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/28-hands-on-training-sandbox.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ### 免登录 GitHub 与离线系统更新及裸机自动安装 USB 制作工具
@@ -1477,6 +1588,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#30）：无需 GitHub 登录在界面中更新 OSCAR（GitHub 与离线 .zip）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/30-zero-login-github-system-update.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/30-zero-login-github-system-update.vtt" srclang="en" label="English" default>
@@ -1484,6 +1596,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/30-zero-login-github-system-update.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/30-zero-login-github-system-update.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 对于新建生产部署，**Ubuntu Server 裸机自动安装 USB（Bare-Metal Autoinstall USB）**（Ubuntu Server 24.04 或 26.04 LTS）为**首选且推荐的部署方式**（通过 `oscar.sh` 手动部署 Ubuntu Server Docker 与通过 `oscar.bat` 部署 Windows 11 + WSL 2 仍为受支持的备选方式）。同时下载 **`oscar-4.4.5-autoinstall-usb-creator.zip`**（约 `73 KiB`）、Ubuntu Server ISO 镜像及 `oscar-4.4.5-ubuntu-x86_64-offline-full.zip`（无需预先解压离线完整包）：
@@ -1496,6 +1609,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#31）：制作物理隔离 Ubuntu 24.04 自动安装启动 U 盘（GUI、TUI 与 CLI）</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/31-bare-metal-autoinstall-usb-creator.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/31-bare-metal-autoinstall-usb-creator.vtt" srclang="en" label="English" default>
@@ -1503,6 +1617,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/31-bare-metal-autoinstall-usb-creator.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/31-bare-metal-autoinstall-usb-creator.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 14. 故障排查
@@ -1511,13 +1626,13 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 | --- | --- |
 | 导入证书后浏览器依然报安全警告 | 核对主机名/SAN 是否匹配、证书是否在有效期内、信任存储区与当前用户/本地计算机范围是否正确，随后彻底关闭并重启浏览器。绝不可绕过指纹不匹配的警告。 |
 | 上传站点平面图提示边界无效 | 确认两组边界对象均已添加并填妥全部四个有限坐标值；确认经纬度在合法区间内，且左下角坐标严格小于右上角坐标。 |
-| 平面图上传成功但地图不显示 | 请依次点击 Apply Changes 与全局 Save，确认 OSCAR Service 与 Bucket Storage 均处于 Started 状态，刷新 Viewer，并核实上传的对象仍存在于对象桶中。 |
+| 平面图上传成功但地图不显示 | 请依次点击 Save & Apply 与全局 Save，确认 OSCAR Service 与 Bucket Storage 均处于 Started 状态，刷新 Viewer，并核实上传的对象仍存在于对象桶中。 |
 | 站点平面图显示过小 | 重新截取范围更紧凑的矩形图像并填入精确图像角点坐标。默认地图视口范围完全依据这些边界计算。 |
 | 通道标记未出现在地图上 | 确认该通道已填写 Fixed Location、经纬度已保存，且坐标落在平面图边界之内。仅绘制在源图里的图钉并非 OSCAR 可交互标记。 |
 | OSM 瓦片返回 403 或被拦截 | 切勿违反瓦片使用政策将生产流量直连志愿维护的 OSM 公共瓦片服务器。请使用部署批准的 OSM 提供商/代理，或在修复瓦片服务配置期间改选 Esri 底图。 |
 | CSV 文件被拒绝 | 逐项核对精确表头与列顺序、每组 6 列且编号连续递增的摄像头列、每行单元格数量一致、数值字段合法及纯未加引号空单元格；删除字段值中含有的逗号。 |
 | CSV 提示上传成功但某条通道缺失 | 检查是否与已加载通道存在相同 UniqueID、名称是否超过 12 个字符、设备子模块初始化是否报错，以及异步加载是否已经完成。 |
-| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.5.0 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
+| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.5.5 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
 | 限定运行视图为空或拒绝该视图键 | 确认对应通道的 **Operational View Keys** 包含完全一致的小写键名，执行应用与全局保存，必要时重启通道，并使用 `?view=<key>` 或 `/view/<key>` 访问。留空的通道永不匹配任何限定视图。 |
 | RPM 无法启动 | 检查主机网络可达性、精确 TCP 端口、防火墙规则、Aspect 地址扫描范围及设备在线状态。请查看子驱动模块的状态与报错，而非仅看父级通道。 |
 | 摄像头无法启动 | 检查 RTSP 连通性与凭据，确认主机未带 `rtsp://`、自定义端口只写了一次、Axis 编码或 Custom 路径正确，并从 OSCAR 宿主机测试生成的 RTSP 端点。 |
@@ -1530,7 +1645,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 | 离线全队基准对比以 HTTP `422` 拒绝导出包 | 强制隐私验证门禁拦截了包含 IP 地址、主机名、GPS 坐标、媒体路径或未脱敏自由文本的导出文件。请通过 OSCAR 内置的 **Fleet Reliability Export** 重新生成后再试。 |
 | 已延后或忽略的维护指标重新出现，或回填仍在索引中 | 当严重等级升级或故障率翻倍（`>= 2.0x` 已确认基线）时，智能重触发会按设计自动重新激活指标。多年回填期间，最近 90 天诊断结果会优先加载，更早的 Parquet 月份按最新优先在后台索引；管理员可在 `/health` 点击 **Pause**、**Resume** 或 **Rebuild Historical Rollups**。 |
 | 某项故障或防拆状态显示为 Unknown | 确认其数据流存在且最新观测可读。当前版 Rapiscan 驱动每次建立 RPM 连接时都会发布一条 Clear 防拆基线；请确认子驱动已完成重连且该基线观测可读。之后的硬件 `TT` 仍必须将状态切换为 Fault。 |
-| 超长占用未显示 | 确认 Lane System 正常发布 `occupancyStatus`、RPM 日日志/状态输入正常上报进出信号，核对 SensorHub Admin 中的 **Extended Occupancy Threshold (min)**（`extendedOccupancyThresholdMinutes`，1–1440 分钟）及当前浏览器中的 1–1440 分钟阈值，并等待稳定持续占用时长超过阈值。 |
+| 超长占用未显示 | 确认 Lane System 正常发布 `occupancyStatus`、RPM 日日志/状态输入正常上报进出信号，核对 Admin Console (`/admin/`) 中的 **Extended Occupancy Threshold (min)**（`extendedOccupancyThresholdMinutes`，1–1440 分钟）及当前浏览器中的 1–1440 分钟阈值，并等待稳定持续占用时长超过阈值。 |
 | 批量研判部分失败 | 保持失败行处于勾选状态，排查对应通道/节点连通性与研判控制流后点击 **Retry failed**。已成功的行不会被重复提交。 |
 | 单条研判提交失败 | 确认已选择研判代码、通道/节点可达、研判控制流存在且所有证据文件均已完成上传。在确认原始请求结果之前，请勿盲目反复重复提交。 |
 | WebID 控件没有 DRF 或返回结果 | 确认可访问已配置的 Sandia Full Spectrum 服务，已选择 DRF 及前景/本底类型，并检查返回的告警/错误列。最终人工研判仍由操作员负责。 |
@@ -1540,7 +1655,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 | 刷新页面后联邦节点消失或请求被拒绝 | 会话模式节点需要有效的远程 Cookie；仅 Basic 节点的凭据按安全设计仅驻留内存，刷新后须重新输入。请同时核查 TLS、CORS、路径、端口与远程权限。 |
 | 无法生成报警二维码 | 确认事件所属通道可用，且其伽马或中子数据流在该事件时间窗内仍保留观测数据。过大的可选元数据可能超出单张二维码容量，此时请改用可下载的报警文件。 |
 | 报警二维码无法扫描或导入 | 调高屏幕亮度或以原始尺寸使用下载的 PNG 图片；也可直接导入 `.oscar-alarm.json` 文件。若提示完整性校验失败，说明数据包不完整或已被篡改，请重新导出而切勿跳过校验。 |
-| 重启后配置修改丢失 | 请务必先应用模块表单（Apply Changes），再点击管理界面顶栏的全局 Save、确认 Yes，并等待出现保存成功通知后再重启。 |
+| 重启后配置修改丢失 | 请务必先应用模块表单（Save & Apply），再点击管理界面顶栏的全局 Save、确认 Yes，并等待出现保存成功通知后再重启。 |
 
 收集技术支持排障资料时，请导出已自动脱敏的支持诊断包（`.zip`）：
 - **从 OSCAR Viewer 导出（界面可访问时）：** 点击顶部导航栏的**帮助（`?`）**（图标为**圆圈问号 `?` 图标**，内含面向**健康状态**及各控制台页面/工具的一键 **Highlight Icon** 按钮），然后点击 **Export Support Bundle**（亦可在 **Troubleshooting & FAQ** 下找到）。OSCAR 会打包近期浏览器警告/错误、失败或慢 API 请求、模块/通道状态、JVM 与存储摘要、脱敏配置以及滚动服务端日志（`oscar-support-<UTC>.zip`）；若服务端不可达，则自动下载纯客户端支持包（`oscar-client-support-<UTC>.zip`）。
@@ -1550,6 +1665,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 <details class="oscar-video-guide">
   <summary>视频指南（#18，10.9 秒）：使用操作员快速指南（?）并导出脱敏支持诊断包</summary>
+
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
     <track kind="captions" src="/video-guides/captions/18-operator-help-and-support-bundle.vtt" srclang="en" label="English" default>
@@ -1557,6 +1673,7 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
     <track kind="captions" src="/video-guides/captions/fr/18-operator-help-and-support-bundle.vtt" srclang="fr" label="Français">
     <track kind="captions" src="/video-guides/captions/el/18-operator-help-and-support-bundle.vtt" srclang="el" label="Ελληνικά">
   </video>
+
 </details>
 
 ## 15. 相关文档
@@ -1585,4 +1702,4 @@ OSCAR 4.5.0 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 ---
 
-文档基线：OSCAR 4.5.0 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。
+文档基线：OSCAR 4.5.5 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。

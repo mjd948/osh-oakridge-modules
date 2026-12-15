@@ -82,6 +82,7 @@ public class MultipartRequestParser {
         ServletFileUpload upload = new ServletFileUpload(factory);
         upload.setFileSizeMax(maxFileSizeBytes);
         upload.setSizeMax(Math.multiplyExact(maxFileSizeBytes, 2));
+        upload.setFileCountMax(64);
         upload.setHeaderEncoding("UTF-8");
 
         List<FileItem> items;

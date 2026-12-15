@@ -41,6 +41,119 @@ public final class EmlArchiveExtractor {
                 || lower.endsWith(".tar");
     }
 
+    /**
+     * Lists all non-directory entry names inside a supported archive (.zip, .tar,
+     * .tar.gz, .tgz) without extracting to disk, enforcing entry-count bounds and
+     * rejecting symlink/hardlink TAR entries.
+     */
+    public static List<String> listArchiveEntryNames(Path archivePath, String originalFileName) throws IOException {
+        String lower = (originalFileName != null ? originalFileName : archivePath.getFileName().toString())
+                .trim().toLowerCase(Locale.ROOT);
+        List<String> names = new ArrayList<>();
+        if (lower.endsWith(".zip") || lower.endsWith(".jar")) {
+            int entries = 0;
+            try (InputStream fis = Files.newInputStream(archivePath);
+                 BufferedInputStream bis = new BufferedInputStream(fis);
+                 ZipInputStream zis = new ZipInputStream(bis, StandardCharsets.UTF_8)) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    if (++entries > MAX_ENTRIES) {
+                        throw new IOException("Archive exceeds maximum entry limit (" + MAX_ENTRIES + ")");
+                    }
+                    if (!entry.isDirectory()) {
+                        names.add(entry.getName());
+                    }
+                    zis.closeEntry();
+                }
+            }
+            return names;
+        }
+        if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
+            try (InputStream fis = Files.newInputStream(archivePath);
+                 BufferedInputStream bis = new BufferedInputStream(fis);
+                 GZIPInputStream gis = new GZIPInputStream(bis)) {
+                listTarEntryNames(gis, names);
+            }
+            return names;
+        }
+        if (lower.endsWith(".tar")) {
+            try (InputStream fis = Files.newInputStream(archivePath);
+                 BufferedInputStream bis = new BufferedInputStream(fis)) {
+                listTarEntryNames(bis, names);
+            }
+            return names;
+        }
+        return names;
+    }
+
+    private static void listTarEntryNames(InputStream in, List<String> names) throws IOException {
+        int entries = 0;
+        byte[] header = new byte[TAR_BLOCK_SIZE];
+        String pendingLongName = null;
+        while (true) {
+            int read = readFullyOrEof(in, header);
+            if (read == 0 || isZeroBlock(header)) {
+                break;
+            }
+            if (read < TAR_BLOCK_SIZE) {
+                throw new EOFException("Truncated TAR header in extension archive");
+            }
+            if (++entries > MAX_ENTRIES) {
+                throw new IOException("Archive exceeds maximum entry limit (" + MAX_ENTRIES + ")");
+            }
+            String name = parseTarName(header);
+            long size = parseTarOctalOrBinary(header, 124, 12);
+            byte typeFlag = header[156];
+            if (size < 0 || size > MAX_UNPACKED_BYTES) {
+                throw new IOException("Invalid TAR entry size in extension archive: " + size);
+            }
+            if (typeFlag == 'L') {
+                byte[] nameBytes = readExactBytes(in, (int) size);
+                skipTarPadding(in, size);
+                int len = nameBytes.length;
+                while (len > 0 && nameBytes[len - 1] == 0) {
+                    len--;
+                }
+                pendingLongName = new String(nameBytes, 0, len, StandardCharsets.UTF_8);
+                continue;
+            }
+            if (typeFlag == 'x' || typeFlag == 'g') {
+                byte[] paxBytes = readExactBytes(in, (int) size);
+                skipTarPadding(in, size);
+                if (typeFlag == 'x') {
+                    String paxPath = parsePaxPath(paxBytes);
+                    if (paxPath != null) {
+                        pendingLongName = paxPath;
+                    }
+                }
+                continue;
+            }
+            if (pendingLongName != null) {
+                name = pendingLongName;
+                pendingLongName = null;
+            }
+            if (typeFlag == '1' || typeFlag == '2') {
+                throw new IOException("Symbolic and hard links are not permitted in extension archives: " + name);
+            }
+            boolean isDir = (typeFlag == '5') || name.endsWith("/");
+            if (!isDir && name != null && !name.isEmpty()) {
+                names.add(name);
+            }
+            skipExact(in, size);
+            skipTarPadding(in, size);
+        }
+    }
+
+    public static boolean containsLooseClassFiles(Path rootDir) throws IOException {
+        if (rootDir == null || !Files.isDirectory(rootDir)) {
+            return false;
+        }
+        try (Stream<Path> walk = Files.walk(rootDir, 16)) {
+            return walk.filter(Files::isRegularFile)
+                    .anyMatch(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".class"));
+        }
+    }
+
     public static ExtractedBundle extractGeneric(Path archivePath, String originalFileName, Path targetDir) throws IOException {
         ensurePrivateDirectory(targetDir);
         String lower = (originalFileName != null ? originalFileName : archivePath.getFileName().toString())

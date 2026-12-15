@@ -36,6 +36,7 @@ import static com.botts.impl.sensor.phone.PhoneJson.*;
 public final class PhoneLiveBatch {
 
     public static final int MAX_SAMPLES = 600;
+    static final int MAX_TEXT_LENGTH = 256;
 
     public static final String KIND_NONE = "NONE";
     public static final String KIND_GAMMA = "GAMMA";
@@ -98,12 +99,13 @@ public final class PhoneLiveBatch {
             throw new IllegalArgumentException("Unsupported batch version " + v + "; this node reads v 1");
 
         JsonObject d = obj(root, "device");
-        Device device = d == null ? null : new Device(str(d, "appVersion"), integer(d, "batteryPct"));
+        Device device = d == null ? null : new Device(strBounded(d, "appVersion", MAX_TEXT_LENGTH), integer(d, "batteryPct"));
 
         JsonObject det = obj(root, "detector");
         Detector detector = det == null ? null : new Detector(
-                str(det, "kind"), str(det, "manufacturer"), str(det, "model"), str(det, "serial"),
-                str(det, "firmware"), integer(det, "batteryPct"), bool(det, "neutronCapable", false),
+                strBounded(det, "kind", MAX_TEXT_LENGTH), strBounded(det, "manufacturer", MAX_TEXT_LENGTH),
+                strBounded(det, "model", MAX_TEXT_LENGTH), strBounded(det, "serial", MAX_TEXT_LENGTH),
+                strBounded(det, "firmware", MAX_TEXT_LENGTH), integer(det, "batteryPct"), bool(det, "neutronCapable", false),
                 bool(det, "spectrum", false), integer(det, "channels") != null ? integer(det, "channels") : 0);
 
         JsonElement s = root.get("samples");

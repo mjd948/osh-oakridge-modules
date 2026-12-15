@@ -11,6 +11,7 @@ dependencies {
     implementation project(':sensorhub-system-lane') // Lane for loading via spreadsheet
     implementation project(':sensorhub-driver-phone') // OSCAR-MIKE phone uploads (mobile bucket)
     implementation project(':sensorhub-process-ocr') // Runtime OCR model & engine extensions
+    implementation project(':sensorhub-security-basic-session') // Shared settings audit log & identity helpers
     implementation project(':sensorhub-service-bucket') // service for file system
     implementation("org.apache.pdfbox:pdfbox:3.0.8") // vector PDF generation (Apache-2.0)
     implementation("com.hierynomus:smbj:0.15.0") // pure-Java user-space SMBv2/SMBv3 client for WCO UFF shares
@@ -36,7 +37,6 @@ dependencies {
     testImplementation(project(':sensorhub-zwave-comms')) { transitive = false }
     testImplementation project(':sensorhub-security-basic-session')
     testImplementation project(':sensorhub-service-dailyfile-journal')
-    testImplementation project(':sensorhub-process-occupancy')
     testImplementation project(':sensorhub-process-rs350-occupancy')
     testImplementation project(':sensorhub-process-d5-occupancy')
 }

@@ -13,6 +13,7 @@ public class InvalidRequestException extends IOException
         BAD_PAYLOAD,
         REQUEST_REJECTED,
         REQUEST_ACCEPTED_TIMEOUT,
+        PAYLOAD_TOO_LARGE,
         FORBIDDEN,
         INTERNAL_ERROR
     }

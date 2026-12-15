@@ -2,6 +2,9 @@ package com.botts.impl.system.lane.helpers.occupancy.state;
 
 import net.opengis.swe.v20.DataComponent;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -9,6 +12,10 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 
 public abstract class StateManager {
+
+    private static final Logger logger = LoggerFactory.getLogger(StateManager.class);
+
+    private record PendingTransition(State fromState, State toState) {}
 
     public enum State {
         NON_OCCUPANCY,
@@ -31,11 +38,12 @@ public abstract class StateManager {
 
     final ReentrantLock lock = new ReentrantLock(true);
     DataComponent dailyFile;
-    State currentState;
+    volatile State currentState;
     List<IStateListener> listeners = new CopyOnWriteArrayList<>();
     Map<State, Runnable> stateActionMap = new HashMap<>();
     private Instant sampleTime;
-    private Instant occupancyStartTimeHint;
+    private volatile Instant occupancyStartTimeHint;
+    private List<PendingTransition> pendingTransitions;
     //Map<State, Transition[]> transitionMap = new HashMap<State, Transition[]>();
 
     public StateManager() {
@@ -119,33 +127,58 @@ public abstract class StateManager {
      * be matched exactly even when camera close callbacks arrive out of order.
      */
     public boolean updateDailyFile(DataComponent dailyFile, Instant observationTime) {
+        List<PendingTransition> transitionsToDispatch = null;
+        boolean parsed;
         lock.lock();
         try {
             this.dailyFile = dailyFile;
             this.sampleTime = Objects.requireNonNull(observationTime, "observationTime");
             if (!parseDailyFile())
                 return false;
-            stateActionMap.get(currentState).run();
-            return true;
+            this.pendingTransitions = new ArrayList<>(2);
+            try {
+                stateActionMap.get(currentState).run();
+                transitionsToDispatch = this.pendingTransitions;
+                parsed = true;
+            } finally {
+                this.pendingTransitions = null;
+            }
         } finally {
             lock.unlock();
         }
+
+        if (transitionsToDispatch != null && !transitionsToDispatch.isEmpty()) {
+            for (PendingTransition transition : transitionsToDispatch) {
+                notifyStateTransition(transition.fromState(), transition.toState());
+            }
+        }
+        return parsed;
     }
 
     protected abstract boolean parseDailyFile();
 
     protected void transitionToState(State newState) {
-        if (currentState == State.NON_OCCUPANCY && newState != State.NON_OCCUPANCY)
+        Objects.requireNonNull(newState, "newState");
+        State fromState = currentState;
+        if (fromState == State.NON_OCCUPANCY && newState != State.NON_OCCUPANCY)
             occupancyStartTimeHint = sampleTime;
-        notifyStateTransition(currentState, newState);
         currentState = newState;
         if (newState == State.NON_OCCUPANCY)
             occupancyStartTimeHint = null;
+        if (lock.isHeldByCurrentThread() && pendingTransitions != null) {
+            pendingTransitions.add(new PendingTransition(fromState, newState));
+        } else {
+            notifyStateTransition(fromState, newState);
+        }
     }
 
     public void notifyStateTransition(State fromState, State toState) {
         for (IStateListener listener : listeners) {
-            listener.onTransition(fromState, toState);
+            try {
+                listener.onTransition(fromState, toState);
+            } catch (Throwable t) {
+                logger.error("State transition listener failed for {} -> {}", fromState, toState, t);
+            }
         }
     }
 

@@ -5,6 +5,7 @@
 package com.botts.impl.service.oscar.hostadmin;
 
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
+import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -159,6 +160,18 @@ public final class HostAdminServlet extends HttpServlet {
             }
 
             JsonObject accepted = bridge.queueAction(action, paramsObj, username);
+            String clientIp = req.getHeader("X-Forwarded-For");
+            if (clientIp == null || clientIp.isBlank()) {
+                clientIp = req.getRemoteAddr();
+            } else if (clientIp.contains(",")) {
+                clientIp = clientIp.substring(0, clientIp.indexOf(',')).trim();
+            }
+            String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
+            OscarSettingsAuditLog.defaultLog().recordSimple(
+                    username, authMode, clientIp, "host_admin", action, "HostAdminAction",
+                    action, action, HttpServletResponse.SC_ACCEPTED,
+                    "Queued host administration action '" + action + "'"
+            );
             sendJson(resp, HttpServletResponse.SC_ACCEPTED, accepted);
         } catch (OscarServletSecurity.PayloadTooLargeException ptle) {
             sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
