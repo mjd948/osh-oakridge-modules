@@ -80,6 +80,7 @@ public final class EmlRuntimeRegistry {
         }
 
         String sha256 = sha256Hex(archivePath);
+        EmlRuntimeStatus activatedStatus;
         synchronized (installLock) {
             EmlLoadedRuntime current = activeRuntime;
             if (current != null && sha256.equals(current.getStatus().sha256())
@@ -111,11 +112,12 @@ public final class EmlRuntimeRegistry {
             EmlAlarmAssessmentAlgorithm retiredBuiltIn = activeBuiltInAlgorithm;
             activeBuiltInAlgorithm = null;
             activeRuntime = nextRuntime;
-            currentStatus = nextRuntime.getStatus();
+            activatedStatus = nextRuntime.getStatus();
+            currentStatus = activatedStatus;
             logger.info("Activated EML runtime plugin '{}' (version={}, model={}, sha256={})",
                     fileName,
-                    currentStatus.versionId(),
-                    currentStatus.collimatedModelId(),
+                    activatedStatus.versionId(),
+                    activatedStatus.collimatedModelId(),
                     sha256.substring(0, 12));
 
             if (retired != null) {
@@ -124,9 +126,9 @@ public final class EmlRuntimeRegistry {
             if (retiredBuiltIn != null) {
                 retiredBuiltIn.close();
             }
-            notifyListeners(currentStatus);
-            return currentStatus;
         }
+        notifyListeners(activatedStatus);
+        return activatedStatus;
     }
 
     /**
@@ -138,12 +140,13 @@ public final class EmlRuntimeRegistry {
         if (algorithm == null) {
             throw new IllegalArgumentException("algorithm must not be null");
         }
+        EmlRuntimeStatus activatedStatus;
         synchronized (installLock) {
             EmlLoadedRuntime retired = activeRuntime;
             EmlAlarmAssessmentAlgorithm retiredBuiltIn = activeBuiltInAlgorithm;
             activeRuntime = null;
             activeBuiltInAlgorithm = algorithm;
-            currentStatus = new EmlRuntimeStatus(
+            activatedStatus = new EmlRuntimeStatus(
                     true,
                     fileName != null ? fileName : "sandbox-eml-assessor",
                     "0000000000000000000000000000000000000000000000000000000000000000",
@@ -152,15 +155,16 @@ public final class EmlRuntimeRegistry {
                     algorithm.getUncollimatedModelId(),
                     java.time.Instant.now(),
                     "");
+            currentStatus = activatedStatus;
             if (retired != null) {
                 retired.close();
             }
             if (retiredBuiltIn != null) {
                 retiredBuiltIn.close();
             }
-            notifyListeners(currentStatus);
-            return currentStatus;
         }
+        notifyListeners(activatedStatus);
+        return activatedStatus;
     }
 
     public EmlEvaluationResult evaluate(EmlLaneParameters params, Stream<String> occupancyLines) throws Exception {
@@ -176,18 +180,20 @@ public final class EmlRuntimeRegistry {
     }
 
     public void unload() {
+        EmlRuntimeStatus unloadedStatus;
         synchronized (installLock) {
             EmlLoadedRuntime retired = activeRuntime;
             EmlAlarmAssessmentAlgorithm retiredBuiltIn = activeBuiltInAlgorithm;
             activeRuntime = null;
             activeBuiltInAlgorithm = null;
-            currentStatus = EmlRuntimeStatus.notLoaded("");
+            unloadedStatus = EmlRuntimeStatus.notLoaded("");
+            currentStatus = unloadedStatus;
             if (retired != null)
                 retired.close();
             if (retiredBuiltIn != null)
                 retiredBuiltIn.close();
-            notifyListeners(currentStatus);
         }
+        notifyListeners(unloadedStatus);
     }
 
     private void recordFailure(String message) {

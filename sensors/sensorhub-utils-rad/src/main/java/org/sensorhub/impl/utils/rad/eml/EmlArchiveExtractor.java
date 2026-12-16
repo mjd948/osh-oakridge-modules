@@ -24,6 +24,7 @@ import java.util.zip.ZipInputStream;
 public final class EmlArchiveExtractor {
     private static final int MAX_ENTRIES = 4_096;
     private static final long MAX_UNPACKED_BYTES = 512L * 1024L * 1024L;
+    private static final int MAX_TAR_METADATA_BYTES = 1024 * 1024;
     private static final int TAR_BLOCK_SIZE = 512;
 
     public record ExtractedBundle(Path rootDir, Path configDir, List<Path> jarFiles) {}
@@ -108,6 +109,9 @@ public final class EmlArchiveExtractor {
                 throw new IOException("Invalid TAR entry size in extension archive: " + size);
             }
             if (typeFlag == 'L') {
+                if (size > MAX_TAR_METADATA_BYTES) {
+                    throw new IOException("TAR long-name metadata exceeds maximum size (" + MAX_TAR_METADATA_BYTES + " bytes): " + size);
+                }
                 byte[] nameBytes = readExactBytes(in, (int) size);
                 skipTarPadding(in, size);
                 int len = nameBytes.length;
@@ -118,6 +122,9 @@ public final class EmlArchiveExtractor {
                 continue;
             }
             if (typeFlag == 'x' || typeFlag == 'g') {
+                if (size > MAX_TAR_METADATA_BYTES) {
+                    throw new IOException("TAR PAX metadata exceeds maximum size (" + MAX_TAR_METADATA_BYTES + " bytes): " + size);
+                }
                 byte[] paxBytes = readExactBytes(in, (int) size);
                 skipTarPadding(in, size);
                 if (typeFlag == 'x') {
@@ -357,6 +364,8 @@ public final class EmlArchiveExtractor {
                 throw new IOException("Invalid TAR entry size in EML archive: " + size);
 
             if (typeFlag == 'L') {
+                if (size > MAX_TAR_METADATA_BYTES)
+                    throw new IOException("TAR long-name metadata exceeds maximum size (" + MAX_TAR_METADATA_BYTES + " bytes): " + size);
                 byte[] nameBytes = readExactBytes(in, (int) size);
                 skipTarPadding(in, size);
                 int len = nameBytes.length;
@@ -366,6 +375,8 @@ public final class EmlArchiveExtractor {
                 continue;
             }
             if (typeFlag == 'x' || typeFlag == 'g') {
+                if (size > MAX_TAR_METADATA_BYTES)
+                    throw new IOException("TAR PAX metadata exceeds maximum size (" + MAX_TAR_METADATA_BYTES + " bytes): " + size);
                 byte[] paxBytes = readExactBytes(in, (int) size);
                 skipTarPadding(in, size);
                 if (typeFlag == 'x') {
@@ -572,7 +583,7 @@ public final class EmlArchiveExtractor {
             } catch (NumberFormatException e) {
                 break;
             }
-            if (recordLen <= 0 || idx + recordLen > text.length())
+            if (recordLen <= 0 || idx + recordLen > text.length() || idx + recordLen - 1 <= space)
                 break;
             String record = text.substring(space + 1, idx + recordLen - 1);
             if (record.startsWith("path="))

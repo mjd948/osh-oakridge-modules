@@ -51,6 +51,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -317,6 +318,21 @@ public class AdminSchemaContractTest {
         assertTrue("Base field must be preserved", nestedNames.contains("baseField"));
         assertTrue("Concrete runtime subclass field must be reflected", nestedNames.contains("concreteSubField"));
         assertTrue("Concrete runtime subclass numeric field must be reflected", nestedNames.contains("duckLimit"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void inheritedLockedInfrastructureFieldsAreMarkedReadOnlyInSchema() {
+        Map<String, Object> bucketSchema = AdminConfigSchemaReflector.buildModuleSchema(
+                BucketServiceConfig.class, Locale.ENGLISH, null);
+        List<Map<String, Object>> bucketFields = (List<Map<String, Object>>) bucketSchema.get("fields");
+        Map<String, Boolean> readOnlyByName = new LinkedHashMap<>();
+        for (Map<String, Object> fd : bucketFields) {
+            readOnlyByName.put((String) fd.get("name"), Boolean.TRUE.equals(fd.get("readOnly")));
+        }
+        assertEquals("Declared locked field fileStoreRootDir must be readOnly", Boolean.TRUE, readOnlyByName.get("fileStoreRootDir"));
+        assertEquals("Inherited locked field endPoint must be readOnly", Boolean.TRUE, readOnlyByName.get("endPoint"));
+        assertEquals("Inherited locked field security must be readOnly", Boolean.TRUE, readOnlyByName.get("security"));
     }
 
     @SuppressWarnings("unchecked")

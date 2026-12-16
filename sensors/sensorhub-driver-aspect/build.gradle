@@ -7,7 +7,11 @@ dependencies {
     implementation project(':sensorhub-utils-rad')
     testImplementation('junit:junit:4.13.2')
     testImplementation('org.mockito:mockito-core:5.25.0')
-    implementation('com.ghgande:j2mod:2.5.5')
+    implementation('com.ghgande:j2mod:3.4.0') {
+        // OSCAR uses Logback as its sole SLF4J provider; exclude j2mod's bundled reload4j binding
+        exclude group: 'org.slf4j', module: 'slf4j-reload4j'
+        exclude group: 'ch.qos.reload4j', module: 'reload4j'
+    }
 }
 
 // exclude tests requiring connection to the sensor

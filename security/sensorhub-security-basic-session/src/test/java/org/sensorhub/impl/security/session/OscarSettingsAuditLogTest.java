@@ -65,6 +65,15 @@ public class OscarSettingsAuditLogTest {
         OscarSettingsAuditLog.QueryResult filtered = log.query(10, 0, "lane", null, null, "Lane14");
         assertEquals(1, filtered.totalMatched());
         assertEquals("lane-14", filtered.entries().get(0).targetId);
+
+        // Legacy plural/alias category filters resolve to canonical backend category values
+        log.recordSimple("admin", "session", "192.0.2.7", "extension", "upload", "EmlPlugin", "eml-1", "EML", 200, "Uploaded EML");
+        log.recordSimple("admin", "session", "192.0.2.7", "update", "install", "Release", "v4.5.6", "4.5.6", 200, "Updated");
+        log.recordSimple("admin", "session", "192.0.2.7", "token", "create", "ApiToken", "tok-1", "Hub", 200, "Created token");
+        assertEquals(1, log.query(10, 0, "users", null, null, null).totalMatched());
+        assertEquals(1, log.query(10, 0, "extensions", null, null, null).totalMatched());
+        assertEquals(1, log.query(10, 0, "system_update", null, null, null).totalMatched());
+        assertEquals(1, log.query(10, 0, "federation", null, null, null).totalMatched());
     }
 
     @Test

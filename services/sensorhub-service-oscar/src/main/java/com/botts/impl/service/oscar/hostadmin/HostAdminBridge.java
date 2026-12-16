@@ -747,7 +747,10 @@ public final class HostAdminBridge {
                 params, "reason", "reason must be 1..200 printable characters without control characters or shell metacharacters.");
         for (int i = 0; i < rawReason.length(); i++) {
             char ch = rawReason.charAt(i);
-            if (ch < 0x20 || ch == 0x7F || Character.isISOControl(ch) || FORBIDDEN_REASON_CHARS.indexOf(ch) >= 0) {
+            if (ch < 0x20 || ch == 0x7F
+                    || Character.isISOControl(ch)
+                    || Character.getType(ch) == Character.FORMAT
+                    || FORBIDDEN_REASON_CHARS.indexOf(ch) >= 0) {
                 throw new IllegalArgumentException(
                         "reason must be 1..200 printable characters without control characters or shell metacharacters.");
             }

@@ -44,12 +44,29 @@ public class SetupNeutronConfig {
         if (sn1 == null || sn1.length < 7) {
             return false;
         }
-        int newHighBg = Integer.parseInt(sn1[1].trim());
-        int newMaxIntervals = Integer.parseInt(sn1[2].trim());
-        double newAlphaValue = Double.parseDouble(sn1[3].trim());
-        double newZMaxValue = Double.parseDouble(sn1[4].trim());
-        int newSeqIntervals = Integer.parseInt(sn1[5].trim());
-        int newBgTime = Integer.parseInt(sn1[6].trim());
+        int newHighBg;
+        int newMaxIntervals;
+        double newAlphaValue;
+        double newZMaxValue;
+        int newSeqIntervals;
+        int newBgTime;
+        try {
+            if (sn1[1] == null || sn1[2] == null || sn1[3] == null
+                    || sn1[4] == null || sn1[5] == null || sn1[6] == null) {
+                return false;
+            }
+            newHighBg = Integer.parseInt(sn1[1].trim());
+            newMaxIntervals = Integer.parseInt(sn1[2].trim());
+            newAlphaValue = Double.parseDouble(sn1[3].trim());
+            newZMaxValue = Double.parseDouble(sn1[4].trim());
+            newSeqIntervals = Integer.parseInt(sn1[5].trim());
+            newBgTime = Integer.parseInt(sn1[6].trim());
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (!Double.isFinite(newAlphaValue) || !Double.isFinite(newZMaxValue)) {
+            return false;
+        }
 
         boolean changed = this.highBackgroundFault != newHighBg
                 || this.maxIntervals != newMaxIntervals
@@ -77,10 +94,25 @@ public class SetupNeutronConfig {
         if (sn2 == null || sn2.length < 5) {
             return false;
         }
-        double newControlLLD = Double.parseDouble(sn2[1].trim());
-        double newControlULD = Double.parseDouble(sn2[2].trim());
-        double newSlaveLLD = Double.parseDouble(sn2[3].trim());
-        double newSlaveULD = Double.parseDouble(sn2[4].trim());
+        double newControlLLD;
+        double newControlULD;
+        double newSlaveLLD;
+        double newSlaveULD;
+        try {
+            if (sn2[1] == null || sn2[2] == null || sn2[3] == null || sn2[4] == null) {
+                return false;
+            }
+            newControlLLD = Double.parseDouble(sn2[1].trim());
+            newControlULD = Double.parseDouble(sn2[2].trim());
+            newSlaveLLD = Double.parseDouble(sn2[3].trim());
+            newSlaveULD = Double.parseDouble(sn2[4].trim());
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (!Double.isFinite(newControlLLD) || !Double.isFinite(newControlULD)
+                || !Double.isFinite(newSlaveLLD) || !Double.isFinite(newSlaveULD)) {
+            return false;
+        }
 
         boolean changed = Double.compare(this.controlLowLevelDiscriminator, newControlLLD) != 0
                 || Double.compare(this.controlUpperLevelDiscriminator, newControlULD) != 0

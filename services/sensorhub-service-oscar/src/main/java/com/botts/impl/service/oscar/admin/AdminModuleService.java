@@ -660,10 +660,12 @@ public final class AdminModuleService {
             throw new IllegalArgumentException("Variable expansion syntax (${...}) is not allowed in module name");
         }
         ModuleConfig finalConfig = template;
+        JsonObject templateJson = null;
+        JsonObject merged = null;
         if (initialConfig != null && !initialConfig.entrySet().isEmpty()) {
             rejectVariableExpansionTokens(initialConfig, "");
-            JsonObject templateJson = AdminConfigJsonCodec.toJsonObject(template);
-            JsonObject merged = templateJson.deepCopy();
+            templateJson = AdminConfigJsonCodec.toJsonObject(template);
+            merged = templateJson.deepCopy();
             Set<String> hiddenFields = AdminConfigSchemaReflector.hiddenPreservedFieldsFor(template.getClass());
             String templateClassName = template.getClass().getName();
             for (Map.Entry<String, JsonElement> entry : initialConfig.entrySet()) {
@@ -688,6 +690,7 @@ public final class AdminModuleService {
             finalConfig.id = template.id;
             finalConfig.moduleClass = template.moduleClass;
         }
+        validateModuleConfigBeforeApply(finalConfig, templateJson, merged, registry);
 
         boolean requestedAutoStart = finalConfig.autoStart;
         // Load without letting ModuleRegistry spawn an untracked async init/start thread;

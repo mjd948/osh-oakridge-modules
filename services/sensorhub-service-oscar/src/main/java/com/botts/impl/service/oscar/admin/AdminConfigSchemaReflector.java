@@ -98,23 +98,30 @@ public final class AdminConfigSchemaReflector {
             "serialVersionUID"
     );
 
-    private static boolean isReadOnlyInvariantField(Class<?> declaring, String fieldName) {
-        if (declaring == null || fieldName == null) {
+    private static boolean isReadOnlyInvariantField(Class<?> ownerClass, Class<?> declaring, String fieldName) {
+        if ((ownerClass == null && declaring == null) || fieldName == null) {
             return false;
         }
-        String declaringName = declaring.getName();
-        if (OSCARServiceConfig.class.isAssignableFrom(declaring)
+        if (ownerClass != null && isReadOnlyInvariantForClass(ownerClass, fieldName)) {
+            return true;
+        }
+        return declaring != null && declaring != ownerClass && isReadOnlyInvariantForClass(declaring, fieldName);
+    }
+
+    private static boolean isReadOnlyInvariantForClass(Class<?> targetClass, String fieldName) {
+        String className = targetClass.getName();
+        if (OSCARServiceConfig.class.isAssignableFrom(targetClass)
                 && "delegateObservationLifecycleToDatabase".equals(fieldName)) {
             return true;
         }
-        if ("com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig".equals(declaringName)
+        if ("com.botts.impl.service.oscar.retention.StoragePressureRetentionConfig".equals(className)
                 && "storagePath".equals(fieldName)) {
             return true;
         }
-        if (AdminModuleService.isLockedInfrastructureField(declaringName, fieldName)) {
+        if (AdminModuleService.isLockedInfrastructureField(className, fieldName)) {
             return true;
         }
-        return "org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig".equals(declaringName)
+        return "org.sensorhub.impl.datastore.postgis.archive.TieredArchiveConfig".equals(className)
                 && TIERED_ARCHIVE_INVARIANT_FIELDS.contains(fieldName);
     }
 
@@ -201,7 +208,7 @@ public final class AdminConfigSchemaReflector {
                 if (depth == 0 && rootHiddenFields.contains(name)) {
                     continue;
                 }
-                Map<String, Object> fd = describeField(field, instance, locale, registry, depth, activePath, isMobileDetectorRoot);
+                Map<String, Object> fd = describeField(clazz, field, instance, locale, registry, depth, activePath, isMobileDetectorRoot);
                 out.add(fd);
             }
             return out;
@@ -231,6 +238,7 @@ public final class AdminConfigSchemaReflector {
     }
 
     private static Map<String, Object> describeField(
+            Class<?> ownerClass,
             Field field,
             Object parentInstance,
             Locale locale,
@@ -256,7 +264,7 @@ public final class AdminConfigSchemaReflector {
         boolean secret = AdminConfigSecretGuard.isSecretField(field);
         fd.put("secret", secret);
         fd.put("readOnly", "id".equals(name) || "moduleClass".equals(name)
-                || isReadOnlyInvariantField(declaring, name));
+                || isReadOnlyInvariantField(ownerClass, declaring, name));
 
         DisplayInfo.FieldType fieldTypeAnn = field.getAnnotation(DisplayInfo.FieldType.class);
         if (fieldTypeAnn != null) {

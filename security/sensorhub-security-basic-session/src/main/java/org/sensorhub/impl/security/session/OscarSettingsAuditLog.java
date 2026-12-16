@@ -289,7 +289,7 @@ public final class OscarSettingsAuditLog {
     ) {
         int clampedLimit = Math.max(1, Math.min(MAX_QUERY_LIMIT, limit <= 0 ? DEFAULT_QUERY_LIMIT : limit));
         int clampedOffset = Math.max(0, offset);
-        String normCat = normalizeFilter(categoryFilter);
+        String normCat = canonicalizeCategoryFilter(normalizeFilter(categoryFilter));
         String normActor = normalizeFilter(actorFilter);
         String normAction = normalizeFilter(actionFilter);
         String normQ = normalizeFilter(searchQuery);
@@ -769,6 +769,19 @@ public final class OscarSettingsAuditLog {
         }
         String t = s.trim().toLowerCase(Locale.ROOT);
         return t.isEmpty() || "all".equals(t) ? null : t;
+    }
+
+    private static String canonicalizeCategoryFilter(String normalizedCategory) {
+        if (normalizedCategory == null) {
+            return null;
+        }
+        return switch (normalizedCategory) {
+            case "users" -> "user";
+            case "extensions" -> "extension";
+            case "system_update" -> "update";
+            case "federation" -> "token";
+            default -> normalizedCategory;
+        };
     }
 
     private static String csvCell(String raw) {

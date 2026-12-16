@@ -473,6 +473,8 @@ public class HostAdminBridgeAndServletTest {
                 // unexpected extra params
                 "{\"action\":\"ups-status\",\"params\":{\"extra\":\"boom\"}}",
                 "{\"action\":\"container-logs\",\"params\":{\"service\":\"oscar\",\"cmd\":\"id\"}}",
+                // Unicode BiDi format override character in archive-hold-create reason
+                "{\"action\":\"archive-hold-create\",\"params\":{\"storeKey\":\"obs:primary\",\"idScope\":1,\"generation\":\"11111111-1111-1111-1111-111111111111\",\"reason\":\"Hold \\u202e spoofing\"}}",
                 // unexpected top-level key
                 "{\"action\":\"ups-status\",\"params\":{},\"sudo\":true}",
                 // injection & control chars in archive-hold-create reason

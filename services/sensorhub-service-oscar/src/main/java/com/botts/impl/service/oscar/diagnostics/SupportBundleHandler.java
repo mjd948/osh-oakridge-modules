@@ -105,6 +105,9 @@ public final class SupportBundleHandler implements IObjectHandler {
     static final int MAX_CONFIG_FILE_BYTES = 4 * 1024 * 1024;
     static final int MAX_HIGHLIGHT_LINES = 25;
     static final int MAX_STACK_FRAMES = 30;
+    static final int MAX_DOWNLOADS_PER_MINUTE = 12;
+    static final long RATE_LIMIT_WINDOW_MILLIS = 60_000L;
+    private static final int MAX_RATE_LIMIT_KEYS = 1_024;
     private static final int ZIP_EOCD_BYTES = 22;
     private static final int SUMMARY_BUDGET_SAFETY_MARGIN_BYTES = 256;
 
@@ -143,6 +146,7 @@ public final class SupportBundleHandler implements IObjectHandler {
     private final DiagnosticPaths paths;
     private final Clock clock;
     private final Logger logger;
+    private final Map<String, Deque<Long>> downloadTimestamps = new LinkedHashMap<>();
 
     public SupportBundleHandler(ISensorHub hub,
                                 OSCARServiceConfig oscarConfig,
@@ -213,6 +217,21 @@ public final class SupportBundleHandler implements IObjectHandler {
         }
 
         requireTargetResource(ctx);
+        if (!allowDownload(username, ctx.getRequest())) {
+            HttpServletResponse resp = ctx.getResponse();
+            byte[] payload = "{\"status\":429,\"message\":\"Support bundle download rate limit exceeded; try again shortly.\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            resp.setStatus(429);
+            resp.setHeader("Retry-After", "60");
+            resp.setHeader("Cache-Control", "no-store");
+            resp.setHeader("X-Content-Type-Options", "nosniff");
+            resp.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+            resp.setContentType("application/json; charset=UTF-8");
+            resp.setContentLength(payload.length);
+            resp.getOutputStream().write(payload);
+            resp.getOutputStream().flush();
+            return;
+        }
         TailLinesSpec tailLines = parseTailLinesRequest(ctx.getRequest().getParameter("tailLines"));
 
         Instant now = clock.instant();
@@ -234,6 +253,41 @@ public final class SupportBundleHandler implements IObjectHandler {
         resp.setHeader("Cross-Origin-Resource-Policy", "same-origin");
         resp.getOutputStream().write(zipBytes);
         resp.getOutputStream().flush();
+    }
+
+    boolean allowDownload(String username, HttpServletRequest request) {
+        String key = (username != null && !username.isBlank())
+                ? "user:" + username.trim().toLowerCase(Locale.ROOT)
+                : "ip:" + (request != null && request.getRemoteAddr() != null ? request.getRemoteAddr() : "unknown");
+        long now = clock.millis();
+        long cutoff = now - RATE_LIMIT_WINDOW_MILLIS;
+        synchronized (downloadTimestamps) {
+            if (downloadTimestamps.size() >= MAX_RATE_LIMIT_KEYS && !downloadTimestamps.containsKey(key)) {
+                downloadTimestamps.entrySet().removeIf(entry -> {
+                    Deque<Long> ts = entry.getValue();
+                    while (!ts.isEmpty() && ts.peekFirst() <= cutoff) {
+                        ts.pollFirst();
+                    }
+                    return ts.isEmpty();
+                });
+                if (downloadTimestamps.size() >= MAX_RATE_LIMIT_KEYS) {
+                    var it = downloadTimestamps.entrySet().iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
+                }
+            }
+            Deque<Long> window = downloadTimestamps.computeIfAbsent(key, ignored -> new ArrayDeque<>());
+            while (!window.isEmpty() && window.peekFirst() <= cutoff) {
+                window.pollFirst();
+            }
+            if (window.size() >= MAX_DOWNLOADS_PER_MINUTE) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
     }
 
     @Override

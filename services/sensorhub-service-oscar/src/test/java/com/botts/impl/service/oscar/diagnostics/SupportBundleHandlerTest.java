@@ -562,4 +562,33 @@ public class SupportBundleHandlerTest {
             return socket.getLocalPort();
         }
     }
+
+    @Test
+    public void rateLimitsRepeatedSupportBundleDownloadsPerUser() {
+        java.util.concurrent.atomic.AtomicLong epochMillis =
+                new java.util.concurrent.atomic.AtomicLong(Instant.parse("2026-12-15T12:00:00Z").toEpochMilli());
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return Instant.ofEpochMilli(epochMillis.get()); }
+        };
+        SupportBundleHandler handler = new SupportBundleHandler(
+                new SensorHub(),
+                new OSCARServiceConfig(),
+                SupportBundleHandler.DiagnosticPaths.defaults(),
+                mutableClock,
+                LoggerFactory.getLogger(SupportBundleHandlerTest.class));
+
+        for (int i = 0; i < SupportBundleHandler.MAX_DOWNLOADS_PER_MINUTE; i++) {
+            assertTrue("Request " + i + " within budget must succeed", handler.allowDownload("admin", null));
+        }
+        assertFalse("Request exceeding per-minute budget must be rate-limited",
+                handler.allowDownload("admin", null));
+        assertTrue("Different user must have independent rate-limit bucket",
+                handler.allowDownload("operator1", null));
+
+        // Advance past the 60s sliding window and confirm downloads resume cleanly
+        epochMillis.addAndGet(SupportBundleHandler.RATE_LIMIT_WINDOW_MILLIS + 1_000L);
+        assertTrue("Request after window expiry must succeed", handler.allowDownload("admin", null));
+    }
 }

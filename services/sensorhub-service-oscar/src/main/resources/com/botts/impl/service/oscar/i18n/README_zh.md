@@ -1,4 +1,4 @@
-# OSCAR 4.5.5 (Gelato) 管理员与操作员手册
+# OSCAR 4.5.8 (Gelato) 管理员与操作员手册
 
 本手册涵盖完整的首次使用与日常运维工作流程，包括证书信任、登录、站点平面图地理配准、通道导入与手动创建、报警研判与证据管理、事件审查、国家级统计、报告生成以及节点联邦。
 
@@ -39,7 +39,7 @@
 
 开始操作前，您需要准备：
 
-- 一套已安装并处于运行状态的 OSCAR 4.5.5 部署环境；
+- 一套已安装并处于运行状态的 OSCAR 4.5.8 部署环境；
 - OSCAR 访问地址，除非部署时指定了其他主机名，否则通常为 `https://oscar.local/`；
 - 用于访问 `/admin/` 的管理员账号；
 - 经批准的站点平面图图像，以及其左下角和右上角的经纬度坐标；
@@ -72,7 +72,7 @@
 | **日日志文件与记录代码（`GB`、`GS`、`GA`、`NS`、`GX`、`SG1`–`SG3`、`SN1`–`SN2`）** | 按通道按日记录的原始 RPM 报文 CSV 日志，同步写入 OSCAR 的崩溃可恢复日日志（Daily Journal），实现实时流式写入且不在 PostgreSQL 或 Parquet 中重复存储，并在当日活跃日志与已归档历史日 CSV 之间无缝提供访问。关键代码：`GB`/`NB` = 伽马/中子本底，`GS` = 占用开始，`GC`/`NC` = 伽马/中子计数曲线，`GA`/`NA`/`NS` = 伽马/中子报警，`GX` = 占用结束，`TT`/`TC` = 防拆故障/恢复，`SG1`–`SG3`/`SN1`–`SN2` = 每日伽马/中子硬件设定参数（自动应用至 Rapiscan 驱动）。 |
 | **事件 UUID（Event UUID）** | 分配给每次占用事件的全局唯一标识符（`UUID`），便于操作员检索、导出二维码摘要，并在各类报告及联邦节点之间精确追溯同一事件。 |
 | **运行视图（Operational View）** | 可从顶部栏**限定视图（Scoped View）**下拉菜单（或通过 `?view=<key>` / `/view/<key>` URL）选择的命名过滤器，用于将工作站的仪表盘、事件、健康状态、地图与报告生成器限定在特定通道组内，同时严格遵守每位用户获授的视图权限。 |
-| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.5.5 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
+| **Parquet 冷存储层（`PARQUET_PRIMARY`）** | OSCAR 4.5.8 基于 PostgreSQL 与 PostGIS 的唯一存储模式。PostgreSQL 维护 30 分钟活跃暂存窗口，随后后台归档进程自动将已完成分区导出为压缩的 Apache Parquet 归档文件——将一次写入的高频遥测数据与压缩可检索的事件归档清晰分离，同时日日志文件直接流式写入日志，避免三重存储。 |
 | **保留的 5 帧媒体（Retained 5-Frame Media）** | 针对每次报警占用事件，OSCAR 会均匀提取 5 张 JPEG 快照（`frame-01.jpg` 至 `frame-05.jpg`）。30 天后，辅助帧（`01`、`02`、`04`、`05`）会被清理，同时永久保留中点关键帧（`frame-03.jpg`）。 |
 | **集装箱与车牌光学字符识别（`Vehicle OCR`）** | 可选的按通道后台 OCR 功能（默认关闭），在服务器 CPU 与内存余量允许时异步识别 ISO 6346 海运集装箱箱号（带校验位验证）及车辆牌照。它会将按日期整理的 JPEG 证据裁剪图与 `frame-03.jpg` 一并保存（默认保留 365 天），并为通过校验的集装箱号或高置信度（`>= 85%`）车牌自动填入 **Vehicle ID**；若取消勾选**仅报警事件（Alarms Only）**，非报警视频片段将在扫描完成后立即丢弃。 |
 | **货物非侵入式检查（`WCO UFF 2.0` 与 `3.0.0`）** | 可选集成功能（默认关闭），面向商用货物 X 光检查归档（`.uff`）。操作员可随时在**二次查验（Secondary Inspection）**中上传本地 `.uff` 文件，管理员也可连接只读网络共享以实现异步最新优先分片索引、16 位 X 光射线图像查看以及精确或 1 字符模糊集装箱号/车牌关联。 |
@@ -724,7 +724,7 @@ Lane02,lane02,true,35.8859,-84.2119,north-gate;secondary,Aspect,192.0.2.11,502,1
 
 #### OSCAR-MIKE Android 手机探测器（`4.5.5+`）与专用 `mobile-ingest` 角色
 
-在 `/admin/` → **移动探测器** → **添加移动探测器** 中选择 **OSCAR-MIKE 手机**（无需填写主机或端口；手机通过 HTTPS 推送至 `/sensorhub/buckets/mobile/<laneKey>`）。在 `/users` 创建专用 **`mobile-ingest`** 上传账户（禁止登录网页控制台）并加入允许用户列表；在连接 **Federation Hub** 的站点，可选执行 `sudo ./oscar-hub.sh set-site-mobile-ingest <site-slug> on` 开启 L7 手机上传路由。
+在 `/admin/` → **移动探测器** → **添加移动探测器** 中选择 **OSCAR-MIKE 手机**（无需填写主机或端口；手机通过 HTTPS 推送至 `/sensorhub/buckets/mobile/<laneKey>`）。在 `/users` 创建专用 **`mobile-ingest`** 上传账户（禁止登录网页控制台）并加入允许用户列表；在连接 **Federation Hub** 的站点，可选执行 `sudo ./oscar-hub.sh mobile-ingest on <site-slug>` 开启 L7 手机上传路由。
 
 ![OSCAR-MIKE Phone Detector in /admin and Live Telemetry on /map](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/72-oscar-mike-phone-admin-and-map.png)
 
@@ -787,7 +787,7 @@ OSCAR Viewer 的每个控制台页面与顶栏/通道控件都配有独特的视
    - **EML 非威胁（`Code 9999`）**：在启用了 **EML Analysis** 且已激活 EML 插件的 Rapiscan VM250 通道上，被 EML 分类为非威胁（`RELEASE`）的报警会自动从仪表盘队列和浏览器通知中隐藏，并自动研判为 **EML 非威胁（EML Non-Threat）**（代码 `9999`），同时附带可检索的 EML 元数据。被分类为 `INVESTIGATE` 的报警（或未启用 EML 插件时的报警）会照常进入仪表盘队列。
    - **预览与已读/未读追踪**：单击表格行一次打开预览，再次单击关闭；状态单元格以不同颜色区分伽马、中子以及伽马+中子报警。未读报警以粗体加圆点标识呈现，且已读状态按通道在各工作站间实时共享（不影响**事件**历史页）。可使用**仅未读（Unread only）**或时间窗口预设（`15m`、`1h`、`24h`、默认 `15d`）聚焦队列。
    - **确认与报警音效**：打开报警预览或详情、提交研判，或点击**确认所选（Acknowledge Selected）** / **全部确认（Acknowledge All）**（作用域限定于当前运行视图、时间窗口与过滤条件）均会将报警标为已读。在**设置（Settings）**（**齿轮图标**）中，操作员还可启用**未读报警横幅（Unread alarm banner）**（跨页面展示完整未读计数）和**持续报警音效（Latching alarm audio）**（循环播报直至当前范围内的未读报警全部确认）。
-   - **全局实时报警横幅（Global Active Alarm Banner）**：只要当前范围内的任意通道报告实时辐射报警，每个 OSCAR Viewer 页面顶部都会出现高可见度警报横幅。其主按钮初始显示为 **Watch Live: `<Lane>`**（通行尚未结束时点击打开 `/lane-view` 实时查看），并在完整报警事件生成后自动切换为 **Inspect Alarm: `<Lane>`**（直接打开 `/event-details` 进行审查与研判）。
+   - **全局报警横幅（Global Active Alarm Banner）**：当当前范围内的任意通道完成未被 EML（`Code 9999`）或延长占用（`Code 9998`）降级的伽马或中子报警后，每个 OSCAR Viewer 页面顶部都会出现临时高可见度报警横幅（并触发固定通道报警音效）。并发报警以独立可点击的 `<通道> · <类型>` 胶囊按中子优先排序显示：点击胶囊可直接打开 `/event-details` 并仅移除该条，悬停或聚焦时暂停 30 秒自动消失计时，超过 5 条的溢出项链接至 `/event-log`，操作员可逐条关闭、全部关闭，或在**设置（Settings）**（**齿轮图标**）中紧邻桌面通知与报警音量关闭**报警横幅（Alarm banner）**。
 6. 在预览面板中，可查看 CPS/NSIGMA 图表选项卡、可交互的 5 帧保留媒体 JPEG 胶片条（`FIRST`、`QUARTER`、`MIDDLE`、`THREE_QUARTERS`、`LAST`）以及各路可用录像。通过左右箭头控件在媒体项之间切换。
 7. 点击展开操作可进入完整的“事件详情（Event Details）”页面，双击表格行同样可打开事件详情。
 
@@ -1339,9 +1339,9 @@ Viewer 会缓存各预设时间范围以实现快速切换，并在预设范围�
 
 ## 12. 数据保留与存储行为
 
-OSCAR 4.5.5 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
+OSCAR 4.5.8 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQL 19.0 + PostGIS 3.7.0 与 Apache Parquet V2 分层存储架构：
 
-- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.5.5 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
+- **分层 PostgreSQL 与 Parquet 存储（`PARQUET_PRIMARY`）：** `PARQUET_PRIMARY` 是 OSCAR 4.5.8 唯一的存储模式（临时培训沙盒同样运行于 `PARQUET_PRIMARY` 模式并关闭冷归档）。业务、证据及移动探测器输出先落入 30 分钟 PostgreSQL 暂存窗口，窗口关闭 5 分钟后自动归档为压缩的 Apache Parquet V2 文件——将一次写入的高频遥测数据与压缩可检索的事件归档分离（`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`）。经过精确行数与完整性校验后，已完成的暂存分区会自动删除，使 PostgreSQL 体积始终保持紧凑。对已归档事件的研判与复研会干净生效而无需重写历史 Parquet 文件；任何删除操作都会按默认拒绝原则校验归档归属、完整性及活跃法律保留。
 - **直写日日志文件（Direct daily-file journal）：** 每台 RPM 驱动均将原始门式报文同步写入崩溃可恢复的二进制日志，并在每个自然日结束后发布为不可变 CSV 与 SHA-256 清单。日日志文件实时流式写入日志，不在 PostgreSQL 或 Parquet 中三重存储，而**事件详情**与**通道视图**可无缝拼接当日活跃日志与已完成历史日 CSV（支持跨午夜窗口）。已封存日志段在校验发布后保留 30 天，并支持可选的备份确认门禁（`requireBackupBeforeSealedJournalDeletion`）。数据库保留策略绝不能替代该日日志。
 - **保留报警视频与 5 帧媒体：** 每段占用录像均严格绑定至其精确通道、摄像头、时间戳与录像代次；失败、非报警或残缺录像会被彻底清理，绝不误挂到其他事件。符合条件的报警视频片段异步转换为 5 张经校验的 JPEG（时序与压力默认参数见第 4.3 与 4.4 节），源 MP4 保留 24 小时回滚宽限期，30 天后裁剪辅助帧并继续保留中心关键帧（`frame-03.jpg`）。存储压力清理仅移除完整的符合条件媒体集，绝不删除日日志文件、报告、研判记录、法律保留或 Parquet 归档。
 - **预测性子系统健康、操作员与运行汇总（`<stateDir>/subsystem-health/`）：** 有界 `O(1)` 逐小时汇总、缓存的已结月运行分析摘要（`operational-analytics-cache.v1.json.gz`）、紧凑按月操作员评估汇总、维护服务标注及指标确认状态均以原子 JSON 文件和压缩按月 NDJSON 分片（`YYYY-MM.ndjson.gz`）持久化存储，交互式界面与报告请求零 SQL 索引增长、零数据库架构迁移、零 DuckDB 打开。
@@ -1514,7 +1514,7 @@ OSCAR 4.5.5 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 - [ ] Node ID 唯一且长期稳定。
 - [ ] Database ID、WebID 根 URL、统计间隔与 Auto Start 符合站点策略。
 - [ ] 启用清理前已逐项复核视频保留与存储压力保留参数。
-- [ ] 使用了全新的 OSCAR 4.5.5 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
+- [ ] 使用了全新的 OSCAR 4.5.8 数据库/配置或经批准的 4.x 就地升级；归档状态与完整性校验全部通过。
 - [ ] 已记录备份模式：禁用模式不生成 OSCAR 托管备份；若启用 `single` 模式，其当前快照校验通过、外部加密密钥已独立托管，且隔离恢复演练已通过。
 - [ ] 抽检通道正常发布基于日志的每日 CSV 与清单；新保留事件正常显示 5 张 JPEG，历史遗留事件视频仍可播放。
 - [ ] Bucket Storage Service 与 OSCAR Service Module 均处于 Started 状态。
@@ -1632,7 +1632,7 @@ OSCAR 4.5.5 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 | OSM 瓦片返回 403 或被拦截 | 切勿违反瓦片使用政策将生产流量直连志愿维护的 OSM 公共瓦片服务器。请使用部署批准的 OSM 提供商/代理，或在修复瓦片服务配置期间改选 Esri 底图。 |
 | CSV 文件被拒绝 | 逐项核对精确表头与列顺序、每组 6 列且编号连续递增的摄像头列、每行单元格数量一致、数值字段合法及纯未加引号空单元格；删除字段值中含有的逗号。 |
 | CSV 提示上传成功但某条通道缺失 | 检查是否与已加载通道存在相同 UniqueID、名称是否超过 12 个字符、设备子模块初始化是否报错，以及异步加载是否已经完成。 |
-| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.5.5 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
+| CSV 上传并重启后 **Sensors** 变空 | 上传仅在内存中创建了模块，尚未持久化写入完整配置。必要时重新上传，等待全部通道及子模块出现，点击全局 **Save**，再重启 OSCAR 并复查 **Sensors**。若 OSCAR 4.5.8 节点仍丢失通道，请检查 OSCAR 日志并确认 `/var/lib/oscar/config.json` 对所有者可写。 |
 | 限定运行视图为空或拒绝该视图键 | 确认对应通道的 **Operational View Keys** 包含完全一致的小写键名，执行应用与全局保存，必要时重启通道，并使用 `?view=<key>` 或 `/view/<key>` 访问。留空的通道永不匹配任何限定视图。 |
 | RPM 无法启动 | 检查主机网络可达性、精确 TCP 端口、防火墙规则、Aspect 地址扫描范围及设备在线状态。请查看子驱动模块的状态与报错，而非仅看父级通道。 |
 | 摄像头无法启动 | 检查 RTSP 连通性与凭据，确认主机未带 `rtsp://`、自定义端口只写了一次、Axis 编码或 Custom 路径正确，并从 OSCAR 宿主机测试生成的 RTSP 端点。 |
@@ -1702,4 +1702,4 @@ OSCAR 4.5.5 (Gelato) 采用面向 10 年期、50 通道规模设计的 PostgreSQ
 
 ---
 
-文档基线：OSCAR 4.5.5 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。
+文档基线：OSCAR 4.5.8 (Gelato) 源码行为，审核日期 2026-12-06。若后续版本更改字段或工作流，请同步更新英文规范手册及所有多语言译本。

@@ -92,10 +92,12 @@ public class WebIdAnalyzer {
     /**
      * Converts (if needed) and publishes spectroscopic foreground/background attachments to the lane's
      * {@link N42Output} datastream so OSCAR's N42 Report section always renders device spectra and alarms.
+     *
+     * @return {@code true} if at least one spectroscopic part was parsed and published
      */
-    public void publishLocalN42Report(WebIdRequestContext webIdContext) {
+    public boolean publishLocalN42Report(WebIdRequestContext webIdContext) {
         if (webIdContext == null || webIdContext.laneUid == null || webIdContext.laneUid.isBlank()) {
-            return;
+            return false;
         }
 
         N42Output<?> n42output = resolveLaneN42Output(webIdContext.laneUid);
@@ -104,27 +106,28 @@ public class WebIdAnalyzer {
                 : null;
         if (n42output == null && detachedStream == null) {
             logger.warn("No live or persisted N42Output found on lane {} for spectroscopic upload", webIdContext.laneUid);
-            return;
+            return false;
         }
 
         String dir = webIdContext.getDirectory() != null ? webIdContext.getDirectory() : "";
         Path objectDir = Path.of(dir);
         String occupancyObsId = webIdContext.occupancyObsId;
 
+        boolean published = false;
         String fgName = webIdContext.hasForegroundFileName()
                 ? webIdContext.getForegroundFileName()
                 : webIdContext.getObjectKey();
         if (webIdContext.foregroundData != null
                 && !isRadDataQrCode(webIdContext.foregroundData)
                 && isSpectroscopicPayload(fgName, webIdContext.foregroundData)) {
-            publishSinglePartToN42(n42output, detachedStream, webIdContext.foregroundData, fgName, objectDir, occupancyObsId);
+            published |= publishSinglePartToN42(n42output, detachedStream, webIdContext.foregroundData, fgName, objectDir, occupancyObsId);
         }
 
         if (webIdContext.backgroundData != null
                 && webIdContext.hasBackgroundFileName()
                 && !isRadDataQrCode(webIdContext.backgroundData)
                 && isSpectroscopicPayload(webIdContext.getBackgroundFileName(), webIdContext.backgroundData)) {
-            publishSinglePartToN42(
+            published |= publishSinglePartToN42(
                     n42output,
                     detachedStream,
                     webIdContext.backgroundData,
@@ -133,9 +136,10 @@ public class WebIdAnalyzer {
                     occupancyObsId
             );
         }
+        return published;
     }
 
-    private void publishSinglePartToN42(
+    private boolean publishSinglePartToN42(
             N42Output<?> n42output,
             PersistedLaneDataStream detachedStream,
             byte[] rawBytes,
@@ -154,18 +158,21 @@ public class WebIdAnalyzer {
                         : objectDir.resolve(effectiveName).toString();
                 if (n42output != null) {
                     n42output.onNewMessage(n42Xml, storedName, occupancyObsId);
+                    return true;
                 } else if (detachedStream != null && hub != null) {
                     DataBlock n42Block = N42Output.parseToDataBlock(n42Xml, storedName, occupancyObsId);
                     var txnHandler = new SystemDatabaseTransactionHandler(hub.getEventBus(), detachedStream.writeDb());
                     var dsHandler = txnHandler.getDataStreamHandler(detachedStream.dataStreamId());
                     if (dsHandler != null) {
                         dsHandler.addObs(n42Block);
+                        return true;
                     }
                 }
             }
         } catch (Throwable e) {
             logger.error("Failed to publish N42 report for spectroscopic file {}", effectiveName, e);
         }
+        return false;
     }
 
     private record PersistedLaneDataStream(IObsSystemDatabase writeDb, BigId dataStreamId) {}
@@ -303,7 +310,15 @@ public class WebIdAnalyzer {
     public WebIdAnalysis processWebIdRequest(WebIdRequestContext webIdContext) {
         // Always publish local N42 spectrum & device alarm report first
         publishLocalN42Report(webIdContext);
+        return analyzeWithoutLocalPublish(webIdContext);
+    }
 
+    /**
+     * Runs isotope identification (custom override, remote WebID, or custom fallback) without
+     * re-publishing the local N42 report, for callers that already invoked
+     * {@link #publishLocalN42Report(WebIdRequestContext)} directly.
+     */
+    public WebIdAnalysis analyzeWithoutLocalPublish(WebIdRequestContext webIdContext) {
         SpectroscopyRuntimeRegistry specRegistry = SpectroscopyRuntimeRegistry.forHub(hub);
         if (specRegistry.isOverrideModeActive()) {
             logger.info("Custom spectroscopy extension active in override mode; evaluating locally for {}",

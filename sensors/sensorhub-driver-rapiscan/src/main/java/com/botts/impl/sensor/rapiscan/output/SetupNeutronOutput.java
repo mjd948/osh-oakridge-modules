@@ -74,6 +74,45 @@ public class SetupNeutronOutput extends AbstractSensorOutput<RapiscanSensor> {
                 || setupNeutron2 == null || setupNeutron2.length < 5) {
             return;
         }
+        int highBg;
+        int maxIntervals;
+        double alphaVal;
+        double zMaxVal;
+        int seqIntervals;
+        int bgTime;
+        float controlLowDiscrim;
+        float controlHighDiscrim;
+        float slaveLowDiscrim;
+        float slaveHighDiscrim;
+        try {
+            if (setupNeutron1[1] == null || setupNeutron1[2] == null || setupNeutron1[3] == null
+                    || setupNeutron1[4] == null || setupNeutron1[5] == null || setupNeutron1[6] == null
+                    || setupNeutron2[1] == null || setupNeutron2[2] == null
+                    || setupNeutron2[3] == null || setupNeutron2[4] == null) {
+                logger.warn("Ignoring malformed SN1/SN2 setup frame with null token");
+                return;
+            }
+            highBg = Integer.parseInt(setupNeutron1[1].trim());
+            maxIntervals = Integer.parseInt(setupNeutron1[2].trim());
+            alphaVal = Double.parseDouble(setupNeutron1[3].trim());
+            zMaxVal = Double.parseDouble(setupNeutron1[4].trim());
+            seqIntervals = Integer.parseInt(setupNeutron1[5].trim());
+            bgTime = Integer.parseInt(setupNeutron1[6].trim());
+
+            controlLowDiscrim = Float.parseFloat(setupNeutron2[1].trim());
+            controlHighDiscrim = Float.parseFloat(setupNeutron2[2].trim());
+            slaveLowDiscrim = Float.parseFloat(setupNeutron2[3].trim());
+            slaveHighDiscrim = Float.parseFloat(setupNeutron2[4].trim());
+        } catch (NumberFormatException e) {
+            logger.warn("Ignoring malformed SN1/SN2 setup frame: {}", e.getMessage());
+            return;
+        }
+        if (!Double.isFinite(alphaVal) || !Double.isFinite(zMaxVal)
+                || !Float.isFinite(controlLowDiscrim) || !Float.isFinite(controlHighDiscrim)
+                || !Float.isFinite(slaveLowDiscrim) || !Float.isFinite(slaveHighDiscrim)) {
+            logger.warn("Ignoring SN1/SN2 setup frame with non-finite numeric parameter");
+            return;
+        }
         if (latestRecord == null) {
 
             dataBlock = dataStruct.createDataBlock();
@@ -82,17 +121,6 @@ public class SetupNeutronOutput extends AbstractSensorOutput<RapiscanSensor> {
 
             dataBlock = latestRecord.renew();
         }
-        int highBg = Integer.parseInt(setupNeutron1[1].trim());
-        int maxIntervals = Integer.parseInt(setupNeutron1[2].trim());
-        double alphaVal = Double.parseDouble(setupNeutron1[3].trim());
-        double zMaxVal = Double.parseDouble(setupNeutron1[4].trim());
-        int seqIntervals = Integer.parseInt(setupNeutron1[5].trim());
-        int bgTime = Integer.parseInt(setupNeutron1[6].trim());
-
-        float controlLowDiscrim = Float.parseFloat(setupNeutron2[1].trim());
-        float controlHighDiscrim = Float.parseFloat(setupNeutron2[2].trim());
-        float slaveLowDiscrim = Float.parseFloat(setupNeutron2[3].trim());
-        float slaveHighDiscrim = Float.parseFloat(setupNeutron2[4].trim());
 
         int index = 0;
         dataBlock.setLongValue(index++, System.currentTimeMillis() / 1000);

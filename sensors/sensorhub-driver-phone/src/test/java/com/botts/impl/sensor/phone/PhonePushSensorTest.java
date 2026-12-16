@@ -260,8 +260,55 @@ public class PhonePushSensorTest {
         assertTrue(phone.allowsUser("anyone"));
         phone.getConfiguration().allowedUsers = new ArrayList<>(List.of("mike-phone"));
         assertTrue(phone.allowsUser("mike-phone"));
+        assertTrue(phone.allowsUser("MIKE-PHONE"));
         assertFalse(phone.allowsUser("someone-else"));
         assertFalse(phone.allowsUser(null));
+    }
+
+    @Test
+    public void dailyOccupancyCountSurvivesRestartAndInterleavedBackfill() throws Exception {
+        // Insert two occupancies today (T0 = 2026-11-26)
+        PhoneEvent first = PhoneEvent.parse(PhoneEventTest.PHONE_EVENT);
+        String obs1 = phone.insertOccupancy(first);
+        PhoneEvent second = PhoneEvent.parse(PhoneEventTest.PHONE_EVENT
+                .replace("20261126T120005Z-3f2a", "20261126T120500Z-0002")
+                .replace("12:00:47", "12:05:47"));
+        String obs2 = phone.insertOccupancy(second);
+        IObsSystemDatabase db = hub.getSystemDriverRegistry().getDatabase(phone.getUniqueIdentifier());
+        assertEquals(1, OccupancyExtended.toOccupancy(db.getObservationStore()
+                .get(hub.getIdEncoders().getObsIdEncoder().decodeID(obs1)).getResult()).getOccupancyCount());
+        assertEquals(2, OccupancyExtended.toOccupancy(db.getObservationStore()
+                .get(hub.getIdEncoders().getObsIdEncoder().decodeID(obs2)).getResult()).getOccupancyCount());
+
+        // Interleaved prior-day backfill must not reset today's counter
+        PhoneEvent yesterday = PhoneEvent.parse(PhoneEventTest.PHONE_EVENT
+                .replace("20261126T120005Z-3f2a", "20261125T090000Z-0001")
+                .replace("2026-11-26T12:00:05", "2026-11-25T09:00:05")
+                .replace("2026-11-26T12:00:47", "2026-11-25T09:00:47"));
+        String obsY = phone.insertOccupancy(yesterday);
+        assertEquals(1, OccupancyExtended.toOccupancy(db.getObservationStore()
+                .get(hub.getIdEncoders().getObsIdEncoder().decodeID(obsY)).getResult()).getOccupancyCount());
+
+        // Simulate a fresh PhonePushSensor instance after restart (reloaded against the same DB)
+        PhonePushConfig freshCfg = new PhonePushConfig();
+        freshCfg.id = UUID.randomUUID().toString();
+        freshCfg.name = "Phone 1 Reloaded";
+        freshCfg.moduleClass = PhonePushSensor.class.getCanonicalName();
+        freshCfg.serialNumber = "phone-1";
+        freshCfg.autoStart = true;
+        phone.stop();
+        registry.destroyModule(phone.getLocalID());
+        phone = (PhonePushSensor) registry.loadModule(freshCfg);
+        assertTrue(phone.waitForState(ModuleEvent.ModuleState.STARTED, 10_000));
+        phone.setClock(now::get);
+
+        PhoneEvent thirdToday = PhoneEvent.parse(PhoneEventTest.PHONE_EVENT
+                .replace("20261126T120005Z-3f2a", "20261126T121500Z-0003")
+                .replace("12:00:47", "12:15:47"));
+        String obs3 = phone.insertOccupancy(thirdToday);
+        assertEquals("count continues after restart on the same UTC day", 3, OccupancyExtended.toOccupancy(
+                db.getObservationStore().get(hub.getIdEncoders().getObsIdEncoder().decodeID(obs3)).getResult())
+                .getOccupancyCount());
     }
 
     static PhoneLiveBatch.Sample sample(Instant t, Double gCps, boolean alarm) {

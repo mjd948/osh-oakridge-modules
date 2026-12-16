@@ -142,6 +142,9 @@ public final class TrainingSandboxServlet extends HttpServlet {
                 } else if (clientIp.contains(",")) {
                     clientIp = clientIp.substring(0, clientIp.indexOf(',')).trim();
                 }
+                if (clientIp != null) {
+                    clientIp = clientIp.replaceAll("[\\r\\n\\t\\p{Cntrl}]+", "_").trim();
+                }
                 String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
                 OscarSettingsAuditLog.defaultLog().recordSimple(
                         username, authMode, clientIp, "sandbox", "host_" + action, "TrainingSandbox",
@@ -158,8 +161,9 @@ public final class TrainingSandboxServlet extends HttpServlet {
             } catch (IllegalStateException ise) {
                 sendJsonError(resp, HttpServletResponse.SC_CONFLICT, ise.getMessage());
             } catch (Exception e) {
-                log.warn("Sandbox host control bridge action failed: {}", e.getMessage());
-                sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e.getMessage());
+                log.warn("Sandbox host control bridge action failed", e);
+                sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                        "Training Sandbox host control request failed.");
             }
             return;
         }
@@ -243,9 +247,8 @@ public final class TrainingSandboxServlet extends HttpServlet {
         } catch (IllegalStateException ise) {
             sendJsonError(resp, HttpServletResponse.SC_CONFLICT, ise.getMessage());
         } catch (Exception e) {
-            log.warn("Training sandbox endpoint {} failed: {}", sub, e.getMessage(), e);
-            sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    e.getMessage() != null ? e.getMessage() : "Sandbox operation failed");
+            log.warn("Training sandbox endpoint {} failed", sub, e);
+            sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Sandbox operation failed");
         }
     }
 

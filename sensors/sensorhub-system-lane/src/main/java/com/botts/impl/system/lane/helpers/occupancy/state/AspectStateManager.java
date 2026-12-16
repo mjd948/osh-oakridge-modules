@@ -64,6 +64,7 @@ public class AspectStateManager extends StateManager {
 
     @Override
     protected boolean parseDailyFile() {
+        dailyParsed = null;
         if (dailyFile == null || !dailyFile.hasData())
             return false;
 

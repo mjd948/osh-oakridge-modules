@@ -482,4 +482,55 @@ public class TrainingSandboxPresenceTest {
         }
         return mockResp;
     }
+
+    @Test
+    public void hostControlUnexpectedErrorDoesNotLeakInternalExceptionDetails() throws Exception {
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "false");
+        ISensorHub hub = buildMockHub(Map.of("admin", List.of("admin")));
+        var logger = LoggerFactory.getLogger(TrainingSandboxPresenceTest.class);
+        try (TrainingSandboxManager manager = new TrainingSandboxManager(hub, null, null, logger)) {
+            TrainingSandboxServlet servlet = new TrainingSandboxServlet(hub, manager, logger);
+            HttpServletRequest failingReq = (HttpServletRequest) Proxy.newProxyInstance(
+                    TrainingSandboxPresenceTest.class.getClassLoader(),
+                    new Class<?>[]{HttpServletRequest.class},
+                    (proxy, m, args) -> switch (m.getName()) {
+                        case "getMethod" -> "POST";
+                        case "getPathInfo" -> "/host";
+                        case "getContextPath" -> "/sensorhub";
+                        case "getServletPath" -> "/oscar/sandbox";
+                        case "getRemoteUser" -> "admin";
+                        case "getUserPrincipal" -> (Principal) () -> "admin";
+                        case "isUserInRole" -> "admin".equals(args[0]);
+                        case "getHeader" -> "X-Requested-With".equalsIgnoreCase((String) args[0]) ? "XMLHttpRequest" : null;
+                        case "getInputStream" -> throw new RuntimeException("internal-db-secret-path:/srv/private/stack");
+                        default -> null;
+                    });
+            MockResp mockResp = new MockResp();
+            HttpServletResponse resp = (HttpServletResponse) Proxy.newProxyInstance(
+                    TrainingSandboxPresenceTest.class.getClassLoader(),
+                    new Class<?>[]{HttpServletResponse.class},
+                    (proxy, m, args) -> switch (m.getName()) {
+                        case "setStatus" -> { mockResp.status = (Integer) args[0]; yield null; }
+                        case "getStatus" -> mockResp.status;
+                        case "setContentType" -> { mockResp.contentType = (String) args[0]; yield null; }
+                        case "setHeader", "addHeader" -> { mockResp.headers.put((String) args[0], (String) args[1]); yield null; }
+                        case "setContentLength", "setContentLengthLong" -> null;
+                        case "isCommitted" -> false;
+                        case "getOutputStream" -> new ServletOutputStream() {
+                            @Override public boolean isReady() { return true; }
+                            @Override public void setWriteListener(WriteListener writeListener) {}
+                            @Override public void write(int b) { mockResp.body.write(b); }
+                            @Override public void write(byte[] b, int off, int len) { mockResp.body.write(b, off, len); }
+                        };
+                        default -> null;
+                    });
+
+            servlet.service(failingReq, resp);
+            assertEquals(500, mockResp.status);
+            String body = mockResp.body.toString(StandardCharsets.UTF_8);
+            assertFalse("Unexpected 500 error must not leak internal exception details",
+                    body.contains("internal-db-secret-path"));
+            assertTrue(body.contains("Training Sandbox host control request failed."));
+        }
+    }
 }

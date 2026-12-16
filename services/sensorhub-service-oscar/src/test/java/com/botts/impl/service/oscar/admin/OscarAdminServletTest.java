@@ -283,12 +283,36 @@ public class OscarAdminServletTest {
         assertTrue(htmlResp.bodyString().contains("<html lang=\"ar\" dir=\"rtl\">"));
     }
 
+    @Test
+    public void createModuleRejectsOverlongLaneNameBeforePersisting() throws Exception {
+        TestHarness h = new TestHarness();
+        String payload = """
+                {
+                  "moduleClass": "com.botts.impl.system.lane.LaneSystem",
+                  "name": "WayTooLongLaneName",
+                  "autoStart": false
+                }
+                """;
+        MockResponse resp = h.post(
+                "/modules",
+                "admin",
+                Map.of("X-Requested-With", "XMLHttpRequest", "Content-Type", "application/json"),
+                payload.getBytes(StandardCharsets.UTF_8)
+        );
+        assertEquals(400, resp.status);
+        assertTrue("Expected 12-character lane name validation error, got: " + resp.bodyString(),
+                resp.bodyString().contains("12"));
+        assertTrue("Rejected create must not persist module configuration",
+                h.repo.getAllModulesConfigurations().isEmpty());
+    }
+
     // -------------------------------------------------------------------------
     // Minimal Pure-JDK Servlet Harness
     // -------------------------------------------------------------------------
 
     private final class TestHarness {
         final OscarAdminServlet servlet;
+        final InMemoryConfigRepo repo;
         final Map<String, List<String>> rolesByUser = new HashMap<>();
 
         TestHarness() throws Exception {
@@ -296,7 +320,7 @@ public class OscarAdminServletTest {
             rolesByUser.put("operator1", List.of("operator"));
             rolesByUser.put("svc-fed-hq", List.of("admin")); // Must still be blocked as federation account
 
-            InMemoryConfigRepo repo = new InMemoryConfigRepo();
+            this.repo = new InMemoryConfigRepo();
             ISecurityManager secMgr = (ISecurityManager) Proxy.newProxyInstance(
                     ISecurityManager.class.getClassLoader(),
                     new Class<?>[]{ISecurityManager.class},

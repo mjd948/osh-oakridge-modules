@@ -353,6 +353,50 @@ public class BucketSecurityHardeningTest {
         assertTrue(bareExplicit.body().trim().startsWith("["));
     }
 
+    @Test
+    public void bucketServletLoggingSanitizesProxyHeadersAndRedactsQuerySecrets() {
+        String previous = System.getProperty(BucketServlet.TRUST_PROXY_HEADERS_PROP);
+        try {
+            javax.servlet.http.HttpServletRequest req = (javax.servlet.http.HttpServletRequest)
+                    java.lang.reflect.Proxy.newProxyInstance(
+                            javax.servlet.http.HttpServletRequest.class.getClassLoader(),
+                            new Class<?>[]{javax.servlet.http.HttpServletRequest.class},
+                            (proxy, method, args) -> {
+                                if ("getRemoteAddr".equals(method.getName())) {
+                                    return "10.1.2.3";
+                                }
+                                if ("getHeader".equals(method.getName()) && args != null && args.length == 1
+                                        && "X-Forwarded-For".equals(args[0])) {
+                                    return "203.0.113.55\r\nforged-line, 10.1.2.1";
+                                }
+                                return null;
+                            });
+
+            System.clearProperty(BucketServlet.TRUST_PROXY_HEADERS_PROP);
+            assertEquals("10.1.2.3", BucketServlet.resolveLoggedClientIp(req));
+
+            System.setProperty(BucketServlet.TRUST_PROXY_HEADERS_PROP, "true");
+            String trustedIp = BucketServlet.resolveLoggedClientIp(req);
+            assertFalse(trustedIp.contains("\r") || trustedIp.contains("\n"));
+            assertTrue(trustedIp.startsWith("203.0.113.55_"));
+
+            String redacted = BucketServlet.redactSensitiveQueryParams(
+                    "prefix=2026-12-15/&token=secretTok&signature=abc123&limit=10");
+            assertTrue(redacted.contains("prefix=2026-12-15/"));
+            assertTrue(redacted.contains("limit=10"));
+            assertTrue(redacted.contains("token=[REDACTED]"));
+            assertTrue(redacted.contains("signature=[REDACTED]"));
+            assertFalse(redacted.contains("secretTok"));
+            assertFalse(redacted.contains("abc123"));
+        } finally {
+            if (previous == null) {
+                System.clearProperty(BucketServlet.TRUST_PROXY_HEADERS_PROP);
+            } else {
+                System.setProperty(BucketServlet.TRUST_PROXY_HEADERS_PROP, previous);
+            }
+        }
+    }
+
     private static String basic(String user, String pass) {
         return "Basic " + Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
     }

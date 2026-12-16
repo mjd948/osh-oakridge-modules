@@ -16,7 +16,7 @@ dependencies {
     implementation("org.apache.pdfbox:pdfbox:3.0.8") // vector PDF generation (Apache-2.0)
     implementation("com.hierynomus:smbj:0.15.0") // pure-Java user-space SMBv2/SMBv3 client for WCO UFF shares
 
-    embeddedApi 'org.bytedeco:ffmpeg-platform:7.1.1-1.5.12'
+    embeddedApi 'org.bytedeco:ffmpeg-platform:8.1.2-1.5.14'
     implementation project(':sensorhub-driver-ffmpeg')
 
     testImplementation 'org.sensorhub:sensorhub-datastore-h2:' + oshCoreVersion

@@ -364,8 +364,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
 
     /**
      * Publishes the N42 on the lane's {@code n42Report} output with the occupancy's ID, the way a
-     * WebID upload does. {@code WebIdAnalyzer} logs rather than throws when the file does not
-     * parse, so success is read back from the output: its latest record must be this one.
+     * WebID upload does.
      */
     private boolean attachN42(PhonePushSensor phone, String eventId, byte[] n42, String occupancyObsId, String laneUid) {
         N42Output<?> output = laneN42Output(phone);
@@ -373,16 +372,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
             logger.warn("Phone lane {} has no n42Report output; spectrum of {} not attached", laneUid, eventId);
             return false;
         }
-        synchronized (output) {
-            DataBlock before = output.getLatestRecord();
-            webIdAnalyzer.publishLocalN42Report(n42Context(eventId, n42, occupancyObsId, laneUid, null, false));
-            DataBlock after = output.getLatestRecord();
-            try {
-                return after != null && after != before && occupancyObsId.equals(after.getStringValue(2));
-            } catch (RuntimeException e) {
-                return false;
-            }
-        }
+        return webIdAnalyzer.publishLocalN42Report(n42Context(eventId, n42, occupancyObsId, laneUid, null, false));
     }
 
     /**
@@ -417,10 +407,9 @@ public class MobileIngestHandler extends DefaultObjectHandler {
             error = "Stored N42 file unavailable";
         } else {
             WebIdRequestContext webIdCtx = n42Context(eventId, n42, occupancyObsId, laneUid, drf, true);
-            N42Output<?> output = laneN42Output(phone);
-            DataBlock before = output != null ? output.getLatestRecord() : null;
             try {
-                var analysis = webIdAnalyzer.processWebIdRequest(webIdCtx);
+                attached = webIdAnalyzer.publishLocalN42Report(webIdCtx);
+                var analysis = webIdAnalyzer.analyzeWithoutLocalPublish(webIdCtx);
                 if (analysis != null && !analysis.hasError()) {
                     result = "done";
                 } else {
@@ -431,14 +420,6 @@ public class MobileIngestHandler extends DefaultObjectHandler {
                 logger.error("Web-ID of phone event {} failed", eventId, e);
                 result = "failed";
                 error = e.getMessage();
-            }
-            if (output != null) {
-                try {
-                    DataBlock after = output.getLatestRecord();
-                    attached = after != null && after != before && occupancyObsId.equals(after.getStringValue(2));
-                } catch (RuntimeException ignored) {
-                    attached = false;
-                }
             }
         }
         synchronized (lockFor(laneKey, eventId)) {

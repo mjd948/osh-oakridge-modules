@@ -23,6 +23,7 @@ import net.opengis.swe.v20.DataBlock;
 import org.sensorhub.api.common.BigId;
 import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.api.database.IObsSystemDatabase;
+import org.sensorhub.api.datastore.TemporalFilter;
 import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.datastore.obs.ObsFilter;
@@ -36,7 +37,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -86,8 +89,12 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
     private long lastFixMillis = Long.MIN_VALUE;
     private boolean alarming;
     private long alarmStartMillis;
-    private LocalDate occupancyDay;
-    private int occupancyCount;
+    private final Map<LocalDate, Integer> dailyOccupancyCounts = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<LocalDate, Integer> eldest) {
+            return size() > 32;
+        }
+    };
 
     /** {@code serialNumber} without a lane URN prefix, or null. */
     public static String laneKeyOf(String serialNumber) {
@@ -191,7 +198,10 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         List<String> allowed = config.allowedUsers;
         if (allowed == null || allowed.stream().allMatch(u -> u == null || u.isBlank()))
             return true;
-        return userId != null && allowed.stream().anyMatch(u -> u != null && u.trim().equals(userId));
+        if (userId == null)
+            return false;
+        String trimmed = userId.trim();
+        return allowed.stream().anyMatch(u -> u != null && u.trim().equalsIgnoreCase(trimmed));
     }
 
     public long lastPostMillis() {
@@ -285,7 +295,7 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         synchronized (occupancyLock) {
             IObsSystemDatabase db = database();
             BigId dsId = occupancyDataStreamId(db);
-            OccupancyExtended occupancy = toOccupancy(evt, nextOccupancyCount(evt.endTime()));
+            OccupancyExtended occupancy = toOccupancy(evt, nextOccupancyCount(evt.endTime(), db, dsId));
             DataBlock block = OccupancyExtended.fromOccupancy(occupancy);
             BigId obsId = new SystemDatabaseTransactionHandler(getParentHub().getEventBus(), db)
                     .getDataStreamHandler(dsId)
@@ -353,13 +363,48 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         return (int) Math.min(Integer.MAX_VALUE, Math.round(cps));
     }
 
-    private int nextOccupancyCount(Instant end) {
+    private int nextOccupancyCount(Instant end, IObsSystemDatabase db, BigId dsId) {
         LocalDate day = LocalDate.ofInstant(end, ZoneOffset.UTC);
-        if (!day.equals(occupancyDay)) {
-            occupancyDay = day;
-            occupancyCount = 0;
+        Integer existing = dailyOccupancyCounts.get(day);
+        int base;
+        if (existing != null) {
+            base = existing;
+        } else {
+            LocalDate todayUtc = LocalDate.ofInstant(Instant.ofEpochMilli(clock.getAsLong()), ZoneOffset.UTC);
+            base = day.equals(todayUtc) ? seedTodayOccupancyCount(db, dsId, day) : 0;
         }
-        return ++occupancyCount;
+        int next = base + 1;
+        dailyOccupancyCounts.put(day, next);
+        return next;
+    }
+
+    private int seedTodayOccupancyCount(IObsSystemDatabase db, BigId dsId, LocalDate day) {
+        if (db == null || dsId == null)
+            return 0;
+        try {
+            Instant start = day.atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant end = day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1);
+            var filter = new ObsFilter.Builder()
+                    .withDataStreams(dsId)
+                    .withPhenomenonTime(new TemporalFilter.Builder()
+                            .withRange(start, end)
+                            .descendingOrder(true)
+                            .build())
+                    .withLimit(64)
+                    .build();
+            int maxCount = 0;
+            try (var obs = db.getObservationStore().select(filter)) {
+                for (var it = obs.iterator(); it.hasNext(); ) {
+                    Occupancy occ = OccupancyExtended.toOccupancy(it.next().getResult());
+                    if (occ.getOccupancyCount() > maxCount)
+                        maxCount = occ.getOccupancyCount();
+                }
+            }
+            return maxCount;
+        } catch (RuntimeException e) {
+            getLogger().debug("Could not seed today's phone occupancy count for {}", laneKey(), e);
+            return 0;
+        }
     }
 
     private IObsSystemDatabase database() throws SensorHubException {
