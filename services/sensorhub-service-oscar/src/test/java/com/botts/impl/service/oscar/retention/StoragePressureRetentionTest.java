@@ -623,6 +623,47 @@ public class StoragePressureRetentionTest {
         }
     }
 
+    @Test
+    public void poisonedHeadEntryIsDeferredWithoutBlockingSubsequentPressureCleanup() throws Exception {
+        Path root = Files.createTempDirectory("oscar-poison-head-");
+        try {
+            FileSystemBucketStore store = new FileSystemBucketStore(root);
+            store.createBucket("videos");
+            MediaSetStore mediaStore = new MediaSetStore(store);
+
+            MediaSetStore.Identity poisoned = createMediaSet(store, mediaStore, "ev-poison-1", "cam-1", false);
+            MediaSetStore.Identity healthy = createMediaSet(store, mediaStore, "ev-healthy-2", "cam-2", false);
+
+            // Corrupt the manifest of the head entry so findManifest throws IOException on it.
+            Path poisonedManifest = Path.of(store.getResourceURI("videos", mediaStore.manifestKey(poisoned)));
+            Files.writeString(poisonedManifest, "{invalid-json", StandardCharsets.UTF_8);
+
+            StoragePressureRetentionConfig config = new StoragePressureRetentionConfig();
+            config.earlySecondaryPruneUsagePercent = 75;
+            config.triggerUsagePercent = 85;
+            config.targetUsagePercent = 80;
+            config.minimumObjectAgeMinutes = 0;
+            config.storagePath = root.toString();
+
+            StoragePressureRetention retention = new StoragePressureRetention(
+                    store, mediaStore, config, LoggerFactory.getLogger(StoragePressureRetentionTest.class));
+
+            // Early pressure must skip & defer the poisoned head and still prune secondary frames on healthy!
+            retention.cleanupIfNeeded(100_000L, 20_000L);
+            assertTrue("Healthy set should still be pruned despite poisoned head entry",
+                    !mediaStore.findManifest(healthy).orElseThrow().hasSecondaryFramesRemaining());
+
+            // Critical pressure must still delete the healthy set despite the poisoned entry!
+            retention.cleanupIfNeeded(1_000_000L, 50_000L);
+            assertTrue("Healthy set must be deleted under critical pressure despite poisoned entry",
+                    mediaStore.findManifest(healthy).isEmpty());
+        } finally {
+            try (var paths = Files.walk(root)) {
+                paths.sorted((left, right) -> right.compareTo(left)).forEach(path -> path.toFile().delete());
+            }
+        }
+    }
+
     private static String encodeObsCropName(String obsId, String suffix) {
         String encoded = java.util.Base64.getUrlEncoder()
                 .withoutPadding()

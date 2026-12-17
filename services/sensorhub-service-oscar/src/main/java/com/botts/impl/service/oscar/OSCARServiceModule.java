@@ -22,6 +22,7 @@ import com.botts.impl.service.oscar.alarms.DashboardAlarmReadStateHandler;
 import com.botts.impl.service.oscar.vehicle.VehicleSearchHandler;
 import com.botts.impl.service.oscar.dailyfile.DailyFileSliceHandler;
 import com.botts.impl.service.oscar.diagnostics.SupportBundleHandler;
+import com.botts.impl.service.oscar.diagnostics.AdjudicationEventRevisionLog;
 import com.botts.impl.service.oscar.diagnostics.SystemDiagnosticsServlet;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.eml.EmlPluginHandler;
@@ -106,6 +107,8 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
     HostAdminServlet hostAdminServlet;
     LaneWebRelayServlet laneWebRelayServlet;
     SystemDiagnosticsServlet systemDiagnosticsServlet;
+    AdjudicationEventRevisionLog adjudicationEventRevisionLog;
+    com.botts.impl.system.lane.AdjudicationControl.AdjudicationAuditListener adjudicationRevisionListener;
     OscarAdminServlet oscarAdminServlet;
     SubsystemHealthManager subsystemHealthManager;
     HttpServer extensionsHttpServer;
@@ -220,6 +223,11 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
             java.nio.file.Path stateDir = java.nio.file.Path.of(System.getProperty("oscar.state.dir", "."))
                     .toAbsolutePath().normalize();
             subsystemHealthManager = new SubsystemHealthManager(getParentHub(), config, stateDir, getLogger());
+            subsystemHealthManager.setStorageMaintenanceHealthInspector(
+                    new com.botts.impl.service.oscar.diagnostics.StorageMaintenanceHealthInspector(
+                            getParentHub(),
+                            () -> storagePressureRetention,
+                            () -> videoRetention));
             if (runtimeExtensionsManager != null) {
                 runtimeExtensionsManager.bindSubsystemHealthManager(subsystemHealthManager);
                 runtimeExtensionsManager.restoreDiagnosticsOnStartup();
@@ -367,6 +375,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
         if (subsystemHealthManager != null)
             subsystemHealthManager.start();
 
+        startAdjudicationRevisionTracking();
         startOfflineAdjudicationManager();
 
         deployRuntimeExtensionsServlet();
@@ -384,6 +393,7 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
         // application as ready.
         failure = runStopStep(failure, "application readiness", this::stopApplicationReadiness);
         failure = runStopStep(failure, "base OSCAR module", this::stopBaseModule);
+        failure = runStopStep(failure, "adjudication revision tracker", this::stopAdjudicationRevisionTracking);
         failure = runStopStep(failure, "offline adjudication manager", this::stopOfflineAdjudicationManager);
 
         // Cancellation must be broadcast before waiting for any one worker. A JDBC call can
@@ -1017,6 +1027,30 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
         return subsystemHealthManager != null ? subsystemHealthManager.getOperatorAssessmentManager() : null;
     }
 
+    void startAdjudicationRevisionTracking() {
+        if (adjudicationEventRevisionLog == null) {
+            adjudicationEventRevisionLog = new AdjudicationEventRevisionLog();
+        }
+        if (hasParentHub() && adjudicationRevisionListener == null) {
+            adjudicationRevisionListener = adjudicationEventRevisionLog::record;
+            com.botts.impl.system.lane.AdjudicationControl.registerHubAuditListener(
+                    getParentHub(), adjudicationRevisionListener);
+        }
+    }
+
+    void stopAdjudicationRevisionTracking() {
+        var listener = adjudicationRevisionListener;
+        adjudicationRevisionListener = null;
+        if (listener != null && hasParentHub()) {
+            com.botts.impl.system.lane.AdjudicationControl.unregisterHubAuditListener(
+                    getParentHub(), listener);
+        }
+    }
+
+    public AdjudicationEventRevisionLog getAdjudicationEventRevisionLog() {
+        return adjudicationEventRevisionLog;
+    }
+
     public OfflineAdjudicationManager getOfflineAdjudicationManager() {
         return offlineAdjudicationManager;
     }
@@ -1086,7 +1120,8 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
                 hostAdminServlet = new HostAdminServlet(getParentHub(), getLogger());
                 server.deployServlet(hostAdminServlet, HostAdminServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(HostAdminServlet.ENDPOINT_WILDCARD, true);
-                systemDiagnosticsServlet = new SystemDiagnosticsServlet(getParentHub(), subsystemHealthManager, getLogger());
+                systemDiagnosticsServlet = new SystemDiagnosticsServlet(
+                        getParentHub(), subsystemHealthManager, adjudicationEventRevisionLog, getLogger());
                 server.deployServlet(systemDiagnosticsServlet, SystemDiagnosticsServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemDiagnosticsServlet.ENDPOINT_WILDCARD, true);
                 oscarAdminServlet = new OscarAdminServlet(getParentHub(), getLogger());

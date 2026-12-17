@@ -7,6 +7,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonSerializer;
 import org.sensorhub.api.datastore.DataStoreException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -61,6 +63,7 @@ import java.util.zip.CRC32C;
  * manifest as the single commit marker for a complete set.</p>
  */
 public final class MediaSetStore {
+    private static final Logger log = LoggerFactory.getLogger(MediaSetStore.class);
     public static final String VIDEO_BUCKET = "videos";
     /** Legacy v1 retained-media event prefix ({@code retained-media/v1/events/<event>/lanes/<lane>/cameras/<cam>/}). */
     public static final String ROOT_PREFIX = "retained-media/v1/events/";
@@ -74,6 +77,8 @@ public final class MediaSetStore {
     private static final Pattern YEAR_DIR_PATTERN = Pattern.compile("^\\d{4}$");
     private static final Pattern MONTH_DIR_PATTERN = Pattern.compile("^(0[1-9]|1[0-2])$");
     private static final int EVENT_MONTH_CACHE_MAX_ENTRIES = 8_192;
+    private final java.util.concurrent.atomic.AtomicLong selfHealedDuplicateShardCount =
+            new java.util.concurrent.atomic.AtomicLong();
     public static final String RETENTION_CHECKPOINT_KEY =
             "retained-media/v1/.retention-scan-checkpoint.json";
     public static final String MAINTENANCE_CHECKPOINT_KEY =
@@ -1440,7 +1445,8 @@ public final class MediaSetStore {
         Optional<MediaPressureJob> member = readInternalJson(
                 pressureMemberKey(current.identity()), MediaPressureJob.class);
         if (member.isEmpty() || !member.get().equals(current)
-                || isTerminallyDeleted(current.identity())) {
+                || (isTerminallyDeleted(current.identity())
+                        && !bucketStore.objectExists(VIDEO_BUCKET, manifestKey(current.identity())))) {
             completePressureEntry(entry);
             return;
         }
@@ -2289,16 +2295,56 @@ public final class MediaSetStore {
 
     private Optional<String> existingMaintenanceKey(MediaMaintenanceJob.Kind kind,
                                                     Identity identity) throws IOException {
-        String found = null;
+        List<String> matches = new ArrayList<>(2);
         for (String key : maintenanceKeys(kind, identity)) {
-            if (!bucketStore.objectExists(VIDEO_BUCKET, key))
-                continue;
-            if (found != null)
-                throw new IOException("Duplicate retained-media maintenance identity at "
-                        + found + " and " + key);
-            found = key;
+            if (bucketStore.objectExists(VIDEO_BUCKET, key)) {
+                matches.add(key);
+            }
         }
-        return Optional.ofNullable(found);
+        if (matches.isEmpty())
+            return Optional.empty();
+        if (matches.size() == 1)
+            return Optional.of(matches.get(0));
+
+        // Self-heal duplicate maintenance shard entries left by an interrupted rotation:
+        // preserve the newest file (tie-breaking on highest shard order) and remove stale copies.
+        String winner = matches.get(matches.size() - 1);
+        FileTime winnerMtime = lastModifiedOrEpoch(winner);
+        for (int i = matches.size() - 2; i >= 0; i--) {
+            String candidate = matches.get(i);
+            FileTime candidateMtime = lastModifiedOrEpoch(candidate);
+            if (candidateMtime.compareTo(winnerMtime) > 0) {
+                winner = candidate;
+                winnerMtime = candidateMtime;
+            }
+        }
+        for (String duplicate : matches) {
+            if (duplicate.equals(winner))
+                continue;
+            log.warn("Reconciling duplicate retained-media maintenance identity: removing stale {} (keeping {})",
+                    duplicate, winner);
+            try {
+                bucketStore.deleteObject(VIDEO_BUCKET, duplicate);
+                selfHealedDuplicateShardCount.incrementAndGet();
+            } catch (DataStoreException e) {
+                log.warn("Unable to delete stale duplicate retained-media maintenance entry {}: {}",
+                        duplicate, e.getMessage());
+            }
+        }
+        return Optional.of(winner);
+    }
+
+    public long getSelfHealedDuplicateShardCount() {
+        return selfHealedDuplicateShardCount.get();
+    }
+
+    private FileTime lastModifiedOrEpoch(String key) {
+        try {
+            Path path = objectPathWithoutCreatingParents(key);
+            return Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException e) {
+            return FileTime.from(Instant.EPOCH);
+        }
     }
 
     private String rotateMaintenanceBehindCursor(MediaMaintenanceJob.Kind kind,
@@ -2310,10 +2356,17 @@ public final class MediaSetStore {
         Path source = objectPathWithoutCreatingParents(sourceKey);
         readRegularFileAttributes(source, sourceKey, "media maintenance job");
         Path target = writablePath(targetKey);
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("Duplicate retained-media maintenance identity at " + targetKey);
+        boolean replacingDuplicate = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+        if (replacingDuplicate) {
+            log.warn("Replacing existing duplicate retained-media maintenance identity at {} from {}",
+                    targetKey, sourceKey);
+        }
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+            if (replacingDuplicate) {
+                Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+            }
         } catch (AtomicMoveNotSupportedException e) {
             throw new IOException("Retained-media maintenance rotation requires atomic rename", e);
         }

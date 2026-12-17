@@ -111,6 +111,7 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
     private final HostHealthStatusInspector hostHealthInspector;
     private final SubsystemHealthManager healthManager;
     private final OperatorAssessmentManager operatorAssessmentManager;
+    private final AdjudicationEventRevisionLog adjudicationEventRevisionLog;
     private final Logger logger;
 
     public SystemDiagnosticsServlet(Logger logger) {
@@ -122,8 +123,19 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
     }
 
     public SystemDiagnosticsServlet(ISensorHub hub, SubsystemHealthManager healthManager, Logger logger) {
-        this(hub, new GatewayTlsCertInspector(), new UpsStatusInspector(), healthManager,
-                healthManager != null ? healthManager.getOperatorAssessmentManager() : null, logger);
+        this(hub, new GatewayTlsCertInspector(), new UpsStatusInspector(), new HostHealthStatusInspector(),
+                healthManager, healthManager != null ? healthManager.getOperatorAssessmentManager() : null,
+                null, logger);
+    }
+
+    public SystemDiagnosticsServlet(
+            ISensorHub hub,
+            SubsystemHealthManager healthManager,
+            AdjudicationEventRevisionLog adjudicationEventRevisionLog,
+            Logger logger) {
+        this(hub, new GatewayTlsCertInspector(), new UpsStatusInspector(), new HostHealthStatusInspector(),
+                healthManager, healthManager != null ? healthManager.getOperatorAssessmentManager() : null,
+                adjudicationEventRevisionLog, logger);
     }
 
     public SystemDiagnosticsServlet(GatewayTlsCertInspector tlsInspector, Logger logger) {
@@ -178,6 +190,19 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             SubsystemHealthManager healthManager,
             OperatorAssessmentManager operatorAssessmentManager,
             Logger logger) {
+        this(hub, tlsInspector, upsInspector, hostHealthInspector, healthManager,
+                operatorAssessmentManager, null, logger);
+    }
+
+    public SystemDiagnosticsServlet(
+            ISensorHub hub,
+            GatewayTlsCertInspector tlsInspector,
+            UpsStatusInspector upsInspector,
+            HostHealthStatusInspector hostHealthInspector,
+            SubsystemHealthManager healthManager,
+            OperatorAssessmentManager operatorAssessmentManager,
+            AdjudicationEventRevisionLog adjudicationEventRevisionLog,
+            Logger logger) {
         this.hub = hub;
         this.tlsInspector = Objects.requireNonNull(tlsInspector, "tlsInspector");
         this.upsInspector = Objects.requireNonNull(upsInspector, "upsInspector");
@@ -186,6 +211,7 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
         this.operatorAssessmentManager = operatorAssessmentManager != null
                 ? operatorAssessmentManager
                 : (healthManager != null ? healthManager.getOperatorAssessmentManager() : null);
+        this.adjudicationEventRevisionLog = adjudicationEventRevisionLog;
         this.logger = logger;
     }
 
@@ -207,6 +233,22 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
                 return;
             }
             sendJson(resp, HttpServletResponse.SC_OK, buildActiveLanesPayload());
+            return;
+        }
+
+        // /adjudication-events exposes the bounded in-memory monotonic adjudication revision log
+        // so multi-operator dashboards, wallboards, and the Global Active Alarm Banner stay in sync
+        // across workstations and automated EML releases with zero database queries.
+        if ("/adjudication-events".equals(sub)) {
+            if (!OscarServletSecurity.hasAnyRole(hub, req, user, OscarServletSecurity.ROLES_ANY_OSCAR_USER)) {
+                sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, "Valid OSCAR user or federation role required");
+                return;
+            }
+            long since = parseLongParam(req.getParameter("since"), -1L);
+            AdjudicationEventRevisionLog.Snapshot snapshot = adjudicationEventRevisionLog != null
+                    ? adjudicationEventRevisionLog.snapshotSince(since)
+                    : new AdjudicationEventRevisionLog.Snapshot(0L, false, List.of());
+            sendJson(resp, HttpServletResponse.SC_OK, snapshot.toPayload());
             return;
         }
 
@@ -328,6 +370,13 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             Map<String, Object> payload = healthManager != null
                     ? healthManager.getHostHealthSnapshot()
                     : hostHealthInspector.inspect().toMap();
+            sendJson(resp, HttpServletResponse.SC_OK, payload);
+            return;
+        }
+        if ("/storage-maintenance".equals(sub)) {
+            Map<String, Object> payload = healthManager != null
+                    ? healthManager.getStorageMaintenancePayload()
+                    : new StorageMaintenanceHealthInspector(hub, null, null).inspect();
             sendJson(resp, HttpServletResponse.SC_OK, payload);
             return;
         }
@@ -868,6 +917,17 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
         }
         try {
             return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return defaultVal;
+        }
+    }
+
+    private static long parseLongParam(String raw, long defaultVal) {
+        if (raw == null || raw.isBlank()) {
+            return defaultVal;
+        }
+        try {
+            return Long.parseLong(raw.trim());
         } catch (NumberFormatException ignored) {
             return defaultVal;
         }

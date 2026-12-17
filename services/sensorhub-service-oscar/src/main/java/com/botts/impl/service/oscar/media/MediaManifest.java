@@ -48,6 +48,9 @@ public record MediaManifest(
             throw new IllegalArgumentException("jpegQuality must be between 1 and 100");
         Objects.requireNonNull(lifecycleState, "lifecycleState");
         Objects.requireNonNull(hold, "hold");
+        if (hold.active() && hold.placedAt() == null) {
+            hold = new Hold(true, hold.reason(), createdAt);
+        }
         Objects.requireNonNull(source, "source");
         assets = List.copyOf(Objects.requireNonNull(assets, "assets"));
         if (assets.size() != RETAINED_FRAME_COUNT)
@@ -137,7 +140,9 @@ public record MediaManifest(
         public Hold {
             if (active) {
                 requireText(reason, "hold.reason");
-                Objects.requireNonNull(placedAt, "hold.placedAt");
+                // Legacy manifests written before hold.placedAt became mandatory may deserialize
+                // with placedAt == null; MediaManifest's compact constructor normalizes that to
+                // createdAt so evidentiary holds remain readable and protected.
             }
         }
 

@@ -512,6 +512,21 @@ public final class SubsystemHealthManager {
     private volatile HostHealthStatus latestHostStatus;
     private volatile UpsStatus latestUpsStatus;
     private volatile GatewayTlsStatus latestTlsStatus;
+    private volatile com.botts.impl.service.oscar.diagnostics.StorageMaintenanceHealthInspector storageMaintenanceHealthInspector;
+
+    public void setStorageMaintenanceHealthInspector(
+            com.botts.impl.service.oscar.diagnostics.StorageMaintenanceHealthInspector inspector) {
+        this.storageMaintenanceHealthInspector = inspector;
+    }
+
+    public Map<String, Object> getStorageMaintenancePayload() {
+        var inspector = this.storageMaintenanceHealthInspector;
+        if (inspector == null) {
+            inspector = new com.botts.impl.service.oscar.diagnostics.StorageMaintenanceHealthInspector(
+                    hub, null, null, null, clock);
+        }
+        return inspector.inspect();
+    }
 
     public SubsystemHealthManager(
             ISensorHub hub,
@@ -2667,6 +2682,7 @@ public final class SubsystemHealthManager {
         payload.put("serviceAnnotations", annotationMaps);
         payload.put("advisors", activeExtensionState.advisorRegistry().toDescriptorList());
         payload.put("backfill", getBackfillStatus().toMap());
+        payload.put("storageMaintenance", getStorageMaintenancePayload());
         return payload;
     }
 

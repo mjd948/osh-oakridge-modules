@@ -374,6 +374,13 @@ public final class SupportBundleHandler implements IObjectHandler {
             entries.put("backend/subsystem-health.json", jsonBytes(redactedSubsystemHealth));
             storageSummary.put("subsystemHealth", redactedSubsystemHealth);
         }
+        if (subsystemHealthManager != null) {
+            Map<String, Object> rawMaint = subsystemHealthManager.getStorageMaintenancePayload();
+            JsonElement redactedMaint = SupportBundleRedactor.redactJson(
+                    PRETTY_GSON.toJsonTree(rawMaint), redactionStats);
+            entries.put("backend/storage-maintenance.json", jsonBytes(redactedMaint));
+            storageSummary.put("storageMaintenance", redactedMaint);
+        }
 
         // 4. Sanitized SensorHub config.json (never reads secret files or keystores)
         String runtimeOscarVersion = resolveDefaultOscarVersion();

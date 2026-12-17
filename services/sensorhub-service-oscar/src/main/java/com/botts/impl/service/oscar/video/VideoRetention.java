@@ -51,7 +51,23 @@ public class VideoRetention {
     private static final int FFMPEG_EAGAIN = -11;
     private static final int MAX_EMPTY_MAINTENANCE_SHARDS_PER_SWEEP = 16;
     private static final Duration HELD_MEDIA_RECHECK_DELAY = Duration.ofHours(1);
+    private static final int MAX_ERROR_SUMMARY_LENGTH = 240;
     static final Duration MIN_BOUNDED_LOOKBACK = Duration.ofDays(7);
+
+    public record MaintenanceHealthSnapshot(
+            int consecutiveFailures,
+            long totalFailures,
+            long selfHealedDuplicateShards,
+            Instant lastSuccessAt,
+            Instant lastFailureAt,
+            String lastErrorSummary) {}
+
+    private final Object maintenanceHealthMonitor = new Object();
+    private int consecutiveMaintenanceFailures;
+    private long totalMaintenanceFailures;
+    private Instant lastMaintenanceSuccessAt;
+    private Instant lastMaintenanceFailureAt;
+    private String lastMaintenanceErrorSummary;
 
     final IBucketStore bucketStore;
     volatile boolean hasStarted = false;
@@ -255,46 +271,114 @@ public class VideoRetention {
         return durablyAccepted;
     }
 
+    public MaintenanceHealthSnapshot getMaintenanceHealthSnapshot() {
+        synchronized (maintenanceHealthMonitor) {
+            return new MaintenanceHealthSnapshot(
+                    consecutiveMaintenanceFailures,
+                    totalMaintenanceFailures,
+                    mediaStore.getSelfHealedDuplicateShardCount(),
+                    lastMaintenanceSuccessAt,
+                    lastMaintenanceFailureAt,
+                    lastMaintenanceErrorSummary);
+        }
+    }
+
+    private void recordMaintenanceSuccess(Instant now) {
+        synchronized (maintenanceHealthMonitor) {
+            consecutiveMaintenanceFailures = 0;
+            lastMaintenanceSuccessAt = now;
+            lastMaintenanceErrorSummary = null;
+        }
+    }
+
+    private void recordMaintenanceFailure(Throwable error, Instant now) {
+        String summary = sanitizeMaintenanceError(error);
+        synchronized (maintenanceHealthMonitor) {
+            consecutiveMaintenanceFailures++;
+            totalMaintenanceFailures++;
+            lastMaintenanceFailureAt = now;
+            lastMaintenanceErrorSummary = summary;
+        }
+    }
+
+    private static String sanitizeMaintenanceError(Throwable error) {
+        if (error == null)
+            return "Retained-media maintenance failed";
+        Throwable rootCause = error;
+        int depth = 0;
+        while (rootCause.getCause() != null && rootCause.getCause() != rootCause && depth++ < 8) {
+            rootCause = rootCause.getCause();
+        }
+        String msg = rootCause.getMessage();
+        String combined = rootCause.getClass().getSimpleName() +
+                (msg != null && !msg.isBlank() ? ": " + msg : "");
+        String singleLine = combined.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        return singleLine.length() > MAX_ERROR_SUMMARY_LENGTH
+                ? singleLine.substring(0, MAX_ERROR_SUMMARY_LENGTH - 3) + "..."
+                : singleLine;
+    }
+
     void runMaintenanceCycle() throws IOException {
         if (Thread.currentThread().isInterrupted())
             return;
         Instant now = Instant.now();
+        boolean hadError = false;
+        Throwable cycleError = null;
         try {
-            reclaimMetadata(now);
-        } catch (IOException e) {
-            // A corrupt processed-observation bucket is fail-visible and may pause the matching
-            // scan window, but it must never starve independent catalog/lifecycle/retry recovery.
-            logger.error("Retained-media metadata reclamation failed; continuing other maintenance",
-                    e);
+            try {
+                reclaimMetadata(now);
+            } catch (IOException e) {
+                // A corrupt processed-observation bucket is fail-visible and may pause the matching
+                // scan window, but it must never starve independent catalog/lifecycle/retry recovery.
+                hadError = true;
+                cycleError = e;
+                logger.error("Retained-media metadata reclamation failed; continuing other maintenance",
+                        e);
+            }
+            if (frameCount == 0) {
+                if (hadError) {
+                    recordMaintenanceFailure(cycleError, now);
+                } else {
+                    recordMaintenanceSuccess(now);
+                }
+                return;
+            }
+            if (Thread.currentThread().isInterrupted())
+                return;
+            MediaMaintenanceCheckpoint checkpoint = mediaStore.readMaintenanceCheckpoint()
+                    .orElseGet(() -> initializeMaintenanceCheckpoint(now));
+            int catalogLimit = Math.max(1, maintenanceWorkLimit / 3);
+            int lifecycleLimit = Math.max(1, (maintenanceWorkLimit - catalogLimit) / 2);
+            int retryLimit = Math.max(1, maintenanceWorkLimit - catalogLimit - lifecycleLimit);
+
+            sweepCommittedCatalog(catalogLimit);
+            if (Thread.currentThread().isInterrupted())
+                return;
+            checkpoint = checkpoint.withCatalog("", Instant.now());
+            mediaStore.writeMaintenanceCheckpoint(checkpoint);
+
+            MaintenanceSweep lifecycle = sweepMaintenance(
+                    MediaMaintenanceJob.Kind.SOURCE_LIFECYCLE,
+                    checkpoint.lifecycleCursor(), lifecycleLimit, now);
+            if (Thread.currentThread().isInterrupted())
+                return;
+            checkpoint = checkpoint.withLifecycle(lifecycle.cursor(), Instant.now());
+            mediaStore.writeMaintenanceCheckpoint(checkpoint);
+
+            MaintenanceSweep retry = sweepMaintenance(MediaMaintenanceJob.Kind.RETRY,
+                    checkpoint.retryCursor(), retryLimit, now);
+            checkpoint = checkpoint.withRetry(retry.cursor(), Instant.now());
+            mediaStore.writeMaintenanceCheckpoint(checkpoint);
+
+            if (hadError) {
+                recordMaintenanceFailure(cycleError, now);
+            } else {
+                recordMaintenanceSuccess(now);
+            }
+        } catch (IOException | RuntimeException e) {
+            recordMaintenanceFailure(e, now);
+            throw e;
         }
-        if (frameCount == 0)
-            return;
-        if (Thread.currentThread().isInterrupted())
-            return;
-        MediaMaintenanceCheckpoint checkpoint = mediaStore.readMaintenanceCheckpoint()
-                .orElseGet(() -> initializeMaintenanceCheckpoint(now));
-        int catalogLimit = Math.max(1, maintenanceWorkLimit / 3);
-        int lifecycleLimit = Math.max(1, (maintenanceWorkLimit - catalogLimit) / 2);
-        int retryLimit = Math.max(1, maintenanceWorkLimit - catalogLimit - lifecycleLimit);
-
-        sweepCommittedCatalog(catalogLimit);
-        if (Thread.currentThread().isInterrupted())
-            return;
-        checkpoint = checkpoint.withCatalog("", Instant.now());
-        mediaStore.writeMaintenanceCheckpoint(checkpoint);
-
-        MaintenanceSweep lifecycle = sweepMaintenance(
-                MediaMaintenanceJob.Kind.SOURCE_LIFECYCLE,
-                checkpoint.lifecycleCursor(), lifecycleLimit, now);
-        if (Thread.currentThread().isInterrupted())
-            return;
-        checkpoint = checkpoint.withLifecycle(lifecycle.cursor(), Instant.now());
-        mediaStore.writeMaintenanceCheckpoint(checkpoint);
-
-        MaintenanceSweep retry = sweepMaintenance(MediaMaintenanceJob.Kind.RETRY,
-                checkpoint.retryCursor(), retryLimit, now);
-        checkpoint = checkpoint.withRetry(retry.cursor(), Instant.now());
-        mediaStore.writeMaintenanceCheckpoint(checkpoint);
     }
 
     private void reclaimMetadata(Instant now) throws IOException {

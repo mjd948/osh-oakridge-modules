@@ -96,6 +96,8 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
     private static final Logger STATIC_LOG = LoggerFactory.getLogger(AdjudicationControl.class);
     private static final Map<ISensorHub, CopyOnWriteArrayList<Consumer<String>>> OFFLINE_RELEASE_HOOKS =
             Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ISensorHub, CopyOnWriteArrayList<AdjudicationAuditListener>> HUB_AUDIT_LISTENERS =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     DataComponent commandStructure;
     DataComponent resultStructure;
@@ -174,6 +176,60 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                 hook.accept(systemUid);
             } catch (Throwable t) {
                 STATIC_LOG.debug("Ignoring offline adjudication release hook failure for {}: {}", systemUid, t.getMessage());
+            }
+        }
+    }
+
+    public static void registerHubAuditListener(ISensorHub hub, AdjudicationAuditListener listener) {
+        if (hub == null || listener == null) {
+            return;
+        }
+        synchronized (HUB_AUDIT_LISTENERS) {
+            HUB_AUDIT_LISTENERS
+                    .computeIfAbsent(hub, k -> new CopyOnWriteArrayList<>())
+                    .addIfAbsent(listener);
+        }
+    }
+
+    public static void unregisterHubAuditListener(ISensorHub hub, AdjudicationAuditListener listener) {
+        if (hub == null || listener == null) {
+            return;
+        }
+        synchronized (HUB_AUDIT_LISTENERS) {
+            CopyOnWriteArrayList<AdjudicationAuditListener> listeners = HUB_AUDIT_LISTENERS.get(hub);
+            if (listeners != null) {
+                listeners.remove(listener);
+                if (listeners.isEmpty()) {
+                    HUB_AUDIT_LISTENERS.remove(hub);
+                }
+            }
+        }
+    }
+
+    static void notifyHubAuditListeners(ISensorHub hub, AdjudicationAuditEvent event) {
+        if (hub == null || event == null) {
+            return;
+        }
+        CopyOnWriteArrayList<AdjudicationAuditListener> listeners;
+        synchronized (HUB_AUDIT_LISTENERS) {
+            if (HUB_AUDIT_LISTENERS.isEmpty()) {
+                return;
+            }
+            try {
+                listeners = HUB_AUDIT_LISTENERS.get(hub);
+            } catch (Throwable t) {
+                STATIC_LOG.debug("Ignoring hub adjudication audit listener lookup failure: {}", t.getMessage());
+                return;
+            }
+        }
+        if (listeners == null || listeners.isEmpty()) {
+            return;
+        }
+        for (AdjudicationAuditListener listener : listeners) {
+            try {
+                listener.onAdjudicationRecorded(event);
+            } catch (Throwable t) {
+                STATIC_LOG.debug("Ignoring hub adjudication audit listener failure: {}", t.getMessage());
             }
         }
     }
@@ -513,6 +569,7 @@ public class AdjudicationControl extends AbstractSensorControl<LaneSystem> imple
                     log.debug("Ignoring adjudication audit listener failure: {}", t.getMessage());
                 }
             }
+            notifyHubAuditListeners(hub, auditEvent);
 
             DataBlock resultData;
             if (resultStructureTemplate != null) {
