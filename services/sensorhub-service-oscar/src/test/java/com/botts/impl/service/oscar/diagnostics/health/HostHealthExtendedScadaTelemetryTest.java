@@ -364,6 +364,67 @@ public class HostHealthExtendedScadaTelemetryTest {
         assertTrue(guidance.get().recommendedChecks().stream().anyMatch(c -> c.contains("OSCAR Maintenance Utility")));
     }
 
+    @Test
+    public void parsesLinuxOsPatchAndBootFieldsTriggersMaintenanceAndAdvisesOsPatch() throws Exception {
+        Path statusFile = tmp.newFile("status-linux-os-maint.json").toPath();
+        Files.writeString(statusFile, """
+                {
+                  "updatedAt": "2026-12-09T11:58:00Z",
+                  "osFamily": "Ubuntu 26.04.1 LTS",
+                  "diskUsedPct": 41.0,
+                  "containerRuntime": "linux-dockerd",
+                  "hostBootFreeBytes": 262144000,
+                  "hostBootUsedPct": 87.5,
+                  "hostOsRebootRequired": true,
+                  "hostOsPendingSecurityUpdates": 7,
+                  "hostOsPendingTotalUpdates": 11,
+                  "hostOsPendingDockerUpdates": 1,
+                  "hostOsLastPatchedAt": "2026-08-01T00:00:00Z",
+                  "hostOsAptCacheAgeDays": 120,
+                  "hostOsLtsEolDate": "2027-04-30",
+                  "hostOsDockerHeld": true,
+                  "hostOsTpm2LuksActive": true
+                }
+                """, StandardCharsets.UTF_8);
+
+        HostHealthStatusInspector inspector = new HostHealthStatusInspector(
+                statusFile, FIXED_CLOCK, HostHealthStatusInspector.DEFAULT_STALE_THRESHOLD_SECONDS);
+        HostHealthStatus status = inspector.inspect();
+        assertEquals(Long.valueOf(262144000L), status.hostBootFreeBytes());
+        assertEquals(Double.valueOf(87.5), status.hostBootUsedPct());
+        assertEquals(Boolean.TRUE, status.hostOsRebootRequired());
+        assertEquals(Integer.valueOf(7), status.hostOsPendingSecurityUpdates());
+        assertEquals(Integer.valueOf(1), status.hostOsPendingDockerUpdates());
+        assertEquals(Integer.valueOf(120), status.hostOsAptCacheAgeDays());
+        assertEquals("2027-04-30", status.hostOsLtsEolDate());
+        assertEquals(Boolean.TRUE, status.hostOsDockerHeld());
+        assertEquals(Boolean.TRUE, status.hostOsTpm2LuksActive());
+
+        HostStorageThermalRule rule = new HostStorageThermalRule();
+        List<TriggeredAssessment> assessed = rule.evaluate(contextWith(status));
+        assertEquals(1, assessed.size());
+        assertEquals(Severity.MAINTENANCE, assessed.get(0).severity());
+        assertTrue(assessed.get(0).observedText().contains("/boot partition free space is low"));
+        assertTrue(assessed.get(0).observedText().contains("planned Ubuntu reboot required"));
+        assertTrue(assessed.get(0).observedText().contains("7 pending Ubuntu security update(s)"));
+        assertEquals(Boolean.TRUE, assessed.get(0).metrics().get("hostBootPressure"));
+        assertEquals(Boolean.TRUE, assessed.get(0).metrics().get("hostOsMaintenanceDue"));
+
+        HostAndUpsDiagnosticAdvisor advisor = new HostAndUpsDiagnosticAdvisor();
+        Optional<AdvisorGuidance> guidance = advisor.advise(new DiagnosticContext(
+                DtcCode.DIAG_HOST_STORAGE_THERMAL.code(),
+                DiagnosticDomain.HOST,
+                Severity.MAINTENANCE,
+                SubsystemType.STORAGE,
+                new EquipmentProfile("HOST_SERVER", "HostHealthStatusInspector", "OSCAR Host", "STORAGE", "host", "OSCAR Host"),
+                assessed.get(0).observedText(),
+                assessed.get(0).metrics()));
+        assertTrue(guidance.isPresent());
+        assertTrue(guidance.get().referenceTags().contains("LINUX-BOOT-CAPACITY"));
+        assertTrue(guidance.get().referenceTags().contains("LINUX-OS-MAINTENANCE"));
+        assertTrue(guidance.get().recommendedChecks().stream().anyMatch(c -> c.contains("os-patch")));
+    }
+
     private static HostHealthStatus healthyHostWith(
             Double inodeUsedPct,
             Boolean backupVerifyPassed,

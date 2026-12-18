@@ -740,17 +740,44 @@ public class HostAdminBridgeAndServletTest {
         ));
         HostAdminServlet servlet = new HostAdminServlet(hub, bridge, LOG);
 
-        // 1. Linux status must NOT advertise wsl-vhdx-compact and must reject submission
+        // 1. Linux status must NOT advertise wsl-vhdx-compact (22 actions: 19 shared + 3 Linux os-patch) and must reject wsl-vhdx-compact
         writeStatusWithHeartbeat(ctrl, FIXED_NOW.toString());
         ResponseCapture linuxStatus = doGet(servlet, "/status", "real-admin");
         assertEquals(HttpServletResponse.SC_OK, linuxStatus.status);
         JsonArray linuxActions = linuxStatus.json().getAsJsonArray("supportedActions");
-        assertEquals(19, linuxActions.size());
+        assertEquals(22, linuxActions.size());
         assertFalse(linuxActions.toString().contains("wsl-vhdx-compact"));
+        assertTrue(linuxActions.toString().contains("os-patch-check"));
+        assertTrue(linuxActions.toString().contains("os-patch-apply"));
+        assertTrue(linuxActions.toString().contains("os-patch-export-manifest"));
 
         ResponseCapture linuxReject = postAction(servlet,
                 "{\"action\":\"wsl-vhdx-compact\",\"params\":{\"confirm\":\"COMPACT\",\"waitForIdleSeconds\":600}}");
         assertEquals(HttpServletResponse.SC_BAD_REQUEST, linuxReject.status);
+
+        // 1b. Linux os-patch parameter validation and valid queueing
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-apply\",\"params\":{}}").status);
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-apply\",\"params\":{\"confirm\":\"yes\"}}").status);
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-apply\",\"params\":{\"confirm\":\"PATCH\",\"waitForIdleSeconds\":3601}}").status);
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-apply\",\"params\":{\"confirm\":\"PATCH\",\"extra\":1}}").status);
+        ResponseCapture linuxPatchCheck = postAction(servlet,
+                "{\"action\":\"os-patch-check\",\"params\":{\"refreshApt\":false}}");
+        assertEquals(HttpServletResponse.SC_ACCEPTED, linuxPatchCheck.status);
+        assertEquals("os-patch-check", linuxPatchCheck.json().get("action").getAsString());
+        Files.deleteIfExists(ctrl.resolve("request.json"));
+        ResponseCapture linuxPatchApply = postAction(servlet,
+                "{\"action\":\"os-patch-apply\",\"params\":{\"confirm\":\"PATCH\",\"includeDocker\":true,\"rebootIfRequired\":true,\"ackTpm2RecoveryKey\":true,\"waitForIdleSeconds\":300}}");
+        assertEquals(HttpServletResponse.SC_ACCEPTED, linuxPatchApply.status);
+        assertEquals("os-patch-apply", linuxPatchApply.json().get("action").getAsString());
+        Files.deleteIfExists(ctrl.resolve("request.json"));
+        ResponseCapture linuxExportManifest = postAction(servlet,
+                "{\"action\":\"os-patch-export-manifest\",\"params\":{}}");
+        assertEquals(HttpServletResponse.SC_ACCEPTED, linuxExportManifest.status);
+        Files.deleteIfExists(ctrl.resolve("request.json"));
 
         // 2. Windows status MUST advertise wsl-vhdx-compact (20 actions)
         Files.writeString(ctrl.resolve("status.json"), """
@@ -775,6 +802,11 @@ public class HostAdminBridgeAndServletTest {
         JsonArray winActions = winStatus.json().getAsJsonArray("supportedActions");
         assertEquals(20, winActions.size());
         assertTrue(winActions.toString().contains("wsl-vhdx-compact"));
+        assertFalse(winActions.toString().contains("os-patch-apply"));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-apply\",\"params\":{\"confirm\":\"PATCH\"}}").status);
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                postAction(servlet, "{\"action\":\"os-patch-check\",\"params\":{}}").status);
 
         // 3. Parameter validation: confirm must strictly equal COMPACT; waitForIdleSeconds bounded 0..3600
         assertEquals(HttpServletResponse.SC_BAD_REQUEST,

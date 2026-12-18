@@ -3989,6 +3989,39 @@ public final class SubsystemHealthManager {
         if (h.wslGuestLastPatchedAt() != null && !h.wslGuestLastPatchedAt().isBlank()) {
             m.put("wslGuestLastPatchedAt", h.wslGuestLastPatchedAt());
         }
+        if (h.hostBootFreeBytes() != null) {
+            m.put("hostBootFreeBytes", h.hostBootFreeBytes());
+        }
+        if (h.hostBootUsedPct() != null) {
+            m.put("hostBootUsedPct", h.hostBootUsedPct());
+        }
+        if (h.hostOsRebootRequired() != null) {
+            m.put("hostOsRebootRequired", h.hostOsRebootRequired());
+        }
+        if (h.hostOsPendingSecurityUpdates() != null) {
+            m.put("hostOsPendingSecurityUpdates", h.hostOsPendingSecurityUpdates());
+        }
+        if (h.hostOsPendingTotalUpdates() != null) {
+            m.put("hostOsPendingTotalUpdates", h.hostOsPendingTotalUpdates());
+        }
+        if (h.hostOsPendingDockerUpdates() != null) {
+            m.put("hostOsPendingDockerUpdates", h.hostOsPendingDockerUpdates());
+        }
+        if (h.hostOsLastPatchedAt() != null && !h.hostOsLastPatchedAt().isBlank()) {
+            m.put("hostOsLastPatchedAt", h.hostOsLastPatchedAt());
+        }
+        if (h.hostOsAptCacheAgeDays() != null) {
+            m.put("hostOsAptCacheAgeDays", h.hostOsAptCacheAgeDays());
+        }
+        if (h.hostOsLtsEolDate() != null && !h.hostOsLtsEolDate().isBlank()) {
+            m.put("hostOsLtsEolDate", h.hostOsLtsEolDate());
+        }
+        if (h.hostOsDockerHeld() != null) {
+            m.put("hostOsDockerHeld", h.hostOsDockerHeld());
+        }
+        if (h.hostOsTpm2LuksActive() != null) {
+            m.put("hostOsTpm2LuksActive", h.hostOsTpm2LuksActive());
+        }
         return m;
     }
 

@@ -97,8 +97,89 @@ public final class HostHealthStatusInspector {
             Long wslVhdxSlackBytes,
             Boolean wslGuestRebootRequired,
             Integer wslGuestPendingSecurityUpdates,
-            String wslGuestLastPatchedAt
+            String wslGuestLastPatchedAt,
+            Long hostBootFreeBytes,
+            Double hostBootUsedPct,
+            Boolean hostOsRebootRequired,
+            Integer hostOsPendingSecurityUpdates,
+            Integer hostOsPendingTotalUpdates,
+            Integer hostOsPendingDockerUpdates,
+            String hostOsLastPatchedAt,
+            Integer hostOsAptCacheAgeDays,
+            String hostOsLtsEolDate,
+            Boolean hostOsDockerHeld,
+            Boolean hostOsTpm2LuksActive
     ) {
+        /** Backward-compatible 48-argument constructor (sets v4.5.17 Linux OS patch & /boot fields to null). */
+        public HostHealthStatus(
+                boolean configured,
+                boolean available,
+                boolean stale,
+                long staleThresholdSeconds,
+                Long ageSeconds,
+                String updatedAt,
+                String checkedAt,
+                String osFamily,
+                String ssdModel,
+                Double nvmeWearPctUsed,
+                Double nvmeAvailableSparePct,
+                Long nvmeMediaErrors,
+                Long nvmeUnsafeShutdowns,
+                Double nvmeTempCMax,
+                Double nvmeProjectedEnduranceYrs,
+                Double usbBackupWearPctUsed,
+                Double hoursSinceVerifiedBackup,
+                Boolean backupEnabled,
+                Double diskUsedPct,
+                Long diskUsedBytes,
+                Long diskTotalBytes,
+                Double cpuTempCMax,
+                Long cpuThermalThrottleCount,
+                Integer nicLinkSpeedMbps,
+                Long nicRxTxErrors,
+                Long nicRxDropped,
+                Long nicCarrierChanges,
+                Double ntpOffsetMs,
+                Boolean ntpSynced,
+                String message,
+                Double inodeUsedPct,
+                Long inodeUsedCount,
+                Long inodeTotalCount,
+                Long maxFlatDirEntries,
+                String backupLastVerifiedAt,
+                Boolean backupVerifyPassed,
+                String backupVerifyMessage,
+                String containerRuntime,
+                Long wslVhdxBytes,
+                Boolean wslVhdxSparse,
+                Long dockerBackendRssBytes,
+                Long vmmemWslBytes,
+                Boolean hostWatchdogActive,
+                Long wslVhdxExt4UsedBytes,
+                Long wslVhdxSlackBytes,
+                Boolean wslGuestRebootRequired,
+                Integer wslGuestPendingSecurityUpdates,
+                String wslGuestLastPatchedAt
+        ) {
+            this(
+                    configured, available, stale, staleThresholdSeconds, ageSeconds,
+                    updatedAt, checkedAt, osFamily, ssdModel,
+                    nvmeWearPctUsed, nvmeAvailableSparePct, nvmeMediaErrors,
+                    nvmeUnsafeShutdowns, nvmeTempCMax, nvmeProjectedEnduranceYrs,
+                    usbBackupWearPctUsed, hoursSinceVerifiedBackup, backupEnabled,
+                    diskUsedPct, diskUsedBytes, diskTotalBytes,
+                    cpuTempCMax, cpuThermalThrottleCount,
+                    nicLinkSpeedMbps, nicRxTxErrors, nicRxDropped, nicCarrierChanges,
+                    ntpOffsetMs, ntpSynced, message,
+                    inodeUsedPct, inodeUsedCount, inodeTotalCount, maxFlatDirEntries,
+                    backupLastVerifiedAt, backupVerifyPassed, backupVerifyMessage,
+                    containerRuntime, wslVhdxBytes, wslVhdxSparse,
+                    dockerBackendRssBytes, vmmemWslBytes, hostWatchdogActive,
+                    wslVhdxExt4UsedBytes, wslVhdxSlackBytes,
+                    wslGuestRebootRequired, wslGuestPendingSecurityUpdates, wslGuestLastPatchedAt,
+                    null, null, null, null, null, null, null, null, null, null, null
+            );
+        }
         /** Backward-compatible 45-argument constructor (sets v4.4.5 WSL guest maintenance fields to null). */
         public HostHealthStatus(
                 boolean configured,
@@ -427,6 +508,39 @@ public final class HostHealthStatusInspector {
             if (wslGuestLastPatchedAt != null && !wslGuestLastPatchedAt.isBlank()) {
                 map.put("wslGuestLastPatchedAt", wslGuestLastPatchedAt);
             }
+            if (hostBootFreeBytes != null) {
+                map.put("hostBootFreeBytes", hostBootFreeBytes);
+            }
+            if (hostBootUsedPct != null) {
+                map.put("hostBootUsedPct", hostBootUsedPct);
+            }
+            if (hostOsRebootRequired != null) {
+                map.put("hostOsRebootRequired", hostOsRebootRequired);
+            }
+            if (hostOsPendingSecurityUpdates != null) {
+                map.put("hostOsPendingSecurityUpdates", hostOsPendingSecurityUpdates);
+            }
+            if (hostOsPendingTotalUpdates != null) {
+                map.put("hostOsPendingTotalUpdates", hostOsPendingTotalUpdates);
+            }
+            if (hostOsPendingDockerUpdates != null) {
+                map.put("hostOsPendingDockerUpdates", hostOsPendingDockerUpdates);
+            }
+            if (hostOsLastPatchedAt != null && !hostOsLastPatchedAt.isBlank()) {
+                map.put("hostOsLastPatchedAt", hostOsLastPatchedAt);
+            }
+            if (hostOsAptCacheAgeDays != null) {
+                map.put("hostOsAptCacheAgeDays", hostOsAptCacheAgeDays);
+            }
+            if (hostOsLtsEolDate != null && !hostOsLtsEolDate.isBlank()) {
+                map.put("hostOsLtsEolDate", hostOsLtsEolDate);
+            }
+            if (hostOsDockerHeld != null) {
+                map.put("hostOsDockerHeld", hostOsDockerHeld);
+            }
+            if (hostOsTpm2LuksActive != null) {
+                map.put("hostOsTpm2LuksActive", hostOsTpm2LuksActive);
+            }
             return map;
         }
     }
@@ -598,6 +712,21 @@ public final class HostHealthStatusInspector {
                 ? rawGuestPendingSec
                 : null;
         String wslGuestLastPatchedAt = getStringOrNull(root, "wslGuestLastPatchedAt");
+        Long hostBootFreeBytes = getLongOrNull(root, "hostBootFreeBytes");
+        Double hostBootUsedPct = getDoubleOrNull(root, "hostBootUsedPct");
+        Boolean hostOsRebootRequired = getBooleanOrNull(root, "hostOsRebootRequired");
+        Integer rawHostSec = getIntOrNull(root, "hostOsPendingSecurityUpdates");
+        Integer hostOsPendingSecurityUpdates = (rawHostSec != null && rawHostSec >= 0) ? rawHostSec : null;
+        Integer rawHostTotal = getIntOrNull(root, "hostOsPendingTotalUpdates");
+        Integer hostOsPendingTotalUpdates = (rawHostTotal != null && rawHostTotal >= 0) ? rawHostTotal : null;
+        Integer rawHostDocker = getIntOrNull(root, "hostOsPendingDockerUpdates");
+        Integer hostOsPendingDockerUpdates = (rawHostDocker != null && rawHostDocker >= 0) ? rawHostDocker : null;
+        String hostOsLastPatchedAt = getStringOrNull(root, "hostOsLastPatchedAt");
+        Integer rawCacheAge = getIntOrNull(root, "hostOsAptCacheAgeDays");
+        Integer hostOsAptCacheAgeDays = (rawCacheAge != null && rawCacheAge >= 0) ? rawCacheAge : null;
+        String hostOsLtsEolDate = getStringOrNull(root, "hostOsLtsEolDate");
+        Boolean hostOsDockerHeld = getBooleanOrNull(root, "hostOsDockerHeld");
+        Boolean hostOsTpm2LuksActive = getBooleanOrNull(root, "hostOsTpm2LuksActive");
 
         return new HostHealthStatus(
                 true,
@@ -647,7 +776,18 @@ public final class HostHealthStatusInspector {
                 wslVhdxSlackBytes,
                 wslGuestRebootRequired,
                 wslGuestPendingSecurityUpdates,
-                wslGuestLastPatchedAt
+                wslGuestLastPatchedAt,
+                hostBootFreeBytes,
+                hostBootUsedPct,
+                hostOsRebootRequired,
+                hostOsPendingSecurityUpdates,
+                hostOsPendingTotalUpdates,
+                hostOsPendingDockerUpdates,
+                hostOsLastPatchedAt,
+                hostOsAptCacheAgeDays,
+                hostOsLtsEolDate,
+                hostOsDockerHeld,
+                hostOsTpm2LuksActive
         );
     }
 

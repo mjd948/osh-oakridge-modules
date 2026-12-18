@@ -416,6 +416,17 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         String wslGuestLastPatchedAt = snap != null ? snap.wslGuestLastPatchedAt() : null;
         Long wslGuestPatchAgeDays = computeIsoAgeDaysOrNull(wslGuestLastPatchedAt, ctx.evaluatedAtEpochSec());
         boolean isWslNativeHost = isWindowsWslNativeRuntime(containerRuntime);
+        boolean isLinuxDockerdHost = isLinuxDockerdRuntime(containerRuntime);
+        Long hostBootFreeBytes = snap != null ? snap.hostBootFreeBytes() : null;
+        Double hostBootUsedPct = snap != null ? snap.hostBootUsedPct() : null;
+        Boolean hostOsRebootRequired = snap != null ? snap.hostOsRebootRequired() : null;
+        Integer hostOsPendingSecurityUpdates = snap != null ? snap.hostOsPendingSecurityUpdates() : null;
+        Integer hostOsPendingDockerUpdates = snap != null ? snap.hostOsPendingDockerUpdates() : null;
+        String hostOsLastPatchedAt = snap != null ? snap.hostOsLastPatchedAt() : null;
+        Integer hostOsAptCacheAgeDays = snap != null ? snap.hostOsAptCacheAgeDays() : null;
+        String hostOsLtsEolDate = snap != null ? snap.hostOsLtsEolDate() : null;
+        Long hostOsPatchAgeDays = computeIsoAgeDaysOrNull(hostOsLastPatchedAt, ctx.evaluatedAtEpochSec());
+        Long hostOsLtsEolDaysRemaining = computeIsoDateDaysRemainingOrNull(hostOsLtsEolDate, ctx.evaluatedAtEpochSec());
 
         int throttleHours24h = 0;
         for (HostHourRollup r : hostRollups) {
@@ -461,9 +472,26 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
                 && wslGuestPatchAgeDays >= WSL_GUEST_PATCH_STALE_DAYS;
         boolean wslGuestMaintenanceDue = wslGuestRebootDue || wslGuestUpdatesDue || wslGuestPatchStale;
 
+        final long HOST_BOOT_WARN_FREE_BYTES = 350L * 1024L * 1024L;
+        final long HOST_BOOT_CRITICAL_FREE_BYTES = 150L * 1024L * 1024L;
+        final long LINUX_OS_PATCH_STALE_DAYS = 90L;
+        final long LINUX_LTS_EOL_WARN_DAYS = 180L;
+        boolean hostBootPressure = (hostBootFreeBytes != null && hostBootFreeBytes < HOST_BOOT_WARN_FREE_BYTES)
+                || (hostBootUsedPct != null && Double.isFinite(hostBootUsedPct) && hostBootUsedPct >= 85.0);
+        boolean hostBootCritical = (hostBootFreeBytes != null && hostBootFreeBytes < HOST_BOOT_CRITICAL_FREE_BYTES)
+                || (hostBootUsedPct != null && Double.isFinite(hostBootUsedPct) && hostBootUsedPct >= 92.0);
+        boolean hostOsRebootDue = Boolean.TRUE.equals(hostOsRebootRequired);
+        boolean hostOsUpdatesDue = hostOsPendingSecurityUpdates != null && hostOsPendingSecurityUpdates > 0;
+        boolean hostOsPatchStale = isLinuxDockerdHost
+                && ((hostOsPatchAgeDays != null && hostOsPatchAgeDays >= LINUX_OS_PATCH_STALE_DAYS)
+                    || (hostOsAptCacheAgeDays != null && hostOsAptCacheAgeDays >= LINUX_OS_PATCH_STALE_DAYS));
+        boolean hostOsLtsEolWarn = hostOsLtsEolDaysRemaining != null && hostOsLtsEolDaysRemaining <= LINUX_LTS_EOL_WARN_DAYS;
+        boolean hostOsLtsEolExpired = hostOsLtsEolDaysRemaining != null && hostOsLtsEolDaysRemaining <= 0L;
+        boolean hostOsMaintenanceDue = hostOsRebootDue || hostOsUpdatesDue || hostOsPatchStale || hostOsLtsEolWarn;
+
         if (smartWear || thermalThrottle || diskBurn || staleBackup || tlsExpiry
                 || inodePressure || backupVerifyFailed || wslVhdxIssue || dockerBackendMemoryRunaway
-                || wslGuestMaintenanceDue) {
+                || wslGuestMaintenanceDue || hostBootPressure || hostOsMaintenanceDue) {
             List<String> parts = new ArrayList<>();
             boolean critical = false;
             if (smartWear) {
@@ -553,6 +581,40 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
                 }
                 parts.add("WSL guest maintenance due (" + String.join(", ", guestReasons) + ")");
             }
+            if (hostBootPressure) {
+                if (hostBootCritical) {
+                    critical = true;
+                }
+                long freeMib = hostBootFreeBytes != null ? (hostBootFreeBytes / (1024L * 1024L)) : 0L;
+                parts.add(String.format(Locale.US, "/boot partition free space is low (%d MiB free, %s%% used)",
+                        freeMib,
+                        hostBootUsedPct != null ? SubsystemHealthModels.round1(hostBootUsedPct) : "n/a"));
+            }
+            if (hostOsMaintenanceDue) {
+                if (hostOsLtsEolExpired) {
+                    critical = true;
+                }
+                List<String> osReasons = new ArrayList<>();
+                if (hostOsRebootDue) {
+                    osReasons.add("planned Ubuntu reboot required");
+                }
+                if (hostOsUpdatesDue) {
+                    osReasons.add(hostOsPendingSecurityUpdates + " pending Ubuntu security update(s)");
+                }
+                if (hostOsPatchStale) {
+                    if (hostOsPatchAgeDays != null && hostOsPatchAgeDays >= LINUX_OS_PATCH_STALE_DAYS) {
+                        osReasons.add("last patched " + hostOsPatchAgeDays + " days ago");
+                    } else if (hostOsAptCacheAgeDays != null) {
+                        osReasons.add("APT cache " + hostOsAptCacheAgeDays + " days old");
+                    }
+                }
+                if (hostOsLtsEolWarn) {
+                    osReasons.add(hostOsLtsEolExpired
+                            ? "Ubuntu LTS standard support ended (" + hostOsLtsEolDate + ")"
+                            : "Ubuntu LTS support ends in " + hostOsLtsEolDaysRemaining + " days (" + hostOsLtsEolDate + ")");
+                }
+                parts.add("Ubuntu host OS maintenance due (" + String.join(", ", osReasons) + ")");
+            }
             String observed = "Host storage/thermal/maintenance warning: " + String.join("; ", parts) + ".";
             Map<String, Object> metrics = new LinkedHashMap<>();
             metrics.put("nvmeIssue", smartWear);
@@ -596,6 +658,18 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
             if (wslGuestPendingSecurityUpdates != null) metrics.put("wslGuestPendingSecurityUpdates", wslGuestPendingSecurityUpdates);
             if (wslGuestLastPatchedAt != null) metrics.put("wslGuestLastPatchedAt", wslGuestLastPatchedAt);
             if (wslGuestPatchAgeDays != null) metrics.put("wslGuestPatchAgeDays", wslGuestPatchAgeDays);
+            metrics.put("hostBootPressure", hostBootPressure);
+            if (hostBootFreeBytes != null) metrics.put("hostBootFreeBytes", hostBootFreeBytes);
+            if (hostBootUsedPct != null) metrics.put("hostBootUsedPct", SubsystemHealthModels.round1(hostBootUsedPct));
+            metrics.put("hostOsMaintenanceDue", hostOsMaintenanceDue);
+            if (hostOsRebootRequired != null) metrics.put("hostOsRebootRequired", hostOsRebootRequired);
+            if (hostOsPendingSecurityUpdates != null) metrics.put("hostOsPendingSecurityUpdates", hostOsPendingSecurityUpdates);
+            if (hostOsPendingDockerUpdates != null) metrics.put("hostOsPendingDockerUpdates", hostOsPendingDockerUpdates);
+            if (hostOsLastPatchedAt != null) metrics.put("hostOsLastPatchedAt", hostOsLastPatchedAt);
+            if (hostOsPatchAgeDays != null) metrics.put("hostOsPatchAgeDays", hostOsPatchAgeDays);
+            if (hostOsAptCacheAgeDays != null) metrics.put("hostOsAptCacheAgeDays", hostOsAptCacheAgeDays);
+            if (hostOsLtsEolDate != null) metrics.put("hostOsLtsEolDate", hostOsLtsEolDate);
+            if (hostOsLtsEolDaysRemaining != null) metrics.put("hostOsLtsEolDaysRemaining", hostOsLtsEolDaysRemaining);
             metrics.put("detail", observed);
 
             double currentRateMetric = computeActiveRateMetric(
@@ -639,6 +713,28 @@ public final class HostStorageThermalRule implements SubsystemAssessmentRule {
         }
         String norm = containerRuntime.trim().toLowerCase(Locale.ROOT);
         return "windows-wsl-native".equals(norm) || "wsl-native".equals(norm) || "oscar-linux".equals(norm);
+    }
+
+    private static boolean isLinuxDockerdRuntime(String containerRuntime) {
+        if (containerRuntime == null || containerRuntime.isBlank()) {
+            return false;
+        }
+        String norm = containerRuntime.trim().toLowerCase(Locale.ROOT);
+        return "linux-dockerd".equals(norm) || "linux".equals(norm);
+    }
+
+    private static Long computeIsoDateDaysRemainingOrNull(String isoDate, long evaluatedAtEpochSec) {
+        if (isoDate == null || isoDate.isBlank() || evaluatedAtEpochSec <= 0L) {
+            return null;
+        }
+        try {
+            long eolSec = java.time.LocalDate.parse(isoDate.trim())
+                    .atStartOfDay(java.time.ZoneOffset.UTC)
+                    .toEpochSecond();
+            return (eolSec - evaluatedAtEpochSec) / 86_400L;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static Long computeIsoAgeDaysOrNull(String isoTimestamp, long evaluatedAtEpochSec) {

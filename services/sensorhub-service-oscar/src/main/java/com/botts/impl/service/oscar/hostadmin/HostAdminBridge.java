@@ -89,6 +89,9 @@ public final class HostAdminBridge {
     public static final int MAX_SAN_ENTRIES = 16;
 
     public static final String ACTION_WSL_VHDX_COMPACT = "wsl-vhdx-compact";
+    public static final String ACTION_OS_PATCH_CHECK = "os-patch-check";
+    public static final String ACTION_OS_PATCH_APPLY = "os-patch-apply";
+    public static final String ACTION_OS_PATCH_EXPORT_MANIFEST = "os-patch-export-manifest";
     public static final int MAX_WAIT_FOR_IDLE_SECONDS = 3600;
 
     public static final List<String> SUPPORTED_ACTIONS = List.of(
@@ -111,10 +114,18 @@ public final class HostAdminBridge {
             "rpm-proxy-status",
             "rpm-proxy-restart",
             "rpm-proxy-stop",
-            ACTION_WSL_VHDX_COMPACT
+            ACTION_WSL_VHDX_COMPACT,
+            ACTION_OS_PATCH_CHECK,
+            ACTION_OS_PATCH_APPLY,
+            ACTION_OS_PATCH_EXPORT_MANIFEST
     );
 
     public static final Set<String> WINDOWS_ONLY_ACTIONS = Set.of(ACTION_WSL_VHDX_COMPACT);
+    public static final Set<String> LINUX_ONLY_ACTIONS = Set.of(
+            ACTION_OS_PATCH_CHECK,
+            ACTION_OS_PATCH_APPLY,
+            ACTION_OS_PATCH_EXPORT_MANIFEST
+    );
 
     private static final Set<String> SUPPORTED_ACTION_SET = Set.copyOf(SUPPORTED_ACTIONS);
 
@@ -322,9 +333,13 @@ public final class HostAdminBridge {
         addNullableString(out, "activeAction", activeAction);
 
         boolean isWindowsHost = hostOs != null && "windows".equalsIgnoreCase(hostOs.trim());
+        boolean isLinuxHost = hostOs != null && "linux".equalsIgnoreCase(hostOs.trim());
         JsonArray supported = new JsonArray();
         for (String act : SUPPORTED_ACTIONS) {
             if (WINDOWS_ONLY_ACTIONS.contains(act) && !isWindowsHost) {
+                continue;
+            }
+            if (LINUX_ONLY_ACTIONS.contains(act) && !isLinuxHost) {
                 continue;
             }
             supported.add(act);
@@ -379,6 +394,13 @@ public final class HostAdminBridge {
             if (hostOs != null && !hostOs.isBlank() && !"windows".equalsIgnoreCase(hostOs.trim())) {
                 throw new IllegalArgumentException(
                         "Action '" + validated.action() + "' is only supported on Windows WSL 2 hosts.");
+            }
+        }
+        if (LINUX_ONLY_ACTIONS.contains(validated.action())) {
+            String hostOs = optNullableString(currentStatus, "hostOs");
+            if (hostOs != null && !hostOs.isBlank() && !"linux".equalsIgnoreCase(hostOs.trim())) {
+                throw new IllegalArgumentException(
+                        "Action '" + validated.action() + "' is only supported on Ubuntu/Linux hosts.");
             }
         }
         if (currentStatus != null && optBoolean(currentStatus, "busy", false)) {
@@ -605,6 +627,12 @@ public final class HostAdminBridge {
             case "discover-devices" -> validateDiscoverDevices(params);
             case "remote-access-enroll" -> validateRemoteAccessEnroll(params);
             case ACTION_WSL_VHDX_COMPACT -> validateWslVhdxCompact(params);
+            case ACTION_OS_PATCH_CHECK -> validateOsPatchCheck(params);
+            case ACTION_OS_PATCH_APPLY -> validateOsPatchApply(params);
+            case ACTION_OS_PATCH_EXPORT_MANIFEST -> {
+                assertAllowedKeys(params, Set.of());
+                yield new ValidatedAction(ACTION_OS_PATCH_EXPORT_MANIFEST, Collections.emptyMap(), null);
+            }
             default -> throw new IllegalArgumentException(
                     "Unsupported host administration action: '" + sanitizeForError(action) + "'.");
         };
@@ -631,6 +659,67 @@ public final class HostAdminBridge {
         canonical.put("confirm", "COMPACT");
         canonical.put("waitForIdleSeconds", waitForIdleSeconds);
         return new ValidatedAction(ACTION_WSL_VHDX_COMPACT, canonical, null);
+    }
+
+    private static ValidatedAction validateOsPatchCheck(JsonObject params) {
+        assertAllowedKeys(params, Set.of("refreshApt"));
+        boolean refreshApt = true;
+        if (params.has("refreshApt") && !params.get("refreshApt").isJsonNull()) {
+            refreshApt = requireExactBoolean(params, "refreshApt", "refreshApt must be a boolean.");
+        }
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("refreshApt", refreshApt);
+        return new ValidatedAction(ACTION_OS_PATCH_CHECK, canonical, null);
+    }
+
+    private static ValidatedAction validateOsPatchApply(JsonObject params) {
+        assertAllowedKeys(params, Set.of(
+                "confirm",
+                "includeDocker",
+                "includeDockerMajor",
+                "rebootIfRequired",
+                "ackTpm2RecoveryKey",
+                "waitForIdleSeconds"
+        ));
+        String confirm = requireExactString(
+                params, "confirm", "confirm must equal 'PATCH' to authorize planned Ubuntu OS patching.");
+        if (!"PATCH".equals(confirm)) {
+            throw new IllegalArgumentException(
+                    "confirm must equal 'PATCH' to authorize planned Ubuntu OS patching.");
+        }
+        boolean includeDocker = true;
+        if (params.has("includeDocker") && !params.get("includeDocker").isJsonNull()) {
+            includeDocker = requireExactBoolean(params, "includeDocker", "includeDocker must be a boolean.");
+        }
+        boolean includeDockerMajor = false;
+        if (params.has("includeDockerMajor") && !params.get("includeDockerMajor").isJsonNull()) {
+            includeDockerMajor = requireExactBoolean(params, "includeDockerMajor", "includeDockerMajor must be a boolean.");
+        }
+        boolean rebootIfRequired = false;
+        if (params.has("rebootIfRequired") && !params.get("rebootIfRequired").isJsonNull()) {
+            rebootIfRequired = requireExactBoolean(params, "rebootIfRequired", "rebootIfRequired must be a boolean.");
+        }
+        boolean ackTpm2RecoveryKey = false;
+        if (params.has("ackTpm2RecoveryKey") && !params.get("ackTpm2RecoveryKey").isJsonNull()) {
+            ackTpm2RecoveryKey = requireExactBoolean(params, "ackTpm2RecoveryKey", "ackTpm2RecoveryKey must be a boolean.");
+        }
+        int waitForIdleSeconds = 600;
+        if (params.has("waitForIdleSeconds") && !params.get("waitForIdleSeconds").isJsonNull()) {
+            waitForIdleSeconds = requireExactInt(
+                    params,
+                    "waitForIdleSeconds",
+                    0,
+                    MAX_WAIT_FOR_IDLE_SECONDS,
+                    "waitForIdleSeconds must be an integer between 0 and " + MAX_WAIT_FOR_IDLE_SECONDS + ".");
+        }
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("confirm", "PATCH");
+        canonical.put("includeDocker", includeDocker);
+        canonical.put("includeDockerMajor", includeDockerMajor);
+        canonical.put("rebootIfRequired", rebootIfRequired);
+        canonical.put("ackTpm2RecoveryKey", ackTpm2RecoveryKey);
+        canonical.put("waitForIdleSeconds", waitForIdleSeconds);
+        return new ValidatedAction(ACTION_OS_PATCH_APPLY, canonical, null);
     }
 
     private static ValidatedAction validateUpsConfigure(JsonObject params) {
