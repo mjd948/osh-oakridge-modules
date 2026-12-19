@@ -1,4 +1,4 @@
-# OSCAR 4.5.17 (Gelato) administrator and operator manual
+# OSCAR 4.5.18 (Gelato) administrator and operator manual
 
 This manual covers the complete first-use and operations workflow including certificate trust, sign-in, site-diagram georeferencing, lane import/manual creation, alarm adjudication and evidence, event review, national statistics, reports, and node federation.
 
@@ -39,7 +39,7 @@ The screenshots show the English interface. OSCAR supplies localized versions of
 
 You need:
 
-- an installed and running OSCAR 4.5.17 deployment;
+- an installed and running OSCAR 4.5.18 deployment;
 - the OSCAR URL, normally `https://oscar.local/` unless deployment selected another hostname;
 - an administrator account for `/admin/`;
 - the approved site image and the latitude/longitude of its lower-left and upper-right corners;
@@ -72,7 +72,7 @@ For new production sites, **Ubuntu Server Bare-Metal Autoinstall USB** (Ubuntu S
 | **Daily File & Record Codes (`GB`, `GS`, `GA`, `NS`, `GX`, `SG1`–`SG3`, `SN1`–`SN2`)** | The per-lane daily CSV log of raw RPM messages recorded synchronously in OSCAR's crash-recoverable daily journal (streaming live without duplicating rows into PostgreSQL or Parquet) and served seamlessly across both today's active journal and completed-day CSVs. Key codes: `GB`/`NB` = gamma/neutron background, `GS` = occupancy start, `GC`/`NC` = gamma/neutron count profile, `GA`/`NA`/`NS` = gamma/neutron alarm, `GX` = occupancy end, `TT`/`TC` = tamper fault/clear, and `SG1`–`SG3`/`SN1`–`SN2` = daily gamma/neutron hardware setup parameters (applied automatically to the Rapiscan driver). |
 | **Event UUID** | Globally unique identifier (`UUID`) assigned to each occupancy event so operators can search, export QR summaries, and trace the exact event across reports and federated nodes. |
 | **Operational View** | A named filter selectable from the top-bar **Scoped View** dropdown (or via `?view=<key>` / `/view/<key>` URLs) that scopes a workstation's Dashboard, Events, Status of Health, Map, and Report Generator to a specific group of lanes while honoring each user's assigned view permissions. |
-| **Parquet Cold Tier (`PARQUET_PRIMARY`)** | OSCAR 4.5.17's sole storage mode on PostgreSQL and PostGIS. PostgreSQL holds a 30-minute active staging window before background archival automatically exports completed partitions into compressed Apache Parquet archives—separating write-once high-rate telemetry from compacted, searchable event archives—while daily files stream live to the journal without triple-storage. |
+| **Parquet Cold Tier (`PARQUET_PRIMARY`)** | OSCAR 4.5.18's sole storage mode on PostgreSQL and PostGIS. PostgreSQL holds a 30-minute active staging window before background archival automatically exports completed partitions into compressed Apache Parquet archives—separating write-once high-rate telemetry from compacted, searchable event archives—while daily files stream live to the journal without triple-storage. |
 | **Retained 5-Frame Media** | For every alarm occupancy, OSCAR extracts 5 evenly spaced JPEG snapshots (`frame-01.jpg` to `frame-05.jpg`). When both the original video clip and snapshots are available on Event Details, operators toggle between **Video** (default) and **Pictures** without scrolling; once the clip ages out, OSCAR automatically shows **Pictures**. After 30 days, secondary frames (`01`, `02`, `04`, `05`) are pruned while the midpoint keyframe (`frame-03.jpg`) is preserved. |
 | **Container & License Plate OCR (`Vehicle OCR`)** | Optional per-lane background OCR (disabled by default) that asynchronously reads ISO 6346 shipping container codes (with check-digit verification) and license plates as server CPU and memory allow. It saves date-organized JPEG evidence crops alongside `frame-03.jpg` (365-day default retention) and auto-fills **Vehicle ID** for verified containers or high-confidence (`>= 85%`) plates; when **Alarms Only** is cleared, non-alarm clips are scanned and discarded immediately. |
 | **Cargo NII (`WCO UFF 2.0` & `3.0.0`)** | Optional integration (disabled by default) for commercial cargo X-ray inspection archives (`.uff`). Operators can upload local `.uff` files in **Secondary Inspection** at any time, or administrators can connect a read-only network share for asynchronous newest-first sharded indexing, 16-bit radiograph viewing, and exact or 1-character fuzzy container/plate correlation. |
@@ -903,7 +903,7 @@ Use **Back** (or **Back to Filtered Events** / **All Events** when opened from a
 Available data depends on detector type, camera health, retention, event age, user permissions, and WebID connectivity. A missing panel is not proof that the event had no data; verify the lane, stream, camera, and retention status.
 
 <details class="oscar-video-guide">
-  <summary>Video guide (#13, 19.4s): Review Retained 5-Frame Media, Daily File Output &amp; Adjudicate</summary>
+  <summary>Video guide (#13, 40.5s): Review Retained 5-Frame Media, Daily File Output &amp; Adjudicate</summary>
 
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/13-event-details-adjudication-and-daily-file.mp4" type="video/mp4">
@@ -1084,7 +1084,7 @@ For full rule formulas, false-positive suppression guards, tunable `[min, max]` 
 ![Host, Power & Rules tab displaying read-only Host Hardware & Storage Health telemetry with live Windows 11 WSL 2 VHDX active ext4 and reclaimable slack breakdown, the Windows Maintenance Guidance banner, HTTPS Gateway Certificate status, and the Zero-SSH Host Administration Console](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/64-predictive-subsystem-health-infrastructure.png)
 
 <details class="oscar-video-guide">
-  <summary>Video guide (#37, 71s): Triage Predictive Subsystem Health, Post-Maintenance Verification &amp; Fleet Matrix</summary>
+  <summary>Video guide (#37, 70s): Triage Predictive Subsystem Health, Post-Maintenance Verification &amp; Fleet Matrix</summary>
 
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/37-predictive-subsystem-health.mp4" type="video/mp4">
@@ -1368,9 +1368,9 @@ Duplicate names and duplicate address/port pairs are rejected. **Edit** changes 
 
 ## 12. Data retention and storage behavior
 
-OSCAR 4.5.17 (Gelato) uses a tiered PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2 storage architecture designed for 10-year, 50-lane operation:
+OSCAR 4.5.18 (Gelato) uses a tiered PostgreSQL 19.0 + PostGIS 3.7.0 and Apache Parquet V2 storage architecture designed for 10-year, 50-lane operation:
 
-- **Tiered PostgreSQL &amp; Parquet storage (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` is OSCAR 4.5.17's sole storage mode (the ephemeral Training Sandbox also runs in `PARQUET_PRIMARY` with cold archival disabled). Operational, evidentiary, and mobile detector outputs land in 30-minute PostgreSQL staging windows and are archived automatically into compressed Apache Parquet V2 files five minutes after each window closes—separating write-once high-rate telemetry from compacted, searchable event archives (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). After exact row and integrity verification, completed staging partitions drop automatically so PostgreSQL stays small. Adjudications and re-adjudications of archived events apply cleanly without rewriting historical Parquet files, and every deletion checks archive ownership, integrity, and active legal holds fail-closed.
+- **Tiered PostgreSQL &amp; Parquet storage (`PARQUET_PRIMARY`):** `PARQUET_PRIMARY` is OSCAR 4.5.18's sole storage mode (the ephemeral Training Sandbox also runs in `PARQUET_PRIMARY` with cold archival disabled). Operational, evidentiary, and mobile detector outputs land in 30-minute PostgreSQL staging windows and are archived automatically into compressed Apache Parquet V2 files five minutes after each window closes—separating write-once high-rate telemetry from compacted, searchable event archives (`RAW_EVENTS` -> `DAILY_EVENTS` -> `MONTHLY_EVENTS`). After exact row and integrity verification, completed staging partitions drop automatically so PostgreSQL stays small. Adjudications and re-adjudications of archived events apply cleanly without rewriting historical Parquet files, and every deletion checks archive ownership, integrity, and active legal holds fail-closed.
 - **Direct daily-file journal:** Every RPM driver writes raw portal messages synchronously to a crash-recoverable binary journal and publishes each completed calendar day as an immutable CSV plus SHA-256 manifest. Daily files stream live to the journal without triple-storage in PostgreSQL or Parquet, and **Event Details** and **Lane View** serve both today's active journal and completed-day CSVs seamlessly (including midnight-straddling windows). Sealed journal segments are retained for 30 days after verified publication, with an optional backup-confirmation gate (`requireBackupBeforeSealedJournalDeletion`). Database retention must never substitute for this journal.
 - **Retained alarm video &amp; 5-frame media:** Each occupancy recording is bound to its exact lane, camera, timestamp, and recording generation; failed, non-alarm, or partial recordings are removed cleanly rather than attached to another event. Eligible alarm clips convert asynchronously into five verified JPEGs (see Sections 4.3 and 4.4 for timing and pressure defaults), retain the source MP4 for a 24-hour rollback grace period, and prune secondary frames after 30 days while keeping the center keyframe (`frame-03.jpg`). Storage-pressure cleanup removes only complete eligible media sets and never deletes daily files, reports, adjudications, legal holds, or Parquet archives.
 - **Predictive Subsystem Health, Operator &amp; Operational Rollups (`<stateDir>/subsystem-health/`):** Bounded `O(1)` hourly rollups, cached closed-month operational analytics summaries (`operational-analytics-cache.v1.json.gz`), compact monthly operator assessment rollups, service annotations, and indicator acknowledgement state persist as atomic JSON files and compressed monthly NDJSON shards (`YYYY-MM.ndjson.gz`), adding zero growing SQL indexes, zero database schema migrations, and zero DuckDB opens on interactive UI or report requests.
@@ -1458,8 +1458,10 @@ Open **USB Backups** (`/usb-backups`, marked by the **USB-trident icon**) to ins
 
 ![Zero-SSH Host Administration Console on Status of Health showing the Connected bridge badge, zero docker.sock inside containers indicator, all six allowlisted host administration sections including the Windows Compact WSL Virtual Disk control, and Recent Host-Admin Tasks](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/69-host-admin-zero-ssh-console.png)
 
+![Ubuntu Host OS & Docker Security Patching inside the Zero-SSH Host Administration Console showing /boot free space, pending security updates, Docker package holds, LTS EOL, Check OS Updates, Export Air-Gapped Manifest, Apply OS Updates, and Redacted Container Logs](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/75-ubuntu-os-docker-security-patching.png)
+
 <details class="oscar-video-guide">
-  <summary>Video guide (#40, 68.5s): Tune Predictive Maintenance Rules Visually &amp; Run Zero-SSH Host Administration</summary>
+  <summary>Video guide (#40, 69s): Tune Predictive Maintenance Rules Visually &amp; Run Zero-SSH Host Administration</summary>
 
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/40-visual-diagnostic-rule-editor-and-host-admin-console.mp4" type="video/mp4">
@@ -1543,7 +1545,7 @@ For portals operating alongside cargo X-ray NII scanners (`UFF 2.0` or `UFF 3.0.
 - [ ] Node ID is unique and stable.
 - [ ] Database ID, Web ID root, statistics interval, and Auto Start match site policy.
 - [ ] Video and pressure-retention settings were reviewed before enabling cleanup.
-- [ ] A fresh OSCAR 4.5.17 database/configuration or an approved in-place 4.x upgrade was used; archive status and integrity verification pass.
+- [ ] A fresh OSCAR 4.5.18 database/configuration or an approved in-place 4.x upgrade was used; archive status and integrity verification pass.
 - [ ] Backup mode is recorded. Disabled mode creates no OSCAR-managed backup; if `single` is enabled, its current snapshot verifies, its external key is escrowed separately, and an isolated restore drill has passed.
 - [ ] A sample lane publishes a journal-backed daily CSV/manifest; retained events show five JPEGs while legacy events still play.
 - [ ] Bucket Storage Service and OSCAR Service Module are started.
@@ -1628,7 +1630,7 @@ Administrators can update OSCAR directly from **OSCAR Viewer -> Users &amp; Acce
 
 </details>
 
-For new production deployments, the **11-Language Guided Installer & Ubuntu 26.04 / 24.04 LTS Bare-Metal Autoinstall USB** is the **preferred and recommended deployment method** (with existing Ubuntu Docker installation via `oscar.sh`, Windows 11 + WSL 2 via `oscar.bat`, and macOS Apple `vz`/Lima VM as supported alternatives). Download just one small archive — **`oscar-4.5.17-autoinstall-usb-creator.zip`** (`~250 KiB`) — on Windows 11, macOS, or Ubuntu Linux and launch **`Install-OSCAR.bat` / `Install-OSCAR.command` / `Install-OSCAR.sh`**:
+For new production deployments, the **11-Language Guided Installer & Ubuntu 26.04 / 24.04 LTS Bare-Metal Autoinstall USB** is the **preferred and recommended deployment method** (with existing Ubuntu Docker installation via `oscar.sh`, Windows 11 + WSL 2 via `oscar.bat`, and macOS Apple `vz`/Lima VM as supported alternatives). Download just one small archive — **`oscar-4.5.18-autoinstall-usb-creator.zip`** (`~250 KiB`) — on Windows 11, macOS, or Ubuntu Linux and launch **`Install-OSCAR.bat` / `Install-OSCAR.command` / `Install-OSCAR.sh`**:
 
 - **One-Download 11-Language Guided Setup (`server`, `desktop`, or `local`):** Choose your language live in the top bar (all 11 OSCAR languages including Arabic and Urdu RTL) and select **Dedicated Server USB** (`server`, default), **Standalone Desktop Workstation USB** (`desktop`, with non-privileged `oscarop` and auto-trusted Firefox TLS), or **Install OSCAR on This Computer** (`local`). On connected machines, the installer automatically downloads and cryptographically verifies (`Ed25519` + `SHA-256`) the official Ubuntu LTS ISO and signed OSCAR archive (or expand *"Use local files instead"* for strictly offline media, or run `-Tui` / `--tui` and scripted CLI). Internal OS and `OSCAR_BACKUP` drives stay hidden and protected.
 - **Zero-Touch First Boot, Headless Appliance Console & Self-Healing Diagnostics:** Pre-stage salted SHA-512 Linux credentials, optional LUKS2 full-disk encryption, `--require-sudo-password`, `--ssh-keys-only`, a PBKDF2-hashed OSCAR web `admin` password (`14+` characters, zero plain text on USB), `lanes.csv`, and `-AutoInitOscar` / `--auto-init-oscar`. Dedicated servers show a live `tty1` **Headless Appliance Console** with provisioning progress, `https://<IP>/`, a scannable QR code, live `[L]` language/keyboard switching (no login required), and PAM-authenticated admin tools; hardware/BIOS errors (such as Intel VMD hiding the SSD) automatically write a redacted zero-secret `oscar-install-failure-<timestamp>.zip` onto USB `OSCAR_MEDIA`.
@@ -1663,7 +1665,7 @@ For new production deployments, the **11-Language Guided Installer & Ubuntu 26.0
 | OSM tiles show 403/blocked | Do not point production traffic directly at volunteer OSM tiles in violation of tile policy. Use the deployment's approved OSM provider/proxy or select Esri while the tile-service configuration is corrected. |
 | CSV rejected | Compare the exact header/order, camera groups of six with sequential indexes, cell count on every row, numeric fields, and plain unquoted empty cells. Remove commas from values. |
 | CSV says success but a lane is missing | Check for an existing loaded lane with the same UniqueID, a name longer than 12 characters, device-child initialization errors, and whether asynchronous loading has finished. |
-| **Sensors** is empty after restart following CSV upload | The upload created in-memory modules, but the complete configuration was not persisted. Upload again if necessary, wait for every lane and child to appear, select the global **Save**, restart OSCAR, and verify **Sensors** again. If an OSCAR 4.5.17 node still loses the lanes, check OSCAR logs and verify that `/var/lib/oscar/config.json` is owner-writable. |
+| **Sensors** is empty after restart following CSV upload | The upload created in-memory modules, but the complete configuration was not persisted. Upload again if necessary, wait for every lane and child to appear, select the global **Save**, restart OSCAR, and verify **Sensors** again. If an OSCAR 4.5.18 node still loses the lanes, check OSCAR logs and verify that `/var/lib/oscar/config.json` is owner-writable. |
 | Scoped operational view is empty or rejects its key | Confirm the lane's **Operational View Keys** contains the exact lowercase key, apply and globally save the configuration, restart the lane if required, and use `?view=<key>` or `/view/<key>`. A blank assignment never matches a scoped view. |
 | RPM does not start | Verify host reachability, exact TCP port, firewall, Aspect range, and device availability. Review the child driver status/error, not only the parent lane. |
 | Camera does not start or live video stays blank (`H.265 / HEVC`) | Verify RTSP reachability and credentials, omit `rtsp://` from host, include a needed port once, and check the stream codec with `ffprobe` (`codec_name=h264`). OSCAR requires **H.264** for zero-transcode 50-lane HLS and universal browser playback (including Linux Snap Firefox): if the camera defaults to **H.265 / HEVC**, switch Primary Stream (and any optional low-bitrate Substream) to **H.264**, 15 fps, 1–2 s closed GOP in the camera's web UI. |
@@ -1696,7 +1698,7 @@ When collecting support data, export a redacted troubleshooting support bundle (
 ![Operator Quick Guide and redacted support bundle export](https://raw.githubusercontent.com/ORNL/osh-oakridge-modules/main/docs/oscar-operator-manual/images/34-viewer-help-support-bundle.png)
 
 <details class="oscar-video-guide">
-  <summary>Video guide (#18, 10.9s): Use Operator Quick Guide (?) &amp; Export Redacted Support Bundle</summary>
+  <summary>Video guide (#18, 45.5s): Use Operator Quick Guide (?) &amp; Export Redacted Support Bundle</summary>
 
   <video controls loading="lazy" width="720" height="405" preload="none" playsinline>
     <source src="/video-guides/videos/18-operator-help-and-support-bundle.mp4" type="video/mp4">
@@ -1735,4 +1737,4 @@ When collecting support data, export a redacted troubleshooting support bundle (
 
 ---
 
-Document baseline: OSCAR 4.5.17 (Gelato) source behavior, reviewed 2026-12-09. If a later release changes fields or workflows, update the English canonical manual and all three translations together.
+Document baseline: OSCAR 4.5.18 (Gelato) source behavior, reviewed 2026-12-09. If a later release changes fields or workflows, update the English canonical manual and all three translations together.
