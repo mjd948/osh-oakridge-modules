@@ -26,6 +26,7 @@ import org.vast.util.Asserts;
 
 import java.io.*;
 import java.util.Collections;
+import java.util.Locale;
 
 import static com.botts.impl.service.oscar.Constants.SITE_MAP_BUCKET;
 
@@ -101,7 +102,118 @@ public class SitemapDiagramHandler implements IFileHandler {
 
     @Override
     public OutputStream handleUpload(String filename) throws DataStoreException {
-        return bucketStore.putObject(SITE_MAP_BUCKET, normalizeFileName(filename), Collections.emptyMap());
+        String safeName = normalizeFileName(filename);
+        if (!isValidFileType(safeName, "")) {
+            throw new DataStoreException("Unsupported site diagram filename (only PNG/JPEG allowed): " + safeName);
+        }
+        return new MagicByteValidatingOutputStream(safeName);
+    }
+
+    /**
+     * Validates that {@code bytes} begins with the exact PNG ({@code 89 50 4E 47 0D 0A 1A 0A})
+     * or JPEG ({@code FF D8 FF}) magic header matching {@code filename}'s extension, rejecting
+     * HTML, SVG, or script polyglots before persistence.
+     */
+    public static boolean hasMatchingImageMagicBytes(String filename, byte[] bytes) {
+        if (bytes == null || bytes.length < 8 || filename == null) {
+            return false;
+        }
+        boolean isPng = (bytes[0] & 0xFF) == 0x89
+                && (bytes[1] & 0xFF) == 0x50
+                && (bytes[2] & 0xFF) == 0x4E
+                && (bytes[3] & 0xFF) == 0x47
+                && (bytes[4] & 0xFF) == 0x0D
+                && (bytes[5] & 0xFF) == 0x0A
+                && (bytes[6] & 0xFF) == 0x1A
+                && (bytes[7] & 0xFF) == 0x0A;
+        boolean isJpeg = (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xD8
+                && (bytes[2] & 0xFF) == 0xFF;
+        String lower = normalizeFileName(filename).toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) {
+            return isPng;
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return isJpeg;
+        }
+        return false;
+    }
+
+    /**
+     * Buffers the initial 8-byte header before opening the destination bucket object so
+     * non-PNG/JPEG or HTML/SVG polyglot uploads never touch disk.
+     */
+    private final class MagicByteValidatingOutputStream extends OutputStream {
+        private final String safeName;
+        private final byte[] header = new byte[8];
+        private int headerLen = 0;
+        private OutputStream delegate;
+        private boolean closed = false;
+
+        MagicByteValidatingOutputStream(String safeName) {
+            this.safeName = safeName;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            write(new byte[] {(byte) b}, 0, 1);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            if (closed) {
+                throw new IOException("Stream closed");
+            }
+            if (len <= 0) {
+                return;
+            }
+            if (delegate != null) {
+                delegate.write(b, off, len);
+                return;
+            }
+            int take = Math.min(len, header.length - headerLen);
+            System.arraycopy(b, off, header, headerLen, take);
+            headerLen += take;
+            if (headerLen == header.length) {
+                openValidatedDelegate();
+                int rem = len - take;
+                if (rem > 0) {
+                    delegate.write(b, off + take, rem);
+                }
+            }
+        }
+
+        private void openValidatedDelegate() throws IOException {
+            if (!hasMatchingImageMagicBytes(safeName, header)) {
+                throw new IOException("Uploaded site diagram content does not match PNG or JPEG magic bytes");
+            }
+            try {
+                delegate = bucketStore.putObject(SITE_MAP_BUCKET, safeName, Collections.emptyMap());
+            } catch (DataStoreException e) {
+                throw new IOException("Unable to open site diagram bucket stream: " + e.getMessage(), e);
+            }
+            delegate.write(header, 0, headerLen);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            if (delegate != null) {
+                delegate.flush();
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (delegate != null) {
+                delegate.close();
+            } else {
+                throw new IOException("Uploaded site diagram is truncated or does not match PNG/JPEG magic bytes");
+            }
+        }
     }
 
     public static String normalizeFileName(String filename) {

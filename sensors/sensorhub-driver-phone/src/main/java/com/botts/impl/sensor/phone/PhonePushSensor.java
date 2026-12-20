@@ -193,14 +193,26 @@ public class PhonePushSensor extends AbstractSensorModule<PhonePushConfig> {
         return parent != null ? parent.getUniqueIdentifier() : null;
     }
 
-    /** May this authenticated user post to this lane? An empty list leaves it to bucket permissions. */
+    /** Returns true when this lane explicitly names at least one local user in {@code allowedUsers}. */
+    public boolean hasAllowedUsers() {
+        List<String> allowed = config != null ? config.allowedUsers : null;
+        return allowed != null && allowed.stream().anyMatch(u -> u != null && !u.isBlank());
+    }
+
+    /**
+     * May this local user post to this lane via HTTP Basic / interactive auth?
+     * Fails closed when {@code allowedUsers} is empty: unpaired lanes must use a lane-bound
+     * {@code oscar_mob_*} device token or list an explicit user ID.
+     */
     public boolean allowsUser(String userId) {
-        List<String> allowed = config.allowedUsers;
+        List<String> allowed = config != null ? config.allowedUsers : null;
         if (allowed == null || allowed.stream().allMatch(u -> u == null || u.isBlank()))
-            return true;
+            return false;
         if (userId == null)
             return false;
         String trimmed = userId.trim();
+        if (trimmed.isEmpty())
+            return false;
         return allowed.stream().anyMatch(u -> u != null && u.trim().equalsIgnoreCase(trimmed));
     }
 

@@ -30,6 +30,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.Principal;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
@@ -60,9 +62,11 @@ import org.sensorhub.impl.security.session.OscarIdentityStore.BulkEnrollmentOutc
 import org.sensorhub.impl.security.session.OscarIdentityStore.BulkRowError;
 import org.sensorhub.impl.security.session.OscarIdentityStore.BulkUserSpec;
 import org.sensorhub.impl.security.session.OscarIdentityStore.CreatedFederationToken;
+import org.sensorhub.impl.security.session.OscarIdentityStore.CreatedMobileToken;
 import org.sensorhub.impl.security.session.OscarIdentityStore.CreatedOrResetUserResult;
 import org.sensorhub.impl.security.session.OscarIdentityStore.EnrollmentInviteRecord;
 import org.sensorhub.impl.security.session.OscarIdentityStore.FederationTokenRecord;
+import org.sensorhub.impl.security.session.OscarIdentityStore.MobileTokenRecord;
 import org.sensorhub.impl.security.session.OscarIdentityStore.IssuedEnrollmentInvite;
 import org.sensorhub.impl.security.session.OscarIdentityStore.PasskeyMatch;
 import org.sensorhub.impl.security.session.OscarIdentityStore.PasskeyRecord;
@@ -214,6 +218,9 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 identityStoreFile,
                 config.persistSessions && identityStoreFile != null,
                 log);
+        if (hub != null) {
+            ACTIVE_STORES.put(hub, this.identityStore);
+        }
         this.usbBackupBridge = new UsbBackupControlBridge(identityStoreFile, log);
         this.settingsAuditLog = identityStoreFile != null
                 ? new OscarSettingsAuditLog(identityStoreFile.resolveSibling(OscarSettingsAuditLog.AUDIT_FILENAME))
@@ -514,6 +521,30 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         return session;
     }
 
+    public static final String ATTR_MOBILE_TOKEN_LANE_KEY = "oscar.mobileTokenLaneKey";
+    private static final Map<ISensorHub, OscarIdentityStore> ACTIVE_STORES =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    public static OscarIdentityStore activeIdentityStoreForHub(ISensorHub hub) {
+        return hub != null ? ACTIVE_STORES.get(hub) : null;
+    }
+
+    private static boolean isAuthorizedMobileTokenPath(String requestUri, String boundLaneKey) {
+        if (requestUri == null || boundLaneKey == null || boundLaneKey.isBlank())
+            return false;
+        if (requestUri.contains("..") || requestUri.contains("\\") || requestUri.contains("%"))
+            return false;
+        String exactPrefix = "/sensorhub/buckets/mobile/" + boundLaneKey;
+        if (requestUri.equals(exactPrefix))
+            return true;
+        if (!requestUri.startsWith(exactPrefix + "/"))
+            return false;
+        String rest = requestUri.substring(exactPrefix.length() + 1);
+        return "live".equals(rest)
+                || "event".equals(rest)
+                || (rest.startsWith("event/") && rest.indexOf('/', 6) < 0 && rest.length() > 6);
+    }
+
     private Authentication authenticateBearerToken(HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         String authHeader = request.getHeader("Authorization");
@@ -524,12 +555,31 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return Authentication.SEND_FAILURE;
         }
         String rawToken = authHeader.substring(7).trim();
+        // Stateless lane-bound OSCAR-MIKE mobile upload tokens (Authorization: Bearer oscar_mob_...).
+        // Hard-scoped to /sensorhub/buckets/mobile/<boundLaneKey>[/live|/event[/<id>]] before any servlet runs.
+        if (rawToken.startsWith(OscarIdentityStore.MOBILE_TOKEN_PREFIX)) {
+            MobileTokenRecord mob = identityStore.authenticateMobileToken(rawToken);
+            if (mob == null) {
+                log.warn("Rejected invalid or expired Mobile Bearer token from {}", clientIp(request));
+                response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+                return Authentication.SEND_FAILURE;
+            }
+            if (!isAuthorizedMobileTokenPath(request.getRequestURI(), mob.laneKey)) {
+                log.warn("Rejected Mobile Bearer token '{}' (bound to lane '{}') on unauthorized path '{}'",
+                        mob.id, mob.laneKey, request.getRequestURI());
+                response.sendError(HttpServletResponse.SC_FORBIDDEN,
+                        "Mobile upload token is scoped strictly to lane " + mob.laneKey);
+                return Authentication.SEND_FAILURE;
+            }
+            request.setAttribute(ATTR_MOBILE_TOKEN_LANE_KEY, mob.laneKey);
+            return new UserAuthentication(AUTH_METHOD, withoutCredentials(mob.serviceUserId));
+        }
         // Upstream Zero-Trust ingress proxies (e.g., Caddy + Authentik forward-auth, Istio, or
         // Cloudflare Access) validate their own edge JWT in Authorization: Bearer and forward the
         // header upstream alongside OSCAR_SESSION cookies or X-Oscar-Tunnel-Secret / X-Authentik-Username.
-        // Only oscar_fed_* tokens are OSCAR Federation Service Tokens; non-oscar_fed_ Bearer headers
+        // Only oscar_fed_* and oscar_mob_* tokens are OSCAR Bearer tokens; non-OSCAR Bearer headers
         // fall through to session-cookie / trusted-tunnel verification (and still fail 401 if neither
-        // is valid), whereas any oscar_fed_* token fails closed immediately on revocation or expiry.
+        // is valid), whereas any oscar_fed_* / oscar_mob_* token fails closed immediately on revocation or expiry.
         if (!rawToken.startsWith(OscarIdentityStore.FED_TOKEN_PREFIX)) {
             return null;
         }
@@ -642,15 +692,15 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         }
 
         String rawUsername = credentials.substring(0, separator);
-        if (OscarIdentityStore.isFederationServiceUser(rawUsername)) {
-            log.warn("Rejected HTTP Basic authentication for internal federation service user '{}'", rawUsername);
+        if (OscarIdentityStore.isInternalServiceUser(rawUsername)) {
+            log.warn("Rejected HTTP Basic authentication for internal service user '{}'", rawUsername);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return Authentication.SEND_FAILURE;
         }
 
         String username = identityStore.resolveUsername(rawUsername);
-        if (OscarIdentityStore.isFederationServiceUser(username)) {
-            log.warn("Rejected HTTP Basic authentication for internal federation service user '{}'", username);
+        if (OscarIdentityStore.isInternalServiceUser(username)) {
+            log.warn("Rejected HTTP Basic authentication for internal service user '{}'", username);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return Authentication.SEND_FAILURE;
         }
@@ -695,7 +745,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
      * account disable, or rate-limit lockout.
      */
     private LocalVerifyOutcome verifyBasicCredentialsWithCache(String username, String password, HttpServletRequest request) {
-        if (username == null || password == null || OscarIdentityStore.isFederationServiceUser(username))
+        if (username == null || password == null || OscarIdentityStore.isInternalServiceUser(username))
             return LocalVerifyOutcome.FAILED;
         UserProfileRecord profile = identityStore.getProfile(username);
         if (profile != null && (!profile.enabled || OscarIdentityStore.isExternalSsoAuthSource(profile.authSource))) {
@@ -803,7 +853,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
     private boolean verifyLocalCredentials(String username, String password, HttpServletRequest request) {
         if (username == null || username.isBlank() || password == null || password.isEmpty())
             return false;
-        if (OscarIdentityStore.isFederationServiceUser(username))
+        if (OscarIdentityStore.isInternalServiceUser(username))
             return false;
         UserProfileRecord profile = identityStore.getProfile(username);
         if (profile != null && (!profile.enabled || OscarIdentityStore.isExternalSsoAuthSource(profile.authSource)))
@@ -867,12 +917,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
                 && (request.getParameter("keepSignedIn") != null || request.getParameter("keepSignedInPresent") == null);
 
         if (username == null || password == null || username.length() > 256 || password.length() > 4096
-                || OscarIdentityStore.isFederationServiceUser(username)) {
+                || OscarIdentityStore.isInternalServiceUser(username)) {
             renderLogin(response, true, null, redirectTarget, lang);
             return;
         }
         username = identityStore.resolveUsername(username);
-        if (OscarIdentityStore.isFederationServiceUser(username)) {
+        if (OscarIdentityStore.isInternalServiceUser(username)) {
             renderLogin(response, true, null, redirectTarget, lang);
             return;
         }
@@ -2004,6 +2054,90 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             return;
         }
 
+        if ("/admin/mobile-tokens".equals(subpath) && "GET".equalsIgnoreCase(method)) {
+            List<Map<String, Object>> mobTokens = new ArrayList<>();
+            for (MobileTokenRecord t : identityStore.listMobileTokens()) {
+                mobTokens.add(serializeMobileToken(t));
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("mobileTokens", mobTokens);
+            boolean viaPublicHubTunnel = request.getHeader("X-Oscar-Tunnel-Secret") != null;
+            String spki = viaPublicHubTunnel ? null : resolveTlsSpkiSha256(true);
+            if (spki != null) {
+                out.put("tlsSpkiSha256", spki);
+            }
+            sendJson(response, HttpServletResponse.SC_OK, out);
+            return;
+        }
+
+        if ("/admin/mobile-tokens".equals(subpath) && "POST".equalsIgnoreCase(method)) {
+            JsonObject body = parseJsonBody(request);
+            String label = getJsonString(body, "label");
+            String laneKey = getJsonString(body, "laneKey");
+            int expiresInDays = body.has("expiresInDays") && body.get("expiresInDays").isJsonPrimitive()
+                    ? body.get("expiresInDays").getAsInt()
+                    : 0;
+            CreatedMobileToken created = identityStore.createMobileToken(label, laneKey, expiresInDays, adminUsername);
+            String baseUrl = resolveExternalBaseUrl(request);
+            boolean viaPublicHubTunnel = request.getHeader("X-Oscar-Tunnel-Secret") != null;
+            // Only embed a leaf SPKI pin automatically when accessed directly over a self-signed
+            // LAN/air-gapped gateway cert (never pin the local self-signed cert when accessed
+            // through an external CA-terminated Federation Hub reverse proxy).
+            String spki = viaPublicHubTunnel ? null : resolveTlsSpkiSha256(true);
+            Map<String, Object> pairing = new LinkedHashMap<>();
+            pairing.put("v", 1);
+            pairing.put("type", "oscar-mobile-pair");
+            pairing.put("url", baseUrl);
+            pairing.put("lane", created.metadata().laneKey);
+            pairing.put("token", created.rawToken());
+            if (spki != null) {
+                pairing.put("spkiSha256", spki);
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("token", created.rawToken());
+            out.put("record", serializeMobileToken(created.metadata()));
+            out.put("pairingPayload", pairing);
+            auditAdminSession(request, adminUsername, "token", "create", "MobileUploadToken",
+                    created.metadata().id, created.metadata().label, HttpServletResponse.SC_CREATED, List.of(),
+                    "Minted mobile upload token '" + created.metadata().label + "' (lane=" + created.metadata().laneKey + ")");
+            sendJson(response, HttpServletResponse.SC_CREATED, out);
+            return;
+        }
+
+        if (subpath.startsWith("/admin/mobile-tokens/") && "PATCH".equalsIgnoreCase(method)) {
+            String tokenId = urlDecodeSegment(subpath.substring("/admin/mobile-tokens/".length()));
+            JsonObject body = parseJsonBody(request);
+            if (!body.has("enabled") || !body.get("enabled").isJsonPrimitive()) {
+                sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "Field 'enabled' (boolean) is required.");
+                return;
+            }
+            boolean enabled = body.get("enabled").getAsBoolean();
+            boolean updated = identityStore.setMobileTokenEnabled(tokenId, enabled);
+            if (!updated) {
+                sendJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Mobile upload token not found.");
+                return;
+            }
+            auditAdminSession(request, adminUsername, "token", enabled ? "enable" : "disable", "MobileUploadToken",
+                    tokenId, tokenId, HttpServletResponse.SC_OK, List.of(),
+                    (enabled ? "Enabled" : "Disabled") + " mobile upload token " + tokenId);
+            sendJson(response, HttpServletResponse.SC_OK, Map.of("id", tokenId, "enabled", enabled));
+            return;
+        }
+
+        if (subpath.startsWith("/admin/mobile-tokens/") && "DELETE".equalsIgnoreCase(method)) {
+            String tokenId = urlDecodeSegment(subpath.substring("/admin/mobile-tokens/".length()));
+            boolean revoked = identityStore.revokeMobileToken(tokenId);
+            if (!revoked) {
+                sendJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Mobile upload token not found.");
+                return;
+            }
+            auditAdminSession(request, adminUsername, "token", "revoke", "MobileUploadToken",
+                    tokenId, tokenId, HttpServletResponse.SC_OK, List.of(),
+                    "Revoked mobile upload token " + tokenId);
+            sendJson(response, HttpServletResponse.SC_OK, Map.of("revoked", tokenId));
+            return;
+        }
+
         if ("/admin/policy".equals(subpath) && "PUT".equalsIgnoreCase(method)) {
             JsonObject body = parseJsonBody(request);
             updateSessionAndSsoPolicy(body);
@@ -2239,6 +2373,11 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             tokens.add(serializeFederationToken(t));
         }
 
+        List<Map<String, Object>> mobileTokens = new ArrayList<>();
+        for (MobileTokenRecord t : identityStore.listMobileTokens()) {
+            mobileTokens.add(serializeMobileToken(t));
+        }
+
         Map<String, Object> recovery = new LinkedHashMap<>();
         Path bootstrapFile = Path.of("/run/secrets/oscar_admin_password");
         boolean bootstrapScrubbed = true;
@@ -2257,6 +2396,12 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("users", users);
         out.put("federationTokens", tokens);
+        out.put("mobileTokens", mobileTokens);
+        boolean viaPublicHubTunnel = request.getHeader("X-Oscar-Tunnel-Secret") != null;
+        String tlsSpki = viaPublicHubTunnel ? null : resolveTlsSpkiSha256(true);
+        if (tlsSpki != null) {
+            out.put("tlsSpkiSha256", tlsSpki);
+        }
         out.put("policy", buildPolicySummary(request));
         out.put("recovery", recovery);
         return out;
@@ -2293,6 +2438,77 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         item.put("expiresAt", t.expiresAt);
         item.put("lastUsedAt", t.lastUsedAt);
         return item;
+    }
+
+    private static Map<String, Object> serializeMobileToken(MobileTokenRecord t) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", t.id);
+        item.put("serviceUserId", t.serviceUserId);
+        item.put("label", t.label);
+        item.put("laneKey", t.laneKey);
+        item.put("tokenPrefix", t.tokenPrefix);
+        item.put("enabled", t.enabled);
+        item.put("createdAt", t.createdAt);
+        item.put("createdBy", t.createdBy);
+        item.put("expiresAt", t.expiresAt);
+        item.put("lastUsedAt", t.lastUsedAt);
+        return item;
+    }
+
+    private static String resolveExternalBaseUrl(HttpServletRequest request) {
+        String proto = request.getHeader("X-Forwarded-Proto");
+        String scheme = (proto != null && !proto.isBlank()) ? proto.split(",")[0].trim() : request.getScheme();
+        String host = request.getHeader("X-Forwarded-Host");
+        if (host == null || host.isBlank()) {
+            host = request.getHeader("Host");
+        }
+        if (host == null || host.isBlank()) {
+            host = request.getServerName()
+                    + ((request.getServerPort() > 0 && request.getServerPort() != 80 && request.getServerPort() != 443)
+                            ? ":" + request.getServerPort() : "");
+        }
+        return scheme + "://" + host.trim();
+    }
+
+    /**
+     * Computes the Base64-encoded SHA-256 SubjectPublicKeyInfo (SPKI) pin of the active gateway TLS
+     * certificate when mounted read-only (e.g. {@code /run/secrets/tls_certificate.pem} or
+     * {@code OSCAR_TLS_CERT_PATH}) so OSCAR-MIKE QR pairing can pin air-gapped/LAN self-signed nodes.
+     */
+    static String resolveTlsSpkiSha256() {
+        return resolveTlsSpkiSha256(false);
+    }
+
+    static String resolveTlsSpkiSha256(boolean selfSignedOnly) {
+        String configured = System.getProperty("oscar.tls.cert.path");
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("OSCAR_TLS_CERT_PATH");
+        }
+        List<Path> candidates = new ArrayList<>();
+        if (configured != null && !configured.isBlank()) {
+            candidates.add(Path.of(configured.trim()));
+        }
+        candidates.add(Path.of("/run/secrets/tls_certificate.pem"));
+        for (Path certPath : candidates) {
+            if (!Files.isRegularFile(certPath))
+                continue;
+            try (InputStream in = Files.newInputStream(certPath)) {
+                CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                X509Certificate cert = (X509Certificate) cf.generateCertificate(in);
+                if (cert != null && cert.getPublicKey() != null) {
+                    if (selfSignedOnly && cert.getSubjectX500Principal() != null
+                            && !cert.getSubjectX500Principal().equals(cert.getIssuerX500Principal())) {
+                        return null;
+                    }
+                    byte[] spki = cert.getPublicKey().getEncoded();
+                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(spki);
+                    return Base64.getEncoder().encodeToString(digest);
+                }
+            } catch (Exception ignored) {
+                // Non-critical: return null when TLS cert is unavailable (e.g. unit tests or external TLS)
+            }
+        }
+        return null;
     }
 
     private Map<String, Object> buildPolicySummary(HttpServletRequest request) {

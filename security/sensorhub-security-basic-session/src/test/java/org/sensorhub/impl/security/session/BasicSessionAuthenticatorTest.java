@@ -964,6 +964,92 @@ public class BasicSessionAuthenticatorTest
     }
 
 
+    @Test
+    public void mobileTokenAdminCrudAndStrictLanePathEnforcement() throws Exception
+    {
+        Path storePath = tempFolder.newFile("oscar-mobile-tokens.json").toPath();
+        Files.deleteIfExists(storePath);
+        InMemoryUserRegistry registry = new InMemoryUserRegistry();
+        registry.addAdmin("admin", "StrongAdminPassword!23");
+        BasicSessionAuthenticator auth = createAuthenticator(storePath, registry);
+        Cookie[] adminCookies = {signIn(auth, "admin", "StrongAdminPassword!23")};
+
+        // 1. Admin creates a lane-bound oscar_mob_* token and gets pairing payload
+        ResponseCapture createdResp = new ResponseCapture();
+        auth.validateRequest(createJsonRequest("POST", "/sensorhub/session/admin/mobile-tokens",
+            "{\"label\":\"Field D3S\",\"laneKey\":\"MIKE-01\",\"expiresInDays\":90}",
+            adminCookies, "portal.example.test"), createdResp.proxy(), true);
+        assertEquals(createdResp.bodyUtf8(), 201, createdResp.status);
+        JsonObject createdJson = JsonParser.parseString(createdResp.bodyUtf8()).getAsJsonObject();
+        String rawToken = createdJson.get("token").getAsString();
+        assertTrue(rawToken.startsWith("oscar_mob_"));
+        String tokenId = createdJson.getAsJsonObject("record").get("id").getAsString();
+        JsonObject pair = createdJson.getAsJsonObject("pairingPayload");
+        assertEquals(1, pair.get("v").getAsInt());
+        assertEquals("oscar-mobile-pair", pair.get("type").getAsString());
+        assertEquals("https://portal.example.test", pair.get("url").getAsString());
+        assertEquals("MIKE-01", pair.get("lane").getAsString());
+        assertEquals(rawToken, pair.get("token").getAsString());
+
+        // 2. Bearer oscar_mob_* succeeds statelessly (no session cookie) on its bound lane paths
+        for (String allowedPath : List.of(
+                "/sensorhub/buckets/mobile/MIKE-01",
+                "/sensorhub/buckets/mobile/MIKE-01/live",
+                "/sensorhub/buckets/mobile/MIKE-01/event",
+                "/sensorhub/buckets/mobile/MIKE-01/event/20261219T120000Z-ab12")) {
+            ResponseCapture okResp = new ResponseCapture();
+            HttpServletRequest req = createRequest("GET", allowedPath, Map.of(), null,
+                Map.of("Host", "portal.example.test", "Authorization", "Bearer " + rawToken));
+            Authentication res = auth.validateRequest(req, okResp.proxy(), true);
+            assertTrue("Expected UserAuthentication on " + allowedPath, res instanceof Authentication.User);
+            assertEquals("MIKE-01", req.getAttribute(BasicSessionAuthenticator.ATTR_MOBILE_TOKEN_LANE_KEY));
+            assertTrue("Mobile tokens must remain strictly stateless", okResp.setCookies.isEmpty());
+        }
+
+        // 3. Bearer oscar_mob_* MUST be rejected (403) on any other lane, bucket, or API path
+        for (String forbiddenPath : List.of(
+                "/sensorhub/buckets/mobile/MIKE-02",
+                "/sensorhub/buckets/mobile/MIKE-010/live",
+                "/sensorhub/buckets/mobile",
+                "/sensorhub/buckets/adjudication",
+                "/sensorhub/api/systems",
+                "/sensorhub/session")) {
+            ResponseCapture deniedResp = new ResponseCapture();
+            Authentication res = auth.validateRequest(createRequest("GET", forbiddenPath, Map.of(), null,
+                Map.of("Host", "portal.example.test", "Authorization", "Bearer " + rawToken)), deniedResp.proxy(), true);
+            assertEquals("Expected SEND_FAILURE on " + forbiddenPath, Authentication.SEND_FAILURE, res);
+            assertEquals("Expected 403 on " + forbiddenPath, 403, deniedResp.status);
+        }
+
+        // 4. Disable via PATCH -> 401 immediately
+        ResponseCapture disableResp = new ResponseCapture();
+        auth.validateRequest(createJsonRequest("PATCH", "/sensorhub/session/admin/mobile-tokens/" + tokenId,
+            "{\"enabled\":false}", adminCookies, "portal.example.test"), disableResp.proxy(), true);
+        assertEquals(200, disableResp.status);
+
+        ResponseCapture disabledAuth = new ResponseCapture();
+        Authentication disabledRes = auth.validateRequest(createRequest("GET", "/sensorhub/buckets/mobile/MIKE-01",
+            Map.of(), null, Map.of("Host", "portal.example.test", "Authorization", "Bearer " + rawToken)),
+            disabledAuth.proxy(), true);
+        assertEquals(Authentication.SEND_FAILURE, disabledRes);
+        assertEquals(401, disabledAuth.status);
+
+        // 5. Revoke via DELETE -> 200 and disappears from GET list
+        ResponseCapture deleteResp = new ResponseCapture();
+        auth.validateRequest(createJsonRequest("DELETE", "/sensorhub/session/admin/mobile-tokens/" + tokenId,
+            "{}", adminCookies, "portal.example.test"),
+            deleteResp.proxy(), true);
+        assertEquals(200, deleteResp.status);
+
+        ResponseCapture listResp = new ResponseCapture();
+        auth.validateRequest(createRequest("GET", "/sensorhub/session/admin/mobile-tokens",
+            Map.of(), adminCookies, Map.of("Host", "portal.example.test")), listResp.proxy(), true);
+        assertEquals(200, listResp.status);
+        assertEquals(0, JsonParser.parseString(listResp.bodyUtf8()).getAsJsonObject()
+            .getAsJsonArray("mobileTokens").size());
+    }
+
+
     private static Cookie signIn(BasicSessionAuthenticator auth, String username, String password) throws Exception
     {
         ResponseCapture login = new ResponseCapture();
@@ -1381,6 +1467,104 @@ public class BasicSessionAuthenticatorTest
         assertEquals("bob", ((Authentication.User) bobAuth).getUserIdentity().getUserPrincipal().getName());
         assertEquals("Alice's previous session must be revoked",
             null, auth.getIdentityStore().validateAndTouchSession(aliceCookieVal, 0L, 0L));
+    }
+
+
+    @Test
+    public void mobileTokenSpkiPinningSelfSignedOnlyAndHubTunnelBypass() throws Exception
+    {
+        String selfSignedPem =
+            "-----BEGIN CERTIFICATE-----\n" +
+            "MIIBijCCAS+gAwIBAgIUbpgfEwJ5dT4BipVJBK5KgNiZoCswCgYIKoZIzj0EAwIw\n" +
+            "GjEYMBYGA1UEAwwPb3NjYXItbGFuLmxvY2FsMB4XDTI2MTIxOTIyMDczNVoXDTM2\n" +
+            "MTIxNjIyMDczNVowGjEYMBYGA1UEAwwPb3NjYXItbGFuLmxvY2FsMFkwEwYHKoZI\n" +
+            "zj0CAQYIKoZIzj0DAQcDQgAEjC/ZYKloIGWodr7DYY9CtCfTveSNUJwdIZsOtUxC\n" +
+            "dhvc0LvnF/nSJ5AV3S4kBxVlNIMqR6f52oPKpIN5MvvMZaNTMFEwHQYDVR0OBBYE\n" +
+            "FN1TGsN3GB2eRoznTLPEljtv/aHMMB8GA1UdIwQYMBaAFN1TGsN3GB2eRoznTLPE\n" +
+            "ljtv/aHMMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAMEwMMeL\n" +
+            "nkKXsycp0FRZHG7JiQ5fUE7JMcNQCEteGv4sAiEA+ZP5XEFxIf4g0k08L+WxN+AG\n" +
+            "0clqu1yn4hyA01Np0OY=\n" +
+            "-----END CERTIFICATE-----\n";
+        String caSignedPem =
+            "-----BEGIN CERTIFICATE-----\n" +
+            "MIIBejCCASGgAwIBAgIUfJBFEcxS7Mxnl3i8VyDKRS0Y7pcwCgYIKoZIzj0EAwIw\n" +
+            "GzEZMBcGA1UEAwwQVGVzdCBFeHRlcm5hbCBDQTAeFw0yNjEyMTkyMjA3MzVaFw0z\n" +
+            "NjEyMTYyMjA3MzVaMBwxGjAYBgNVBAMMEW9zY2FyLmV4YW1wbGUuY29tMFkwEwYH\n" +
+            "KoZIzj0CAQYIKoZIzj0DAQcDQgAE+hwlmkdYW5vgFZjh/SGgCs7VOh/w6VlZphCX\n" +
+            "94JPUDmQ+c4+WeVgfeKBUijp3GSfzX9bxzyklHjYucMKWwlL+6NCMEAwHQYDVR0O\n" +
+            "BBYEFGY6Fk111LKJA6GkAgvCtWx2To1xMB8GA1UdIwQYMBaAFFTWN+7cTa8k23XX\n" +
+            "Eb/KwPXThgZDMAoGCCqGSM49BAMCA0cAMEQCIEnAGO4fP45zw31rtb/XPynxLzEp\n" +
+            "+v5Lg1ELJpO7W2/NAiA1HR+8GR7jDkMW/UpaZ2WGinLqDtM0l2bKRiZwLgrKow==\n" +
+            "-----END CERTIFICATE-----\n";
+
+        Path selfSignedFile = tempFolder.newFile("self-signed.pem").toPath();
+        Files.writeString(selfSignedFile, selfSignedPem, StandardCharsets.UTF_8);
+        Path caSignedFile = tempFolder.newFile("ca-signed.pem").toPath();
+        Files.writeString(caSignedFile, caSignedPem, StandardCharsets.UTF_8);
+
+        String prevProp = System.getProperty("oscar.tls.cert.path");
+        try {
+            // Self-signed LAN cert produces a valid 44-char Base64 SHA-256 SPKI pin
+            System.setProperty("oscar.tls.cert.path", selfSignedFile.toString());
+            String lanPin = BasicSessionAuthenticator.resolveTlsSpkiSha256(true);
+            assertNotNull("self-signed LAN cert must produce SPKI pin", lanPin);
+            assertEquals(32, java.util.Base64.getDecoder().decode(lanPin).length);
+
+            // External CA-signed cert must return null under selfSignedOnly=true
+            System.setProperty("oscar.tls.cert.path", caSignedFile.toString());
+            assertEquals("CA-signed cert must not auto-pin", null,
+                BasicSessionAuthenticator.resolveTlsSpkiSha256(true));
+            assertNotNull("resolveTlsSpkiSha256(false) still hashes CA cert",
+                BasicSessionAuthenticator.resolveTlsSpkiSha256(false));
+
+            // When accessed through Mode-3 Federation Hub (X-Oscar-Tunnel-Secret present),
+            // POST /admin/mobile-tokens must omit spkiSha256 even if a self-signed cert is mounted locally.
+            System.setProperty("oscar.tls.cert.path", selfSignedFile.toString());
+            Path storePath = tempFolder.newFile("spki-tunnel-store.json").toPath();
+            Files.deleteIfExists(storePath);
+            InMemoryUserRegistry registry = new InMemoryUserRegistry();
+            registry.addAdmin("admin", "AdminPass123!");
+            BasicSessionConfig cfg = new BasicSessionConfig();
+            cfg.persistSessions = true;
+            cfg.trustedTunnelSsoEnabled = true;
+            cfg.trustedTunnelSharedSecret = "0123456789abcdef0123456789abcdef";
+            BasicSessionAuthenticator auth = createAuthenticator(cfg, storePath, registry);
+            Cookie[] adminCookie = {signIn(auth, "admin", "AdminPass123!")};
+
+            // Direct LAN create includes spkiSha256
+            ResponseCapture directResp = new ResponseCapture();
+            auth.validateRequest(createJsonRequest("POST", "/sensorhub/session/admin/mobile-tokens",
+                "{\"label\":\"LAN Phone\",\"laneKey\":\"phone-lan\",\"expiresInDays\":30}", adminCookie, "lan.oscar.local"),
+                directResp.proxy(), true);
+            assertEquals(directResp.bodyUtf8(), 201, directResp.status);
+            assertTrue("LAN pairing payload should embed spkiSha256",
+                directResp.bodyUtf8().contains("\"spkiSha256\":\"" + lanPin + "\""));
+
+            // Hub-tunneled create omits spkiSha256 so phone uses system CA for Hub Let's Encrypt cert
+            byte[] hubBody = "{\"label\":\"Hub Phone\",\"laneKey\":\"phone-hub\",\"expiresInDays\":30}"
+                .getBytes(StandardCharsets.UTF_8);
+            Map<String, String> hubHeaders = new HashMap<>();
+            hubHeaders.put("Content-Type", "application/json");
+            hubHeaders.put("Accept", "application/json");
+            hubHeaders.put("Host", "site.hub.example.org");
+            hubHeaders.put("Origin", "https://site.hub.example.org");
+            hubHeaders.put("Sec-Fetch-Site", "same-origin");
+            hubHeaders.put("X-Oscar-Tunnel-Secret", cfg.trustedTunnelSharedSecret);
+            hubHeaders.put("X-Authentik-Username", "sso-admin");
+            hubHeaders.put("X-Authentik-Groups", "oscar-admins");
+            ResponseCapture hubResp = new ResponseCapture();
+            auth.validateRequest(createRequestWithBody("POST", "/sensorhub/session/admin/mobile-tokens",
+                Map.of(), null, hubHeaders, hubBody), hubResp.proxy(), true);
+            assertEquals(hubResp.bodyUtf8(), 201, hubResp.status);
+            assertFalse("Hub-tunneled pairing payload must NOT embed local self-signed spkiSha256",
+                hubResp.bodyUtf8().contains("spkiSha256"));
+        } finally {
+            if (prevProp == null) {
+                System.clearProperty("oscar.tls.cert.path");
+            } else {
+                System.setProperty("oscar.tls.cert.path", prevProp);
+            }
+        }
     }
 
 

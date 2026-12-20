@@ -108,7 +108,7 @@ public class BucketServlet extends HttpServlet {
             resp.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, DELETE, PUT");
             resp.setHeader("Access-Control-Allow-Headers", "X-Requested-With, Content-Type, Accept, Authorization, Cache-Control, If-None-Match");
             resp.setHeader("Access-Control-Expose-Headers",
-                    "ETag, Link, X-OSCAR-Object-Size, X-OSCAR-Truncated, X-OSCAR-Limit, X-OSCAR-Next-Cursor");
+                    "ETag, Link, Retry-After, X-OSCAR-Object-Size, X-OSCAR-Truncated, X-OSCAR-Limit, X-OSCAR-Next-Cursor");
         }
     }
 
@@ -254,6 +254,17 @@ public class BucketServlet extends HttpServlet {
 
             case PAYLOAD_TOO_LARGE:
                 sendError(413, e.getMessage(), req, resp);
+                break;
+
+            case TOO_MANY_REQUESTS:
+                if (e.getRetryAfterSeconds() > 0) {
+                    resp.setHeader("Retry-After", Integer.toString(e.getRetryAfterSeconds()));
+                }
+                sendError(429, e.getMessage(), req, resp);
+                break;
+
+            case INSUFFICIENT_STORAGE:
+                sendError(507, e.getMessage(), req, resp);
                 break;
 
             default:

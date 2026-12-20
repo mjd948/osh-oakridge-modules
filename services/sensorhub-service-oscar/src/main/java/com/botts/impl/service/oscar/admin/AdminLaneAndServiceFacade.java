@@ -43,6 +43,8 @@ import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.module.ModuleConfig;
 import org.sensorhub.api.sensor.PositionConfig;
 import org.sensorhub.impl.module.ModuleRegistry;
+import org.sensorhub.impl.security.session.BasicSessionAuthenticator;
+import org.sensorhub.impl.security.session.OscarIdentityStore;
 import org.sensorhub.impl.sensor.ffmpeg.FFMPEGSensorBase;
 import org.sensorhub.impl.sensor.ffmpeg.config.FFMPEGConfig;
 import org.slf4j.Logger;
@@ -543,7 +545,7 @@ public final class AdminLaneAndServiceFacade {
         if (!handler.isValidFileType(safeName, "")) {
             throw new IllegalArgumentException("Only .png, .jpg, and .jpeg site diagram images are supported");
         }
-        if (!hasMatchingImageMagicBytes(safeName, imageBytes)) {
+        if (!SitemapDiagramHandler.hasMatchingImageMagicBytes(safeName, imageBytes)) {
             throw new IllegalArgumentException("Uploaded file content does not match its PNG or JPEG filename extension");
         }
 
@@ -676,11 +678,18 @@ public final class AdminLaneAndServiceFacade {
         detMap.put("remoteHost", det != null
                 ? SupportBundleRedactor.stripUriUserinfo(safeString(det.remoteHost)).url() : "");
         detMap.put("remotePort", det != null ? det.remotePort : null);
-        if (det instanceof PhoneRPMConfig && cfg.uniqueID != null) {
+        if (det instanceof PhoneRPMConfig phoneCfg && cfg.uniqueID != null) {
             // What to type into OSCAR-MIKE: the lane key, and the upload address it makes.
             String laneKey = PhonePushSensor.laneKeyOf(cfg.uniqueID);
             detMap.put("laneKey", laneKey);
             detMap.put("uploadPath", "/sensorhub/buckets/mobile/" + laneKey);
+            boolean hasAllowedUsers = phoneCfg.allowedUsers != null
+                    && phoneCfg.allowedUsers.stream().anyMatch(u -> u != null && !u.isBlank());
+            OscarIdentityStore idStore = BasicSessionAuthenticator.activeIdentityStoreForHub(hub);
+            int activeTokenCount = idStore != null ? idStore.countActiveMobileTokensForLane(laneKey) : 0;
+            detMap.put("hasAllowedUsers", hasAllowedUsers);
+            detMap.put("activeTokenCount", activeTokenCount);
+            detMap.put("paired", hasAllowedUsers || activeTokenCount > 0);
         }
         map.put("detector", detMap);
         map.put("config", sanitized);
@@ -913,33 +922,6 @@ public final class AdminLaneAndServiceFacade {
             }
         }
         return diffs;
-    }
-
-    private static boolean hasMatchingImageMagicBytes(String filename, byte[] bytes) {
-        if (bytes == null || bytes.length < 8 || filename == null) {
-            return false;
-        }
-        // PNG signature: 89 50 4E 47 0D 0A 1A 0A
-        boolean isPng = (bytes[0] & 0xFF) == 0x89
-                && (bytes[1] & 0xFF) == 0x50
-                && (bytes[2] & 0xFF) == 0x4E
-                && (bytes[3] & 0xFF) == 0x47
-                && (bytes[4] & 0xFF) == 0x0D
-                && (bytes[5] & 0xFF) == 0x0A
-                && (bytes[6] & 0xFF) == 0x1A
-                && (bytes[7] & 0xFF) == 0x0A;
-        // JPEG signature: FF D8 FF
-        boolean isJpeg = (bytes[0] & 0xFF) == 0xFF
-                && (bytes[1] & 0xFF) == 0xD8
-                && (bytes[2] & 0xFF) == 0xFF;
-        String lower = filename.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".png")) {
-            return isPng;
-        }
-        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
-            return isJpeg;
-        }
-        return false;
     }
 
     private static String sanitizeFilename(String raw, String fallback) {

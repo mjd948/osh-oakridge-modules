@@ -80,11 +80,19 @@ public final class EmlRuntimeRegistry {
         }
 
         String sha256 = sha256Hex(archivePath);
+        String archiveVerificationMode;
+        try {
+            archiveVerificationMode = EmlLoadedRuntime.verifyEmlArchiveSupplyChainPolicy(archivePath, fileName, sha256);
+        } catch (Exception e) {
+            recordFailure(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            throw e;
+        }
         EmlRuntimeStatus activatedStatus;
         synchronized (installLock) {
             EmlLoadedRuntime current = activeRuntime;
             if (current != null && sha256.equals(current.getStatus().sha256())
-                    && fileName.equals(current.getStatus().fileName())) {
+                    && fileName.equals(current.getStatus().fileName())
+                    && archiveVerificationMode.equals(current.getStatus().verificationMode())) {
                 return current.getStatus();
             }
 
@@ -101,7 +109,7 @@ public final class EmlRuntimeRegistry {
             EmlLoadedRuntime nextRuntime;
             try {
                 var bundle = EmlArchiveExtractor.extract(archivePath, fileName, extractDir);
-                nextRuntime = EmlLoadedRuntime.open(fileName, sha256, bundle);
+                nextRuntime = EmlLoadedRuntime.open(fileName, sha256, bundle, archiveVerificationMode);
             } catch (Exception e) {
                 EmlArchiveExtractor.deleteRecursivelyQuietly(extractDir);
                 recordFailure(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
@@ -114,11 +122,12 @@ public final class EmlRuntimeRegistry {
             activeRuntime = nextRuntime;
             activatedStatus = nextRuntime.getStatus();
             currentStatus = activatedStatus;
-            logger.info("Activated EML runtime plugin '{}' (version={}, model={}, sha256={})",
+            logger.info("Activated EML runtime plugin '{}' (version={}, model={}, sha256={}, verification={})",
                     fileName,
                     activatedStatus.versionId(),
                     activatedStatus.collimatedModelId(),
-                    sha256.substring(0, 12));
+                    sha256,
+                    activatedStatus.verificationMode());
 
             if (retired != null) {
                 retired.close();
@@ -209,7 +218,8 @@ public final class EmlRuntimeRegistry {
                     active.collimatedModelId(),
                     active.uncollimatedModelId(),
                     active.loadedAt(),
-                    "Reload rejected: " + message);
+                    "Reload rejected: " + message,
+                    active.verificationMode());
         }
         notifyListeners(currentStatus);
     }

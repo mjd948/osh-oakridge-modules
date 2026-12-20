@@ -256,13 +256,17 @@ public class PhonePushSensorTest {
     }
 
     @Test
-    public void emptyAllowedUsersLeaveItToBucketPermissions() {
-        assertTrue(phone.allowsUser("anyone"));
+    public void emptyAllowedUsersFailsClosedUntilExplicitUserConfigured() {
+        assertFalse(phone.hasAllowedUsers());
+        assertFalse(phone.allowsUser("anyone"));
+        assertFalse(phone.allowsUser("admin"));
         phone.getConfiguration().allowedUsers = new ArrayList<>(List.of("mike-phone"));
+        assertTrue(phone.hasAllowedUsers());
         assertTrue(phone.allowsUser("mike-phone"));
         assertTrue(phone.allowsUser("MIKE-PHONE"));
         assertFalse(phone.allowsUser("someone-else"));
         assertFalse(phone.allowsUser(null));
+        assertFalse(phone.allowsUser("   "));
     }
 
     @Test

@@ -2,10 +2,14 @@ package com.botts.impl.service.bucket.handler;
 
 import com.botts.api.service.bucket.IBucketStore;
 import com.botts.api.service.bucket.IObjectHandler;
+import com.botts.impl.service.bucket.BucketSecurity;
+import com.botts.impl.service.bucket.util.IngestRateLimiter;
 import com.botts.impl.service.bucket.util.RequestContext;
 import com.botts.impl.service.bucket.util.ServiceErrors;
 import com.botts.impl.service.bucket.util.UploadPolicy;
 import org.sensorhub.api.datastore.DataStoreException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -14,16 +18,57 @@ import java.util.regex.Pattern;
 
 public class DefaultObjectHandler implements IObjectHandler {
 
+    private static final Logger logger = LoggerFactory.getLogger(DefaultObjectHandler.class);
+    /** Non-admin bucket write limit: 30 writes/minute sustained, burst 20 per principal+bucket. */
+    private static final double NON_ADMIN_WRITES_PER_SECOND = 0.5;
+    private static final double NON_ADMIN_WRITE_BURST = 20.0;
+
     protected final IBucketStore bucketStore;
     private final MultipartHandler multipartHandler;
+    private final IngestRateLimiter nonAdminWriteLimiter;
 
     public DefaultObjectHandler(IBucketStore bucketStore) {
         this(bucketStore, UploadPolicy.DEFAULT_MAX_FILE_SIZE_BYTES);
     }
 
     public DefaultObjectHandler(IBucketStore bucketStore, long maxFileSizeBytes) {
+        this(bucketStore, maxFileSizeBytes, new IngestRateLimiter(NON_ADMIN_WRITES_PER_SECOND, NON_ADMIN_WRITE_BURST));
+    }
+
+    protected DefaultObjectHandler(IBucketStore bucketStore, long maxFileSizeBytes, IngestRateLimiter nonAdminWriteLimiter) {
         this.bucketStore = bucketStore;
         this.multipartHandler = new MultipartHandler(bucketStore, maxFileSizeBytes);
+        this.nonAdminWriteLimiter = nonAdminWriteLimiter != null
+                ? nonAdminWriteLimiter
+                : new IngestRateLimiter(NON_ADMIN_WRITES_PER_SECOND, NON_ADMIN_WRITE_BURST);
+    }
+
+    protected void enforceNonAdminWriteRateLimit(RequestContext ctx, String bucketName) throws IOException {
+        if (ctx == null) {
+            return;
+        }
+        BucketSecurity sec = ctx.getSecurityHandler();
+        if (sec != null && sec.isCurrentUserAdmin()) {
+            return;
+        }
+        String principal = ctx.getRequest() != null ? ctx.getRequest().getRemoteUser() : null;
+        if (principal == null || principal.isBlank()) {
+            principal = ctx.getRequest() != null && ctx.getRequest().getRemoteAddr() != null
+                    ? ctx.getRequest().getRemoteAddr()
+                    : "anonymous";
+        }
+        String key = principal.trim() + "|" + (bucketName != null ? bucketName : "");
+        IngestRateLimiter.Decision decision = nonAdminWriteLimiter.tryAcquire(key);
+        if (!decision.allowed()) {
+            if (decision.shouldLogWarning()) {
+                logger.warn("Rate-limited non-admin bucket writes for principal '{}' on bucket '{}' (retryAfter={}s)",
+                        principal, bucketName, decision.retryAfterSeconds());
+            }
+            throw ServiceErrors.tooManyRequests(
+                    "Too many upload requests to bucket '" + bucketName + "'; retry after "
+                            + decision.retryAfterSeconds() + "s",
+                    decision.retryAfterSeconds());
+        }
     }
 
     @Override
@@ -103,6 +148,7 @@ public class DefaultObjectHandler implements IObjectHandler {
         var bucketName = ctx.getBucketName();
         var sec = ctx.getSecurityHandler();
         sec.checkPermission(sec.getBucketPermission(bucketName).create);
+        enforceNonAdminWriteRateLimit(ctx, bucketName);
 
         if (ctx.hasObjectKey())
             throw ServiceErrors.unsupportedOperation("You can only create an object from the root of a bucket");
@@ -120,6 +166,7 @@ public class DefaultObjectHandler implements IObjectHandler {
         try (InputStream data = ctx.getRequest().getInputStream()) {
             newObjectKey = bucketStore.createObject(bucketName, data, ctx.getHeaders());
         } catch (DataStoreException e) {
+            ServiceErrors.rethrowIfClientError(e);
             throw ServiceErrors.internalError(IBucketStore.FAILED_CREATE_OBJECT + bucketName);
         }
 
@@ -137,6 +184,7 @@ public class DefaultObjectHandler implements IObjectHandler {
         var objectKey = ctx.getObjectKey();
         var sec = ctx.getSecurityHandler();
         sec.checkPermission(sec.getBucketPermission(bucketName).put);
+        enforceNonAdminWriteRateLimit(ctx, bucketName);
 
         if (ctx.isMultipartRequest()) {
             multipartHandler.handleMultipartPut(ctx);
@@ -152,6 +200,7 @@ public class DefaultObjectHandler implements IObjectHandler {
         try (InputStream data = ctx.getRequest().getInputStream()) {
             bucketStore.putObject(bucketName, objectKey, data, ctx.getHeaders());
         } catch (DataStoreException e) {
+            ServiceErrors.rethrowIfClientError(e);
             throw ServiceErrors.internalError(IBucketStore.FAILED_PUT_OBJECT + bucketName);
         }
 

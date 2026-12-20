@@ -14,13 +14,17 @@ import org.slf4j.LoggerFactory;
 import org.vast.swe.SWEBuilders;
 import org.vast.swe.SWEHelper;
 import org.vast.swe.helper.GeoPosHelper;
+import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.DefaultHandler;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.sax.SAXSource;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.StringReader;
 
 
@@ -76,6 +80,8 @@ public class RADHelper extends GeoPosHelper {
         return ctx;
     }
 
+    public static final int MAX_N42_XML_DEPTH = 64;
+
     private static XMLReader createHardenedXmlReader() throws ParserConfigurationException, SAXException {
         SAXParserFactory spf = SAXParserFactory.newInstance();
         spf.setNamespaceAware(true);
@@ -90,6 +96,80 @@ public class RADHelper extends GeoPosHelper {
             throw new SAXException("External XML entity resolution is disabled for N42 documents");
         });
         return reader;
+    }
+
+    /**
+     * Validates an ANSI N42 XML payload strictly before persisting it to storage:
+     * enforces XXE/DOCTYPE-disabled streaming SAX parsing, confirms a supported N42 root element
+     * ({@code RadInstrumentData} or {@code N42InstrumentData}), and caps element nesting depth
+     * at {@value #MAX_N42_XML_DEPTH}.
+     *
+     * @throws IllegalArgumentException if the payload is empty, malformed, contains DOCTYPE/XXE,
+     *                                  exceeds maximum nesting depth, or is not an N42 document.
+     */
+    public static void validateN42Xml(byte[] data) {
+        if (data == null || data.length == 0) {
+            throw new IllegalArgumentException("N42 XML payload is empty");
+        }
+        int offset = 0;
+        if (data.length >= 3
+                && (data[0] & 0xFF) == 0xEF
+                && (data[1] & 0xFF) == 0xBB
+                && (data[2] & 0xFF) == 0xBF) {
+            offset = 3;
+        }
+        while (offset < data.length && (data[offset] == ' ' || data[offset] == '\t'
+                || data[offset] == '\r' || data[offset] == '\n')) {
+            offset++;
+        }
+        if (offset >= data.length) {
+            throw new IllegalArgumentException("N42 XML payload is blank");
+        }
+        try {
+            XMLReader reader = createHardenedXmlReader();
+            final String[] rootName = new String[1];
+            reader.setContentHandler(new DefaultHandler() {
+                private int depth = 0;
+
+                @Override
+                public void startElement(String uri, String localName, String qName, Attributes attributes)
+                        throws SAXException {
+                    depth++;
+                    if (depth > MAX_N42_XML_DEPTH) {
+                        throw new SAXException("N42 XML nesting depth exceeds maximum of " + MAX_N42_XML_DEPTH);
+                    }
+                    if (rootName[0] == null) {
+                        String name = (localName != null && !localName.isEmpty()) ? localName : qName;
+                        if (name != null) {
+                            int colon = name.indexOf(':');
+                            if (colon >= 0) {
+                                name = name.substring(colon + 1);
+                            }
+                        }
+                        if (!"RadInstrumentData".equals(name) && !"N42InstrumentData".equals(name)) {
+                            throw new SAXException("Unsupported N42 root element: " + name);
+                        }
+                        rootName[0] = name;
+                    }
+                }
+
+                @Override
+                public void endElement(String uri, String localName, String qName) {
+                    depth = Math.max(0, depth - 1);
+                }
+            });
+            reader.parse(new InputSource(new ByteArrayInputStream(data, offset, data.length - offset)));
+            if (rootName[0] == null) {
+                throw new IllegalArgumentException("N42 XML payload has no root element");
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (SAXException | IOException | ParserConfigurationException e) {
+            String msg = e.getMessage() != null && !e.getMessage().isBlank()
+                    ? e.getMessage()
+                    : "Malformed XML";
+            throw new IllegalArgumentException("Invalid N42 XML document: " + msg, e);
+        }
     }
 
     public RadInstrumentDataType getRadInstrumentData (String xmlString) {

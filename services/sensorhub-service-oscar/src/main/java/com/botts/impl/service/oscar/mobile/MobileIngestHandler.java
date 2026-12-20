@@ -18,6 +18,7 @@ import com.botts.impl.sensor.phone.PhoneLiveBatch;
 import com.botts.impl.sensor.phone.PhonePushSensor;
 import com.botts.impl.service.bucket.BucketSecurity;
 import com.botts.impl.service.bucket.handler.DefaultObjectHandler;
+import com.botts.impl.service.bucket.util.IngestRateLimiter;
 import com.botts.impl.service.bucket.util.MultipartRequestParser;
 import com.botts.impl.service.bucket.util.RequestContext;
 import com.botts.impl.service.bucket.util.ServiceErrors;
@@ -28,7 +29,9 @@ import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.api.data.IDataProducer;
 import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.api.module.IModule;
+import org.sensorhub.impl.security.session.BasicSessionAuthenticator;
 import org.sensorhub.impl.sensor.SensorSystem;
+import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.output.N42Output;
 import org.sensorhub.impl.utils.rad.webid.WebIdAnalyzer;
 import org.sensorhub.impl.utils.rad.webid.WebIdClient;
@@ -45,7 +48,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -77,6 +82,10 @@ public class MobileIngestHandler extends DefaultObjectHandler {
     static final long MAX_PART_BYTES = 8L * 1024 * 1024;
     private static final int LOCK_STRIPES = 64;
     private static final int WEBID_QUEUE = 32;
+    private static final double LIVE_RATE_PER_SECOND = 10.0;
+    private static final double LIVE_BURST = 30.0;
+    private static final double EVENT_RATE_PER_SECOND = 0.5;
+    private static final double EVENT_BURST = 15.0;
 
     private static final Logger logger = LoggerFactory.getLogger(MobileIngestHandler.class);
 
@@ -84,15 +93,28 @@ public class MobileIngestHandler extends DefaultObjectHandler {
     private final MobileEventLedger ledger;
     private final WebIdAnalyzer webIdAnalyzer;
     private final ThreadPoolExecutor webIdExecutor;
+    private final ScheduledExecutorService spoolSweepExecutor;
+    private final IngestRateLimiter liveLimiter;
+    private final IngestRateLimiter eventLimiter;
     private final Object[] eventLocks = new Object[LOCK_STRIPES];
 
     private record Route(String laneKey, String action, String eventId) {}
 
     public MobileIngestHandler(IBucketStore bucketStore, ISensorHub hub, WebIdClient webIdClient) {
+        this(bucketStore, hub, webIdClient,
+                new MobileEventLedger(bucketStore),
+                new IngestRateLimiter(LIVE_RATE_PER_SECOND, LIVE_BURST),
+                new IngestRateLimiter(EVENT_RATE_PER_SECOND, EVENT_BURST));
+    }
+
+    MobileIngestHandler(IBucketStore bucketStore, ISensorHub hub, WebIdClient webIdClient,
+                        MobileEventLedger ledger, IngestRateLimiter liveLimiter, IngestRateLimiter eventLimiter) {
         super(bucketStore);
         this.hub = hub;
-        this.ledger = new MobileEventLedger(bucketStore);
+        this.ledger = ledger != null ? ledger : new MobileEventLedger(bucketStore);
         this.webIdAnalyzer = new WebIdAnalyzer(webIdClient, hub);
+        this.liveLimiter = liveLimiter != null ? liveLimiter : new IngestRateLimiter(LIVE_RATE_PER_SECOND, LIVE_BURST);
+        this.eventLimiter = eventLimiter != null ? eventLimiter : new IngestRateLimiter(EVENT_RATE_PER_SECOND, EVENT_BURST);
         for (int i = 0; i < LOCK_STRIPES; i++)
             eventLocks[i] = new Object();
         this.webIdExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -101,11 +123,26 @@ public class MobileIngestHandler extends DefaultObjectHandler {
                     t.setDaemon(true);
                     return t;
                 });
+        this.spoolSweepExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread t = new Thread(task, "mobile-spool-sweep");
+            t.setDaemon(true);
+            return t;
+        });
+        this.spoolSweepExecutor.scheduleWithFixedDelay(
+                () -> {
+                    try {
+                        this.ledger.sweepExpiredLinkedN42(Instant.now());
+                    } catch (Throwable t) {
+                        logger.warn("Mobile spool sweep tick failed: {}", t.getMessage());
+                    }
+                },
+                5L, 6L * 60L, TimeUnit.MINUTES);
     }
 
-    /** Stops the Web-ID worker; called when the handler is unregistered. */
+    /** Stops background workers; called when the handler is unregistered. */
     public void close() {
         webIdExecutor.shutdownNow();
+        spoolSweepExecutor.shutdownNow();
     }
 
     /** Every request on the mobile bucket, whatever its query parameters. */
@@ -174,10 +211,13 @@ public class MobileIngestHandler extends DefaultObjectHandler {
         if (!phone.isStarted())
             throw ServiceErrors.notFound("phone lane " + route.laneKey() + " is stopped");
 
-        if ("live".equals(route.action()))
+        if ("live".equals(route.action())) {
+            enforceMobileRateLimit(ctx, route.laneKey(), "live", liveLimiter);
             handleLive(ctx, phone);
-        else
+        } else {
+            enforceMobileRateLimit(ctx, route.laneKey(), "event", eventLimiter);
             handleEvent(ctx, phone, route.laneKey());
+        }
     }
 
     @Override
@@ -265,8 +305,13 @@ public class MobileIngestHandler extends DefaultObjectHandler {
         } catch (IllegalArgumentException e) {
             throw ServiceErrors.badRequest(e.getMessage());
         }
-        if (n42 != null && !looksLikeN42(n42))
-            throw ServiceErrors.badRequest("The 'foreground' file is not an N42 document");
+        if (n42 != null) {
+            try {
+                RADHelper.validateN42Xml(n42);
+            } catch (IllegalArgumentException e) {
+                throw ServiceErrors.badRequest("The 'foreground' file is not a valid N42 document: " + e.getMessage());
+            }
+        }
 
         synchronized (lockFor(laneKey, evt.eventId())) {
             processEvent(ctx, phone, laneKey, evt, n42);
@@ -356,6 +401,7 @@ public class MobileIngestHandler extends DefaultObjectHandler {
             ledger.put(entry);
             send(ctx, HttpServletResponse.SC_CREATED, reply);
         } catch (DataStoreException e) {
+            ServiceErrors.rethrowIfClientError(e);
             throw new IOException("Failed to record phone event " + evt.eventId(), e);
         } catch (SensorHubException e) {
             throw new IOException("Failed to store phone event " + evt.eventId() + " as an occupancy", e);
@@ -500,15 +546,50 @@ public class MobileIngestHandler extends DefaultObjectHandler {
         }
     }
 
+    private void enforceMobileRateLimit(RequestContext ctx, String laneKey, String action, IngestRateLimiter limiter)
+            throws IOException {
+        String principal = ctx.getRequest() != null ? ctx.getRequest().getRemoteUser() : null;
+        if (principal == null || principal.isBlank()) {
+            principal = ctx.getRequest() != null && ctx.getRequest().getRemoteAddr() != null
+                    ? ctx.getRequest().getRemoteAddr()
+                    : "anonymous";
+        }
+        String key = principal.trim() + "|" + laneKey;
+        IngestRateLimiter.Decision decision = limiter.tryAcquire(key);
+        if (!decision.allowed()) {
+            if (decision.shouldLogWarning()) {
+                logger.warn("Rate-limited mobile {} upload for principal '{}' on lane '{}' (retryAfter={}s)",
+                        action, principal, laneKey, decision.retryAfterSeconds());
+            }
+            throw ServiceErrors.tooManyRequests(
+                    "Rate limit exceeded for mobile " + action + " uploads on lane '" + laneKey
+                            + "'; retry after " + decision.retryAfterSeconds() + "s",
+                    decision.retryAfterSeconds());
+        }
+    }
+
     private PhonePushSensor authorizedPhone(RequestContext ctx, String laneKey) throws IOException {
         PhonePushSensor phone = findPhone(laneKey);
         if (phone == null)
             throw ServiceErrors.notFound("phone lane " + laneKey);
-        String user = ctx.getRequest().getRemoteUser();
-        if (user != null && user.startsWith("svc-fed-"))
-            throw ServiceErrors.forbidden("Federation service accounts cannot post to phone lane " + laneKey);
-        if (!phone.allowsUser(user))
+        HttpServletRequest req = ctx.getRequest();
+        Object tokenLane = req != null ? req.getAttribute(BasicSessionAuthenticator.ATTR_MOBILE_TOKEN_LANE_KEY) : null;
+        if (tokenLane instanceof String boundLane && !boundLane.isBlank()) {
+            if (laneKey.equals(boundLane)) {
+                return phone;
+            }
+            throw ServiceErrors.forbidden("Mobile upload token is scoped to lane " + boundLane + ", not " + laneKey);
+        }
+        String user = req != null ? req.getRemoteUser() : null;
+        if (user != null && (user.startsWith("svc-fed-") || user.startsWith("svc-mob-")))
+            throw ServiceErrors.forbidden("Service accounts cannot post to phone lane " + laneKey);
+        if (!phone.allowsUser(user)) {
+            if (!phone.hasAllowedUsers()) {
+                logger.warn("Phone lane {} has no bound device token or allowedUsers; upload from '{}' refused",
+                        laneKey, user != null ? user : "anonymous");
+            }
             throw ServiceErrors.forbidden("phone lane " + laneKey);
+        }
         return phone;
     }
 
@@ -555,11 +636,6 @@ public class MobileIngestHandler extends DefaultObjectHandler {
 
     private Object lockFor(String laneKey, String eventId) {
         return eventLocks[Math.floorMod((laneKey + '/' + eventId).hashCode(), LOCK_STRIPES)];
-    }
-
-    private static boolean looksLikeN42(byte[] data) {
-        String head = new String(data, 0, Math.min(data.length, 4096), StandardCharsets.UTF_8);
-        return head.contains("<RadInstrumentData") || head.contains("<N42InstrumentData");
     }
 
     /** The whole stream, or null when it holds more than {@code limit} bytes. */

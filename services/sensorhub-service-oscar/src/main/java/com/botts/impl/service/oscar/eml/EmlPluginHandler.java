@@ -184,13 +184,16 @@ public class EmlPluginHandler implements IFileHandler {
     }
 
     private void pruneSupersededArchives(String keepFileName) {
+        String keepSigName = keepFileName + ".sig";
         try (Stream<Path> list = Files.list(storageDir)) {
             list.filter(Files::isRegularFile).forEach(p -> {
                 String name = p.getFileName().toString();
-                if (!name.equals(keepFileName)
+                boolean supersededArchive = !name.equals(keepFileName)
                         && !name.equals(ACTIVE_MARKER_FILE)
                         && !name.endsWith(".uploading")
-                        && EmlArchiveExtractor.isSupportedArchiveName(name)) {
+                        && EmlArchiveExtractor.isSupportedArchiveName(name);
+                boolean supersededSig = name.endsWith(".sig") && !name.equals(keepSigName);
+                if (supersededArchive || supersededSig) {
                     try {
                         Files.deleteIfExists(p);
                     } catch (IOException ignored) {

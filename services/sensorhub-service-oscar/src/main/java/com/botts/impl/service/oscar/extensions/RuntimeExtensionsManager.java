@@ -394,6 +394,11 @@ public final class RuntimeExtensionsManager {
         m.put("activeSource", s.loaded() ? "custom" : "unconfigured");
         m.put("fileName", s.fileName());
         m.put("sha256", s.sha256());
+        m.put("archiveSha256", s.sha256());
+        m.put("verificationMode", s.verificationMode());
+        m.put("allowlistEnforced", !EmlLoadedRuntime.configuredAllowedEmlSha256().isEmpty());
+        m.put("ed25519Enforced", EmlLoadedRuntime.configuredEmlSigningPubkeyPath() != null);
+        m.put("unsignedJarsDisabled", EmlLoadedRuntime.isUnsignedJarExtensionsDisabled());
         m.put("versionId", s.versionId());
         m.put("collimatedModelId", s.collimatedModelId());
         m.put("uncollimatedModelId", s.uncollimatedModelId());
@@ -614,6 +619,10 @@ public final class RuntimeExtensionsManager {
     // --- EML Upload & Unload ---
 
     public Object uploadEmlPlugin(String rawName, InputStream in) throws Exception {
+        return uploadEmlPlugin(rawName, in, null);
+    }
+
+    public Object uploadEmlPlugin(String rawName, InputStream in, String detachedSignatureBase64) throws Exception {
         if (emlPluginHandler == null) {
             throw new IllegalStateException("EML plugin handler is not initialized");
         }
@@ -623,21 +632,34 @@ public final class RuntimeExtensionsManager {
         }
         Path stagingDir = PolicyPackManager.resolveSafeTempDir(emlPluginHandler.getStorageDir());
         Path staged = Files.createTempFile(stagingDir, "oscar-eml-upload-", "-" + safeName);
+        Path stagedSig = staged.resolveSibling(staged.getFileName().toString() + ".sig");
+        Path destSig = emlPluginHandler.getStorageDir().resolve(safeName + ".sig");
         try {
             streamBoundedToFile(in, staged, 256L * 1024L * 1024L);
+            if (detachedSignatureBase64 != null && !detachedSignatureBase64.isBlank()) {
+                Files.writeString(stagedSig, detachedSignatureBase64.trim() + "\n", StandardCharsets.UTF_8);
+            }
+            EmlLoadedRuntime.verifyEmlArchiveSupplyChainPolicy(staged, safeName, null);
             EmlLoadedRuntime.enforceUploadedArtifactJarPolicy(safeName, staged);
+            if (Files.isRegularFile(stagedSig)) {
+                moveAtomically(stagedSig, destSig);
+            }
             try (InputStream stagedIn = Files.newInputStream(staged);
                  OutputStream out = emlPluginHandler.handleUpload(safeName)) {
                 stagedIn.transferTo(out);
             }
         } finally {
             Files.deleteIfExists(staged);
+            Files.deleteIfExists(stagedSig);
         }
         if (!emlPluginHandler.handleFile(safeName)) {
+            Files.deleteIfExists(destSig);
             String err = emlPluginHandler.getStatus().lastError();
             String msg = err != null && !err.isBlank() ? err : "Failed validating EML plugin archive";
             if (msg.contains(EmlLoadedRuntime.ENV_DISABLE_UNSIGNED_JARS)
                     || msg.contains(EmlLoadedRuntime.ENV_ALLOWED_EXTENSION_SHA256)
+                    || msg.contains(EmlLoadedRuntime.ENV_EML_ALLOWED_SHA256)
+                    || msg.contains(EmlLoadedRuntime.ENV_EML_SIGNING_PUBKEY)
                     || msg.contains("Unsafe archive entry")) {
                 throw new SecurityException(msg);
             }

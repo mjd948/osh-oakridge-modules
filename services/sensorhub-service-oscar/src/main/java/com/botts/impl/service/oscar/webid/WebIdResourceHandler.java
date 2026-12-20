@@ -10,6 +10,7 @@ import com.botts.impl.service.bucket.util.UploadPolicy;
 import com.google.gson.JsonArray;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.datastore.DataStoreException;
+import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.model.WebIdAnalysis;
 import org.sensorhub.impl.utils.rad.webid.WebIdAnalyzer;
 import org.sensorhub.impl.utils.rad.webid.WebIdClient;
@@ -68,6 +69,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         var objectKey = ctx.getObjectKey();
         var sec = ctx.getSecurityHandler();
         sec.checkPermission(sec.getBucketPermission(bucketName).put);
+        enforceNonAdminWriteRateLimit(ctx, bucketName);
 
         ParsedUpload parsed = parseUpload(ctx);
         WebIdRequestContext webIdContext = parsed.webIdContext();
@@ -76,6 +78,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             String targetKey = (objectKey != null && !objectKey.isBlank())
                     ? objectKey
                     : webIdContext.getForegroundFileName();
+            validateN42IfXmlPayload(targetKey, parsed.foregroundContentType(), webIdContext.getForegroundData());
             if (targetKey != null && !targetKey.isBlank()) {
                 Map<String, String> metadata = buildObjectMetadata(ctx, targetKey, parsed.foregroundContentType());
                 UploadPolicy.validateUpload(targetKey, metadata);
@@ -89,6 +92,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                     );
                     ctx.getResponse().setStatus(existed ? HttpServletResponse.SC_OK : HttpServletResponse.SC_CREATED);
                 } catch (DataStoreException e) {
+                    ServiceErrors.rethrowIfClientError(e);
                     throw new IOException(IBucketStore.FAILED_PUT_OBJECT + bucketName, e);
                 }
             } else {
@@ -104,6 +108,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 try {
                     storeAnalysisJson(webIdContext.getBucketName(), analysis);
                 } catch (DataStoreException e) {
+                    ServiceErrors.rethrowIfClientError(e);
                     throw new IOException(IBucketStore.FAILED_PUT_OBJECT + bucketName, e);
                 }
             }
@@ -117,9 +122,24 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         var bucketName = ctx.getBucketName();
         var sec = ctx.getSecurityHandler();
         sec.checkPermission(sec.getBucketPermission(bucketName).create);
+        enforceNonAdminWriteRateLimit(ctx, bucketName);
 
         ParsedUpload parsed = parseUpload(ctx);
         WebIdRequestContext webIdContext = parsed.webIdContext();
+        // Validate every XML/N42 payload strictly before persisting anything to disk.
+        if (webIdContext.getForegroundData() != null) {
+            validateN42IfXmlPayload(webIdContext.getForegroundFileName(), parsed.foregroundContentType(),
+                    webIdContext.getForegroundData());
+        }
+        if (webIdContext.getBackgroundData() != null) {
+            validateN42IfXmlPayload(webIdContext.getBackgroundFileName(), parsed.backgroundContentType(),
+                    webIdContext.getBackgroundData());
+        }
+        for (ExtraAttachment extra : parsed.extraAttachments()) {
+            if (extra.data() != null) {
+                validateN42IfXmlPayload(extra.fileName(), extra.contentType(), extra.data());
+            }
+        }
         List<String> resourceURIs = new ArrayList<>();
 
         // Store foreground first so returned [fgURI, bgURI] aligns with AdjudicationDetail upload order
@@ -155,6 +175,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             } catch (InvalidRequestException e) {
                 throw e;
             } catch (Exception e) {
+                ServiceErrors.rethrowIfClientError(e);
                 throw new IOException("Failed to put foreground data in bucket store", e);
             }
         }
@@ -176,6 +197,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 resourceURIs.add(bucketStore.getRelativeResourceURI(bucketName, bgKey));
                 ctx.getResponse().setStatus(HttpServletResponse.SC_CREATED);
             } catch (DataStoreException e) {
+                ServiceErrors.rethrowIfClientError(e);
                 logger.error("Failed to put background data from {} in bucket store", bgKey, e);
             }
         }
@@ -203,6 +225,7 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             } catch (InvalidRequestException e) {
                 throw e;
             } catch (DataStoreException e) {
+                ServiceErrors.rethrowIfClientError(e);
                 throw new IOException(IBucketStore.FAILED_CREATE_OBJECT + bucketName, e);
             }
         }
@@ -221,11 +244,33 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 try {
                     storeAnalysisJson(webIdContext.getBucketName(), analysis);
                 } catch (DataStoreException e) {
+                    ServiceErrors.rethrowIfClientError(e);
                     throw new IOException(IBucketStore.FAILED_CREATE_OBJECT + bucketName, e);
                 }
             }
         } else {
             webIdAnalyzer.publishLocalN42Report(webIdContext);
+        }
+    }
+
+    private static void validateN42IfXmlPayload(String fileName, String contentType, byte[] data)
+            throws InvalidRequestException {
+        if (data == null) {
+            return;
+        }
+        String lowerName = fileName != null ? fileName.trim().toLowerCase(Locale.ROOT) : "";
+        String lowerCt = contentType != null ? contentType.trim().toLowerCase(Locale.ROOT) : "";
+        boolean isN42OrXml = lowerName.endsWith(".n42")
+                || lowerName.endsWith(".xml")
+                || lowerCt.contains("application/xml")
+                || lowerCt.contains("text/xml");
+        if (!isN42OrXml) {
+            return;
+        }
+        try {
+            RADHelper.validateN42Xml(data);
+        } catch (IllegalArgumentException e) {
+            throw ServiceErrors.badRequest("Invalid N42 XML payload: " + e.getMessage());
         }
     }
 

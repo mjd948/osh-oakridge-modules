@@ -11,6 +11,7 @@ version (`v` in every phone body). They are the source of truth for the contract
 | `v1/lane-reply.json` | `GET /sensorhub/buckets/mobile/<lane>` answer | both |
 | `v1/event.json` | the `event` field of `POST …/event` | both |
 | `v1/event-reply.json`, `v1/event-conflict-reply.json` | its answers (201/200, 409) | both |
+| `v1/pairing-payload.json` | QR / JSON pairing payload (`oscar_mob_*` lane-bound Bearer token + optional SPKI pin) | both |
 | `v1/adjudication-command.json` | a secondary-inspection adjudication, stock ORNL API | OSCAR-MIKE; nightly `contract-check.sh` |
 | `v1/stock-api.json` | the stock ORNL routes, definitions, adjudication fields and codes the phone uses | nightly `contract-check.sh` |
 

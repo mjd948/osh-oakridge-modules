@@ -89,5 +89,10 @@ public class PhoneContractFixturesTest {
             assertTrue("live-reply.json lacks " + key, fixture("live-reply.json").contains("\"" + key + "\""));
         for (String key : new String[] {"laneUid", "laneKey", "started", "connected", "serverTime"})
             assertTrue("lane-reply.json lacks " + key, fixture("lane-reply.json").contains("\"" + key + "\""));
+        String pair = fixture("pairing-payload.json");
+        for (String key : new String[] {"v", "type", "url", "lane", "token", "spkiSha256"})
+            assertTrue("pairing-payload.json lacks " + key, pair.contains("\"" + key + "\""));
+        assertTrue(pair.contains("\"oscar-mobile-pair\""));
+        assertTrue(pair.contains("\"oscar_mob_"));
     }
 }

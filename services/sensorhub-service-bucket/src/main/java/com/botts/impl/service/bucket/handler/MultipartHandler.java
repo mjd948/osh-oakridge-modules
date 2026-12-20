@@ -100,6 +100,7 @@ public record MultipartHandler(IBucketStore bucketStore, long maxFileSizeBytes) 
         } catch (InvalidRequestException e) {
             throw e;
         } catch (DataStoreException e) {
+            ServiceErrors.rethrowIfClientError(e);
             throw ServiceErrors.internalError(IBucketStore.FAILED_CREATE_OBJECT + bucketName);
         } finally {
             if (result != null) {
@@ -170,6 +171,7 @@ public record MultipartHandler(IBucketStore bucketStore, long maxFileSizeBytes) 
         } catch (InvalidRequestException e) {
             throw e;
         } catch (DataStoreException e) {
+            ServiceErrors.rethrowIfClientError(e);
             throw ServiceErrors.internalError(IBucketStore.FAILED_PUT_OBJECT + bucketName);
         } finally {
             if (result != null) {

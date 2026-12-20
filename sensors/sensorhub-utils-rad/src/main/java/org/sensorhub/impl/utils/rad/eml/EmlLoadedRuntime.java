@@ -13,10 +13,16 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.CodeSigner;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -48,6 +54,10 @@ public final class EmlLoadedRuntime implements AutoCloseable {
     public static final String PROP_ALLOW_UNSIGNED_EXTENSIONS = "oscar.extensions.allowUnsigned";
     public static final String ENV_ALLOWED_EXTENSION_SHA256 = "OSCAR_ALLOWED_EXTENSION_SHA256";
     public static final String PROP_ALLOWED_EXTENSION_SHA256 = "oscar.extensions.allowedSha256";
+    public static final String ENV_EML_ALLOWED_SHA256 = "OSCAR_EML_ALLOWED_SHA256";
+    public static final String PROP_EML_ALLOWED_SHA256 = "oscar.eml.allowedSha256";
+    public static final String ENV_EML_SIGNING_PUBKEY = "OSCAR_EML_SIGNING_PUBKEY";
+    public static final String PROP_EML_SIGNING_PUBKEY = "oscar.eml.signingPubkey";
 
     private static final Logger logger = LoggerFactory.getLogger(EmlLoadedRuntime.class);
     private static final Object GLOBAL_INIT_LOCK = new Object();
@@ -132,11 +142,13 @@ public final class EmlLoadedRuntime implements AutoCloseable {
     private EmlLoadedRuntime(
             String archiveFileName,
             String sha256,
-            EmlArchiveExtractor.ExtractedBundle bundle) throws Exception {
+            EmlArchiveExtractor.ExtractedBundle bundle,
+            String archiveVerificationMode) throws Exception {
         this.extractedRoot = bundle.rootDir();
         this.configDir = bundle.configDir();
 
-        verifyJarExtensionPolicy(bundle.jarFiles(), archiveFileName, sha256);
+        String effectiveVerificationMode = verifyJarExtensionPolicy(
+                bundle.jarFiles(), archiveFileName, sha256, archiveVerificationMode);
 
         URL[] urls = new URL[bundle.jarFiles().size()];
         for (int i = 0; i < bundle.jarFiles().size(); i++) {
@@ -229,7 +241,8 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                             collModel,
                             uncollModel,
                             Instant.now(),
-                            "");
+                            "",
+                            effectiveVerificationMode);
                 } else {
                     this.customAlgorithm = null;
                     this.collimatedModelFile = resolveModelFile(configDir, true);
@@ -345,7 +358,8 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                             detectedCollimatedModel,
                             uncollimatedModelHint,
                             Instant.now(),
-                            "");
+                            "",
+                            effectiveVerificationMode);
                 }
             }
         } catch (Throwable t) {
@@ -366,7 +380,15 @@ public final class EmlLoadedRuntime implements AutoCloseable {
 
     public static EmlLoadedRuntime open(String archiveFileName, String sha256, EmlArchiveExtractor.ExtractedBundle bundle)
             throws Exception {
-        return new EmlLoadedRuntime(archiveFileName, sha256, bundle);
+        return new EmlLoadedRuntime(archiveFileName, sha256, bundle, EmlRuntimeStatus.MODE_AUDIT_ONLY);
+    }
+
+    public static EmlLoadedRuntime open(
+            String archiveFileName,
+            String sha256,
+            EmlArchiveExtractor.ExtractedBundle bundle,
+            String verificationMode) throws Exception {
+        return new EmlLoadedRuntime(archiveFileName, sha256, bundle, verificationMode);
     }
 
     public EmlRuntimeStatus getStatus() {
@@ -1051,10 +1073,36 @@ public final class EmlLoadedRuntime implements AutoCloseable {
      * archive or JAR SHA-256 matches an entry in this set may be uploaded or loaded.
      */
     public static Set<String> configuredAllowedExtensionSha256() {
-        String raw = System.getProperty(PROP_ALLOWED_EXTENSION_SHA256);
+        return parseSha256Set(System.getProperty(PROP_ALLOWED_EXTENSION_SHA256), System.getenv(ENV_ALLOWED_EXTENSION_SHA256));
+    }
+
+    /**
+     * Returns the EML-specific SHA-256 allowlist ({@code OSCAR_EML_ALLOWED_SHA256}) merged with
+     * any global extension allowlist ({@code OSCAR_ALLOWED_EXTENSION_SHA256}).
+     */
+    public static Set<String> configuredAllowedEmlSha256() {
+        Set<String> merged = new LinkedHashSet<>(configuredAllowedExtensionSha256());
+        merged.addAll(parseSha256Set(System.getProperty(PROP_EML_ALLOWED_SHA256), System.getenv(ENV_EML_ALLOWED_SHA256)));
+        return merged;
+    }
+
+    /**
+     * Returns the optional Ed25519 public key file path configured via {@code OSCAR_EML_SIGNING_PUBKEY}
+     * (or {@code -Doscar.eml.signingPubkey}), or {@code null} when Ed25519 signature pinning is not enabled.
+     */
+    public static Path configuredEmlSigningPubkeyPath() {
+        String raw = System.getProperty(PROP_EML_SIGNING_PUBKEY);
         if (raw == null || raw.isBlank()) {
-            raw = System.getenv(ENV_ALLOWED_EXTENSION_SHA256);
+            raw = System.getenv(ENV_EML_SIGNING_PUBKEY);
         }
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return Paths.get(raw.trim()).toAbsolutePath().normalize();
+    }
+
+    private static Set<String> parseSha256Set(String propVal, String envVal) {
+        String raw = (propVal != null && !propVal.isBlank()) ? propVal : envVal;
         if (raw == null || raw.isBlank()) {
             return Set.of();
         }
@@ -1069,29 +1117,139 @@ public final class EmlLoadedRuntime implements AutoCloseable {
     }
 
     /**
+     * Enforces optional fail-closed EML archive supply-chain controls BEFORE extraction or classloading:
+     * <ul>
+     *   <li>When {@code OSCAR_EML_SIGNING_PUBKEY} is configured, verifies the detached Ed25519 signature
+     *       at {@code <archivePath>.sig} (raw 64-byte or base64).</li>
+     *   <li>When {@code OSCAR_EML_ALLOWED_SHA256} (or {@code OSCAR_ALLOWED_EXTENSION_SHA256}) is configured,
+     *       requires the archive SHA-256 to match an approved digest.</li>
+     * </ul>
+     *
+     * @return the achieved verification mode ({@code ed25519-signed}, {@code sha256-allowlist}, or {@code audit-only}).
+     */
+    public static String verifyEmlArchiveSupplyChainPolicy(Path archivePath, String archiveName, String archiveSha256)
+            throws IOException {
+        String normSha = archiveSha256 != null ? archiveSha256.trim().toLowerCase(Locale.ROOT) : sha256Hex(archivePath);
+        boolean ed25519Verified = false;
+        Path pubKeyPath = configuredEmlSigningPubkeyPath();
+        if (pubKeyPath != null) {
+            Path sigPath = archivePath.resolveSibling(archivePath.getFileName().toString() + ".sig");
+            verifyDetachedEd25519Signature(archivePath, sigPath, pubKeyPath, archiveName);
+            ed25519Verified = true;
+            logger.info("[SECURITY AUDIT] Verified Ed25519 signature for EML plugin '{}' (sha256={}).",
+                    archiveName, normSha);
+        }
+
+        Set<String> allowedDigests = configuredAllowedEmlSha256();
+        boolean allowlisted = !allowedDigests.isEmpty() && allowedDigests.contains(normSha);
+        if (!allowedDigests.isEmpty() && !allowlisted) {
+            throw new SecurityException("EML plugin archive '" + archiveName
+                    + "' (sha256=" + normSha + ") is not in " + ENV_EML_ALLOWED_SHA256
+                    + " / " + ENV_ALLOWED_EXTENSION_SHA256 + " allowlist.");
+        }
+        if (ed25519Verified) {
+            return EmlRuntimeStatus.MODE_ED25519_SIGNED;
+        }
+        if (allowlisted) {
+            return EmlRuntimeStatus.MODE_SHA256_ALLOWLIST;
+        }
+        return EmlRuntimeStatus.MODE_AUDIT_ONLY;
+    }
+
+    private static void verifyDetachedEd25519Signature(
+            Path archivePath, Path sigPath, Path pubKeyPath, String archiveName) throws IOException {
+        if (!Files.isRegularFile(pubKeyPath)) {
+            throw new SecurityException("Configured " + ENV_EML_SIGNING_PUBKEY
+                    + " file does not exist: " + pubKeyPath);
+        }
+        if (!Files.isRegularFile(sigPath)) {
+            throw new SecurityException("EML plugin archive '" + archiveName
+                    + "' is missing required detached Ed25519 signature '" + sigPath.getFileName()
+                    + "' (required by " + ENV_EML_SIGNING_PUBKEY + ").");
+        }
+        try {
+            PublicKey pubKey = loadEd25519PublicKey(pubKeyPath);
+            byte[] rawSig = Files.readAllBytes(sigPath);
+            byte[] sigBytes = decodeEd25519SignatureBytes(rawSig);
+            Signature verifier = Signature.getInstance("Ed25519");
+            verifier.initVerify(pubKey);
+            byte[] buf = new byte[65_536];
+            try (InputStream in = Files.newInputStream(archivePath)) {
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    verifier.update(buf, 0, n);
+                }
+            }
+            if (!verifier.verify(sigBytes)) {
+                throw new SecurityException("Ed25519 signature verification FAILED for EML plugin archive '"
+                        + archiveName + "' (" + ENV_EML_SIGNING_PUBKEY + ").");
+            }
+        } catch (SecurityException se) {
+            throw se;
+        } catch (Exception e) {
+            throw new SecurityException("Ed25519 signature verification failed for EML plugin archive '"
+                    + archiveName + "': " + e.getMessage(), e);
+        }
+    }
+
+    private static PublicKey loadEd25519PublicKey(Path pubKeyPath) throws Exception {
+        String pem = Files.readString(pubKeyPath, StandardCharsets.UTF_8);
+        String body = pem
+                .replace("-----BEGIN PUBLIC KEY-----", "")
+                .replace("-----END PUBLIC KEY-----", "")
+                .replaceAll("\\s+", "");
+        byte[] der = Base64.getDecoder().decode(body);
+        return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(der));
+    }
+
+    private static byte[] decodeEd25519SignatureBytes(byte[] raw) {
+        if (raw.length == 64) {
+            return raw;
+        }
+        String text = new String(raw, StandardCharsets.UTF_8).trim().replaceAll("\\s+", "");
+        byte[] decoded = Base64.getDecoder().decode(text);
+        if (decoded.length != 64) {
+            throw new SecurityException("Invalid Ed25519 signature length (" + decoded.length + " bytes; expected 64)");
+        }
+        return decoded;
+    }
+
+    /**
      * Enforces JAR integrity, entry path safety, optional SHA-256 allowlisting, and the
      * {@code OSCAR_DISABLE_UNSIGNED_JAR_EXTENSIONS} kill-switch before loading extension JARs
      * into a {@link URLClassLoader}.
      */
     public static void verifyJarExtensionPolicy(List<Path> jarFiles, String archiveName, String archiveSha256)
             throws IOException {
+        verifyJarExtensionPolicy(jarFiles, archiveName, archiveSha256, EmlRuntimeStatus.MODE_AUDIT_ONLY);
+    }
+
+    private static String verifyJarExtensionPolicy(
+            List<Path> jarFiles, String archiveName, String archiveSha256, String archiveVerificationMode)
+            throws IOException {
         if (jarFiles == null || jarFiles.isEmpty()) {
-            return;
+            return archiveVerificationMode != null ? archiveVerificationMode : EmlRuntimeStatus.MODE_AUDIT_ONLY;
         }
         boolean disableUnsigned = isUnsignedJarExtensionsDisabled();
-        Set<String> allowedDigests = configuredAllowedExtensionSha256();
+        Set<String> allowedDigests = configuredAllowedEmlSha256();
         String normArchiveSha = archiveSha256 != null ? archiveSha256.trim().toLowerCase(Locale.ROOT) : "";
         boolean archiveAllowlisted = !normArchiveSha.isEmpty() && allowedDigests.contains(normArchiveSha);
+        boolean ed25519Verified = EmlRuntimeStatus.MODE_ED25519_SIGNED.equals(archiveVerificationMode);
+        boolean allJarsSigned = true;
 
         for (Path jarPath : jarFiles) {
             String jarSha = sha256Hex(jarPath);
             boolean jarAllowlisted = archiveAllowlisted || allowedDigests.contains(jarSha);
             if (!allowedDigests.isEmpty() && !jarAllowlisted) {
                 throw new SecurityException("Runtime extension JAR '" + jarPath.getFileName()
-                        + "' (sha256=" + jarSha + ") is not in OSCAR_ALLOWED_EXTENSION_SHA256 allowlist.");
+                        + "' (sha256=" + jarSha + ") is not in " + ENV_EML_ALLOWED_SHA256
+                        + " / " + ENV_ALLOWED_EXTENSION_SHA256 + " allowlist.");
             }
             boolean signed = inspectAndVerifyJarEntries(jarPath);
-            if (!signed && disableUnsigned && !jarAllowlisted) {
+            if (!signed) {
+                allJarsSigned = false;
+            }
+            if (!signed && disableUnsigned && !jarAllowlisted && !ed25519Verified) {
                 throw new SecurityException("Unsigned runtime extension JAR '" + jarPath.getFileName()
                         + "' is rejected because unsigned JAR extensions are disabled ("
                         + ENV_DISABLE_UNSIGNED_JARS + "=true). Sign the JAR or pin its SHA-256 in "
@@ -1099,11 +1257,21 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             }
             if (!signed) {
                 logger.warn("[SECURITY AUDIT] Loading unsigned runtime extension JAR '{}' from '{}' (sha256={}). "
-                                + "Set {}=true or pin digests via {} to restrict unsigned JAR loading.",
+                                + "Set {}=true or pin digests via {} / {} to restrict unsigned JAR loading.",
                         jarPath.getFileName(), archiveName, jarSha,
-                        ENV_DISABLE_UNSIGNED_JARS, ENV_ALLOWED_EXTENSION_SHA256);
+                        ENV_DISABLE_UNSIGNED_JARS, ENV_EML_ALLOWED_SHA256, ENV_ALLOWED_EXTENSION_SHA256);
             }
         }
+        if (ed25519Verified) {
+            return EmlRuntimeStatus.MODE_ED25519_SIGNED;
+        }
+        if (archiveAllowlisted || !allowedDigests.isEmpty()) {
+            return EmlRuntimeStatus.MODE_SHA256_ALLOWLIST;
+        }
+        if (allJarsSigned) {
+            return EmlRuntimeStatus.MODE_JAR_SIGNED;
+        }
+        return EmlRuntimeStatus.MODE_AUDIT_ONLY;
     }
 
     /**

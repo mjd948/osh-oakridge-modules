@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "oscar-mobile-pair",
+  "url": "https://oscar.example.ts.net",
+  "lane": "MIKE-01",
+  "token": "oscar_mob_a1b2c3_ExampleStatelessLaneBoundTokenValue1234",
+  "spkiSha256": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+}

@@ -31,8 +31,8 @@ public class PhonePushConfig extends SensorConfig {
     @DisplayInfo(label = "Serial Number", desc = "Lane key the phone posts to; set by the Mobile Detector System")
     public String serialNumber;
 
-    @DisplayInfo(label = "Allowed Users", desc = "User IDs that may post to this lane. Leave empty to allow any user "
-            + "with create permission on the mobile bucket.")
+    @DisplayInfo(label = "Allowed Users", desc = "Optional local user IDs allowed to post to this lane via HTTP Basic. "
+            + "When empty, uploads require a lane-bound oscar_mob_* device token (fail-closed).")
     public List<String> allowedUsers = new ArrayList<>();
 
     @DisplayInfo(label = "Silence Timeout (s)", desc = "Seconds without a live upload before the phone is shown offline")

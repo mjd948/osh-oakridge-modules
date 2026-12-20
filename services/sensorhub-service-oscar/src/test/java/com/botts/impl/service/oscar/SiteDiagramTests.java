@@ -71,8 +71,9 @@ public class SiteDiagramTests {
             String objectKey = "Screenshot 2026-09-19 083137.PNG";
 
             assertTrue(handler.isValidFileType(browserFilename, "image/png"));
+            byte[] pngHeader = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D};
             try (OutputStream upload = handler.handleUpload(browserFilename)) {
-                upload.write("image data".getBytes(StandardCharsets.UTF_8));
+                upload.write(pngHeader);
             }
 
             assertTrue(handler.handleFile(browserFilename, config));

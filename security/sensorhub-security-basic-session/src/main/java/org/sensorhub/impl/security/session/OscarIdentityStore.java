@@ -71,7 +71,10 @@ public final class OscarIdentityStore {
     public static final String ROLE_MOBILE_INGEST = "mobile-ingest";
     public static final String FED_SERVICE_USER_PREFIX = "svc-fed-";
     public static final String FED_TOKEN_PREFIX = "oscar_fed_";
+    public static final String MOBILE_SERVICE_USER_PREFIX = "svc-mob-";
+    public static final String MOBILE_TOKEN_PREFIX = "oscar_mob_";
     public static final String INVITE_TOKEN_PREFIX = "oscar_inv_";
+    public static final Pattern MOBILE_LANE_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
     public static final int DEFAULT_INVITE_EXPIRY_HOURS = 168; // 7 days
     public static final int MAX_BULK_ENROLL_USERS = 500;
 
@@ -158,6 +161,20 @@ public final class OscarIdentityStore {
         public volatile long lastUsedAt;
     }
 
+    public static final class MobileTokenRecord {
+        public String id;
+        public String serviceUserId;
+        public String label;
+        public String laneKey;
+        public String tokenSha256;
+        public String tokenPrefix;
+        public boolean enabled = true;
+        public long createdAt;
+        public String createdBy;
+        public long expiresAt;
+        public volatile long lastUsedAt;
+    }
+
     public static final class EnrollmentInviteRecord {
         public String id;
         public String username;
@@ -173,6 +190,7 @@ public final class OscarIdentityStore {
         Map<String, UserProfileRecord> users = new LinkedHashMap<>();
         Map<String, PersistedSession> sessions = new LinkedHashMap<>();
         Map<String, FederationTokenRecord> federationTokens = new LinkedHashMap<>();
+        Map<String, MobileTokenRecord> mobileTokens = new LinkedHashMap<>();
         Map<String, EnrollmentInviteRecord> enrollmentInvites = new LinkedHashMap<>();
     }
 
@@ -195,6 +213,8 @@ public final class OscarIdentityStore {
     }
 
     public record CreatedFederationToken(FederationTokenRecord metadata, String rawToken) {}
+
+    public record CreatedMobileToken(MobileTokenRecord metadata, String rawToken) {}
 
     public record CreatedOrResetUserResult(UserProfileRecord profile, String role, String generatedPassword) {}
 
@@ -233,6 +253,14 @@ public final class OscarIdentityStore {
         return username != null && username.trim().toLowerCase(Locale.ROOT).startsWith(FED_SERVICE_USER_PREFIX);
     }
 
+    public static boolean isMobileServiceUser(String username) {
+        return username != null && username.trim().toLowerCase(Locale.ROOT).startsWith(MOBILE_SERVICE_USER_PREFIX);
+    }
+
+    public static boolean isInternalServiceUser(String username) {
+        return isFederationServiceUser(username) || isMobileServiceUser(username);
+    }
+
     public static boolean isExternalSsoAuthSource(String authSource) {
         if (authSource == null)
             return false;
@@ -250,6 +278,8 @@ public final class OscarIdentityStore {
     private final Map<String, PersistedSession> sessionsByHash = new ConcurrentHashMap<>();
     private final Map<String, FederationTokenRecord> federationTokensByHash = new ConcurrentHashMap<>();
     private final Map<String, FederationTokenRecord> federationTokensById = new ConcurrentHashMap<>();
+    private final Map<String, MobileTokenRecord> mobileTokensByHash = new ConcurrentHashMap<>();
+    private final Map<String, MobileTokenRecord> mobileTokensById = new ConcurrentHashMap<>();
     private final Map<String, EnrollmentInviteRecord> enrollmentInvitesByHash = new ConcurrentHashMap<>();
     private final Map<String, PendingChallenge> challenges = new ConcurrentHashMap<>();
     private final Map<String, RateBucket> rateBuckets = new ConcurrentHashMap<>();
@@ -469,6 +499,14 @@ public final class OscarIdentityStore {
                     }
                 }
             }
+            if (root.mobileTokens != null) {
+                for (MobileTokenRecord tok : root.mobileTokens.values()) {
+                    if (tok != null && tok.id != null && tok.tokenSha256 != null && tok.laneKey != null) {
+                        mobileTokensById.put(tok.id, tok);
+                        mobileTokensByHash.put(tok.tokenSha256, tok);
+                    }
+                }
+            }
             if (root.enrollmentInvites != null) {
                 long now = System.currentTimeMillis();
                 for (EnrollmentInviteRecord inv : root.enrollmentInvites.values()) {
@@ -489,25 +527,36 @@ public final class OscarIdentityStore {
         long now = System.currentTimeMillis();
         boolean dirty = false;
         boolean realmDirty = false;
-        Set<String> activeFedServiceUsers = new LinkedHashSet<>();
+        Set<String> activeServiceUsers = new LinkedHashSet<>();
         for (FederationTokenRecord tok : federationTokensById.values()) {
             if (tok == null || tok.serviceUserId == null)
                 continue;
             boolean expired = tok.expiresAt > 0 && now >= tok.expiresAt;
             if (tok.enabled && !expired) {
-                activeFedServiceUsers.add(tok.serviceUserId);
+                activeServiceUsers.add(tok.serviceUserId);
             } else if (securityManager.getUserInfo(tok.serviceUserId) != null) {
                 removeRealmUser(tok.serviceUserId);
                 realmDirty = true;
             }
         }
-        List<String> staleFedUsers = new ArrayList<>();
+        for (MobileTokenRecord tok : mobileTokensById.values()) {
+            if (tok == null || tok.serviceUserId == null)
+                continue;
+            boolean expired = tok.expiresAt > 0 && now >= tok.expiresAt;
+            if (tok.enabled && !expired) {
+                activeServiceUsers.add(tok.serviceUserId);
+            } else if (securityManager.getUserInfo(tok.serviceUserId) != null) {
+                removeRealmUser(tok.serviceUserId);
+                realmDirty = true;
+            }
+        }
+        List<String> staleServiceUsers = new ArrayList<>();
         for (IUserInfo user : registry.values()) {
             if (user == null || user.getId() == null)
                 continue;
-            if (isFederationServiceUser(user.getId())) {
-                if (!activeFedServiceUsers.contains(user.getId())) {
-                    staleFedUsers.add(user.getId());
+            if (isInternalServiceUser(user.getId())) {
+                if (!activeServiceUsers.contains(user.getId())) {
+                    staleServiceUsers.add(user.getId());
                 }
                 continue;
             }
@@ -533,8 +582,8 @@ public final class OscarIdentityStore {
                 realmDirty = true;
             }
         }
-        for (String staleFed : staleFedUsers) {
-            removeRealmUser(staleFed);
+        for (String staleSvc : staleServiceUsers) {
+            removeRealmUser(staleSvc);
             realmDirty = true;
         }
         if (dirty)
@@ -570,6 +619,9 @@ public final class OscarIdentityStore {
             }
             for (FederationTokenRecord tok : federationTokensById.values()) {
                 root.federationTokens.put(tok.id, tok);
+            }
+            for (MobileTokenRecord tok : mobileTokensById.values()) {
+                root.mobileTokens.put(tok.id, tok);
             }
             long saveNow = System.currentTimeMillis();
             for (EnrollmentInviteRecord inv : enrollmentInvitesByHash.values()) {
@@ -755,7 +807,7 @@ public final class OscarIdentityStore {
             return null;
 
         long now = System.currentTimeMillis();
-        if (isFederationServiceUser(session.username)
+        if (isInternalServiceUser(session.username)
                 || session.isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
                 || !isUserActive(session.username)) {
             sessionsByHash.remove(tokenHash);
@@ -809,7 +861,7 @@ public final class OscarIdentityStore {
     public void pruneExpiredSessions(long idleTimeoutMillis, long absoluteTimeoutMillis) {
         long now = System.currentTimeMillis();
         boolean removed = sessionsByHash.entrySet().removeIf(entry ->
-                isFederationServiceUser(entry.getValue().username)
+                isInternalServiceUser(entry.getValue().username)
                         || entry.getValue().isExpired(now, idleTimeoutMillis, absoluteTimeoutMillis)
                         || !isUserActive(entry.getValue().username));
         boolean removedInvites = enrollmentInvitesByHash.entrySet().removeIf(entry ->
@@ -824,6 +876,16 @@ public final class OscarIdentityStore {
     private synchronized boolean purgeInactiveFederationRealmUsers(long now) {
         boolean changed = false;
         for (FederationTokenRecord rec : federationTokensById.values()) {
+            if (rec == null || rec.serviceUserId == null)
+                continue;
+            boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+            if ((!rec.enabled || expired) && securityManager != null
+                    && securityManager.getUserInfo(rec.serviceUserId) != null) {
+                removeRealmUser(rec.serviceUserId);
+                changed = true;
+            }
+        }
+        for (MobileTokenRecord rec : mobileTokensById.values()) {
             if (rec == null || rec.serviceUserId == null)
                 continue;
             boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
@@ -892,7 +954,7 @@ public final class OscarIdentityStore {
             return null;
         String match = null;
         for (String id : registry.keySet()) {
-            if (id == null || id.startsWith(FED_SERVICE_USER_PREFIX) || !id.equalsIgnoreCase(username))
+            if (id == null || isInternalServiceUser(id) || !id.equalsIgnoreCase(username))
                 continue;
             if (match != null)
                 return null;
@@ -1060,8 +1122,8 @@ public final class OscarIdentityStore {
         if (username == null || !USERNAME_PATTERN.matcher(username.trim()).matches())
             throw new IllegalArgumentException("Username must be 2–64 characters using letters, numbers, '.', '_', '@', or '-'");
         String cleanUser = username.trim();
-        if (cleanUser.toLowerCase(Locale.ROOT).startsWith(FED_SERVICE_USER_PREFIX))
-            throw new IllegalArgumentException("Prefix 'svc-fed-' is reserved for federation service tokens");
+        if (isInternalServiceUser(cleanUser))
+            throw new IllegalArgumentException("Prefixes 'svc-fed-' and 'svc-mob-' are reserved for internal service tokens");
 
         if (securityManager.getUserInfo(cleanUser) != null)
             throw new IllegalArgumentException("User already exists: " + cleanUser);
@@ -1122,8 +1184,8 @@ public final class OscarIdentityStore {
         if (username == null || username.isBlank())
             throw new IllegalArgumentException("External SSO username is required");
         String clean = username.trim();
-        if (isFederationServiceUser(clean))
-            throw new SecurityException("Federation service usernames cannot authenticate via SSO");
+        if (isInternalServiceUser(clean))
+            throw new SecurityException("Internal service usernames cannot authenticate via SSO");
 
         String resolved = resolveUsername(clean);
         IUserInfo existing = securityManager != null ? securityManager.getUserInfo(resolved) : null;
@@ -1172,7 +1234,7 @@ public final class OscarIdentityStore {
                                                      Boolean enabled,
                                                      Collection<String> allowedViews) {
         IUserInfo existing = securityManager.getUserInfo(targetUsername);
-        if (existing == null || targetUsername.startsWith(FED_SERVICE_USER_PREFIX))
+        if (existing == null || isInternalServiceUser(targetUsername))
             throw new IllegalArgumentException("User not found: " + targetUsername);
 
         UserProfileRecord profile = ensureProfile(targetUsername);
@@ -1241,7 +1303,7 @@ public final class OscarIdentityStore {
                                                                     String explicitPassword,
                                                                     boolean mustChangePassword) {
         IUserInfo existing = securityManager.getUserInfo(targetUsername);
-        if (existing == null || isFederationServiceUser(targetUsername))
+        if (existing == null || isInternalServiceUser(targetUsername))
             throw new IllegalArgumentException("User not found: " + targetUsername);
         UserProfileRecord profile = ensureProfile(targetUsername);
         if (isExternalSsoAuthSource(profile.authSource))
@@ -1369,8 +1431,8 @@ public final class OscarIdentityStore {
                                                String currentPassword,
                                                String newPassword,
                                                String keepSessionRawToken) {
-        if (isFederationServiceUser(username))
-            throw new SecurityException("Federation service accounts cannot change passwords");
+        if (isInternalServiceUser(username))
+            throw new SecurityException("Internal service accounts cannot change passwords");
         if (isPhoneUploadRole(getPrimaryRole(username)))
             throw new SecurityException("Self-service password changes are disabled for mobile-ingest phone upload accounts");
         IUserInfo existing = securityManager.getUserInfo(username);
@@ -1405,8 +1467,8 @@ public final class OscarIdentityStore {
                                                           String currentPassword,
                                                           String newPassword,
                                                           String keepSessionRawToken) {
-        if (isFederationServiceUser(username))
-            throw new SecurityException("Federation service accounts cannot change passwords");
+        if (isInternalServiceUser(username))
+            throw new SecurityException("Internal service accounts cannot change passwords");
         if (isPhoneUploadRole(getPrimaryRole(username)))
             throw new SecurityException("Self-service password changes are disabled for mobile-ingest phone upload accounts");
         IUserInfo existing = securityManager.getUserInfo(username);
@@ -1442,7 +1504,7 @@ public final class OscarIdentityStore {
      */
     public synchronized boolean upgradePasswordHashIfNeeded(String username, String verifiedPlainPassword) {
         if (username == null || verifiedPlainPassword == null || verifiedPlainPassword.isEmpty()
-                || isFederationServiceUser(username)) {
+                || isInternalServiceUser(username)) {
             return false;
         }
         IUserInfo existing = securityManager != null ? securityManager.getUserInfo(username) : null;
@@ -1463,7 +1525,7 @@ public final class OscarIdentityStore {
         if (targetUsername == null || targetUsername.equals(actorUsername))
             throw new IllegalArgumentException("You cannot delete your own active account");
         IUserInfo existing = securityManager.getUserInfo(targetUsername);
-        if (existing == null || targetUsername.startsWith(FED_SERVICE_USER_PREFIX))
+        if (existing == null || isInternalServiceUser(targetUsername))
             throw new IllegalArgumentException("User not found: " + targetUsername);
 
         UserProfileRecord profile = profiles.get(targetUsername);
@@ -1485,7 +1547,7 @@ public final class OscarIdentityStore {
             return 0;
         int count = 0;
         for (IUserInfo u : registry.values()) {
-            if (u == null || u.getId() == null || u.getId().startsWith(FED_SERVICE_USER_PREFIX))
+            if (u == null || u.getId() == null || isInternalServiceUser(u.getId()))
                 continue;
             if (u.getRoles() != null && u.getRoles().contains(ROLE_ADMIN)) {
                 UserProfileRecord p = profiles.get(u.getId());
@@ -1609,7 +1671,7 @@ public final class OscarIdentityStore {
         reconcileWithSecurityRealm();
         List<UserProfileRecord> out = new ArrayList<>();
         for (UserProfileRecord p : profiles.values()) {
-            if (p != null && p.userId != null && !p.userId.startsWith(FED_SERVICE_USER_PREFIX)
+            if (p != null && p.userId != null && !isInternalServiceUser(p.userId)
                     && securityManager.getUserInfo(p.userId) != null) {
                 out.add(p);
             }
@@ -1877,6 +1939,146 @@ public final class OscarIdentityStore {
     }
 
     // -------------------------------------------------------------------------
+    // Lane-Bound Mobile Upload Tokens (OSCAR-MIKE Bearer oscar_mob_*)
+    // -------------------------------------------------------------------------
+
+    public synchronized CreatedMobileToken createMobileToken(String label,
+                                                             String laneKey,
+                                                             int expiresInDays,
+                                                             String createdBy) {
+        if (label == null || label.trim().isEmpty() || label.trim().length() > 80)
+            throw new IllegalArgumentException("Mobile token label must be 1–80 characters");
+        String normalizedLane = laneKey == null ? "" : laneKey.trim();
+        if (normalizedLane.startsWith("urn:osh:system:lane:"))
+            normalizedLane = normalizedLane.substring("urn:osh:system:lane:".length());
+        if (!MOBILE_LANE_KEY_PATTERN.matcher(normalizedLane).matches())
+            throw new IllegalArgumentException("Mobile token laneKey must be 1–64 letters, digits, '.', '_' or '-'");
+
+        String shortId = PasswordHasher.randomHex(6);
+        String secret = PasswordHasher.randomBase64Url(32);
+        String rawToken = MOBILE_TOKEN_PREFIX + shortId + "_" + secret;
+        String serviceUserId = MOBILE_SERVICE_USER_PREFIX + shortId;
+        long now = System.currentTimeMillis();
+
+        // Ensure mobile-ingest role exists in realm before provisioning the scoped service user.
+        ensureDefaultRolesInRealm();
+        upsertRealmUser(
+                serviceUserId,
+                "Mobile (" + normalizedLane + "): " + label.trim(),
+                PasswordHasher.hashPassword(PasswordHasher.randomBase64Url(32)),
+                ROLE_MOBILE_INGEST);
+
+        MobileTokenRecord rec = new MobileTokenRecord();
+        rec.id = shortId;
+        rec.serviceUserId = serviceUserId;
+        rec.label = label.trim();
+        rec.laneKey = normalizedLane;
+        rec.tokenSha256 = PasswordHasher.sha256Hex(rawToken);
+        rec.tokenPrefix = MOBILE_TOKEN_PREFIX + shortId + "_...";
+        rec.enabled = true;
+        rec.createdAt = now;
+        rec.createdBy = createdBy;
+        rec.expiresAt = expiresInDays > 0 ? now + (expiresInDays * 86_400_000L) : 0L;
+
+        mobileTokensById.put(shortId, rec);
+        mobileTokensByHash.put(rec.tokenSha256, rec);
+        saveToDisk();
+        saveHubConfigurationQuietly();
+        return new CreatedMobileToken(rec, rawToken);
+    }
+
+    public MobileTokenRecord authenticateMobileToken(String rawBearerToken) {
+        if (rawBearerToken == null || !rawBearerToken.startsWith(MOBILE_TOKEN_PREFIX) || rawBearerToken.length() > 256)
+            return null;
+        String hash = PasswordHasher.sha256Hex(rawBearerToken);
+        MobileTokenRecord rec = mobileTokensByHash.get(hash);
+        if (rec == null)
+            return null;
+        if (!java.security.MessageDigest.isEqual(
+                rec.tokenSha256.getBytes(StandardCharsets.UTF_8),
+                hash.getBytes(StandardCharsets.UTF_8))) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+        if (!rec.enabled || expired) {
+            purgeSingleMobileRealmUser(rec);
+            return null;
+        }
+        if (securityManager.getUserInfo(rec.serviceUserId) == null)
+            return null;
+        rec.lastUsedAt = now;
+        return rec;
+    }
+
+    private synchronized void purgeSingleMobileRealmUser(MobileTokenRecord rec) {
+        if (rec == null || rec.serviceUserId == null || securityManager == null)
+            return;
+        if (securityManager.getUserInfo(rec.serviceUserId) != null) {
+            removeRealmUser(rec.serviceUserId);
+            saveHubConfigurationQuietly();
+        }
+    }
+
+    public synchronized boolean setMobileTokenEnabled(String id, boolean enabled) {
+        MobileTokenRecord rec = mobileTokensById.get(id);
+        if (rec == null)
+            return false;
+        rec.enabled = enabled;
+        long now = System.currentTimeMillis();
+        boolean expired = rec.expiresAt > 0 && now >= rec.expiresAt;
+        if (!enabled || expired) {
+            removeRealmUser(rec.serviceUserId);
+        } else {
+            ensureDefaultRolesInRealm();
+            upsertRealmUser(
+                    rec.serviceUserId,
+                    "Mobile (" + rec.laneKey + "): " + (rec.label != null ? rec.label : rec.id),
+                    PasswordHasher.hashPassword(PasswordHasher.randomBase64Url(32)),
+                    ROLE_MOBILE_INGEST);
+        }
+        saveToDisk();
+        saveHubConfigurationQuietly();
+        return true;
+    }
+
+    public synchronized boolean revokeMobileToken(String id) {
+        MobileTokenRecord removed = mobileTokensById.remove(id);
+        if (removed == null)
+            return false;
+        mobileTokensByHash.remove(removed.tokenSha256);
+        removeRealmUser(removed.serviceUserId);
+        saveToDisk();
+        saveHubConfigurationQuietly();
+        return true;
+    }
+
+    public List<MobileTokenRecord> listMobileTokens() {
+        List<MobileTokenRecord> list = new ArrayList<>(mobileTokensById.values());
+        list.sort(Comparator.comparingLong((MobileTokenRecord r) -> r.createdAt).reversed());
+        return list;
+    }
+
+    public boolean hasActiveMobileTokenForLane(String laneKey) {
+        return countActiveMobileTokensForLane(laneKey) > 0;
+    }
+
+    public int countActiveMobileTokensForLane(String laneKey) {
+        if (laneKey == null || laneKey.isBlank())
+            return 0;
+        String trimmed = laneKey.trim();
+        long now = System.currentTimeMillis();
+        int count = 0;
+        for (MobileTokenRecord rec : mobileTokensById.values()) {
+            if (rec != null && rec.enabled && trimmed.equals(rec.laneKey)
+                    && (rec.expiresAt == 0L || now < rec.expiresAt)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // -------------------------------------------------------------------------
     // One-Time User Enrollment Invites & Bulk Roster Provisioning
     // -------------------------------------------------------------------------
 
@@ -1909,7 +2111,7 @@ public final class OscarIdentityStore {
     public synchronized IssuedEnrollmentInvite issueEnrollmentInvite(String username,
                                                                      int expiresInHours,
                                                                      String createdBy) {
-        if (!isUserActive(username) || username.startsWith(FED_SERVICE_USER_PREFIX))
+        if (!isUserActive(username) || isInternalServiceUser(username))
             throw new IllegalArgumentException("Active user not found: " + username);
         if (isPhoneUploadRole(getPrimaryRole(username)))
             throw new IllegalArgumentException("Enrollment invites are not supported for mobile-ingest phone upload accounts");
@@ -2072,8 +2274,8 @@ public final class OscarIdentityStore {
                         "Username must be 2–64 characters using letters, numbers, '.', '_', '@', or '-'"));
                 continue;
             }
-            if (lowerKey.startsWith(FED_SERVICE_USER_PREFIX)) {
-                errors.add(new BulkRowError(rowNum, rawUser, "Prefix 'svc-fed-' is reserved"));
+            if (isInternalServiceUser(lowerKey)) {
+                errors.add(new BulkRowError(rowNum, rawUser, "Prefixes 'svc-fed-' and 'svc-mob-' are reserved"));
                 continue;
             }
 

@@ -194,6 +194,10 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
             sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(resolvePublicPrefix(req)));
             return;
         }
+        if ("/eml".equals(sub)) {
+            sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(resolvePublicPrefix(req)).get("eml"));
+            return;
+        }
 
         if ("/policy-packs/export".equals(sub)) {
             byte[] bytes = manager.getPolicyPackManager()
@@ -429,7 +433,11 @@ public final class RuntimeExtensionsServlet extends HttpServlet {
                 }
                 case "/eml/upload" -> {
                     String fn = requireFileName(req);
-                    manager.uploadEmlPlugin(fn, req.getInputStream());
+                    String sig = req.getHeader("X-OSCAR-EML-Signature");
+                    if (sig == null || sig.isBlank()) {
+                        sig = req.getParameter("signature");
+                    }
+                    manager.uploadEmlPlugin(fn, req.getInputStream(), sig);
                     auditExtension(req, "extension", "eml_upload", "EmlPlugin", fn,
                             "Uploaded external EML plugin archive '" + fn + "'");
                     sendJson(resp, HttpServletResponse.SC_OK, manager.getFullStatus(prefix));

@@ -372,6 +372,49 @@ public class MobileIngestIntegrationTests {
         assertEquals(403, crossSite.statusCode());
     }
 
+    @Test
+    public void failClosedUnpairedLaneAndXxePrePersistRejectionAndRateLimit429() throws Exception {
+        // 1. Fail-closed unpaired lane (empty allowedUsers -> 403 even for mobile-ingest and admin Basic users)
+        startPhoneLane("unpaired-phone", "Unpaired", null, false);
+        assertEquals("unpaired lane rejects mobile-ingest user", 403,
+                send(PHONE_USER, "GET", "/mobile/unpaired-phone", null, null).statusCode());
+        assertEquals("unpaired lane rejects admin Basic user without bound token", 403,
+                send("admin", "GET", "/mobile/unpaired-phone", null, null).statusCode());
+
+        // 2. XXE N42 payload rejected with 400 BEFORE persisting any file or occupancy
+        String xxeEventId = "20261126T170000Z-xxe1";
+        byte[] xxeN42 = ("<?xml version=\"1.0\"?>\n"
+                + "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>\n"
+                + "<RadInstrumentData><Remark>&xxe;</Remark></RadInstrumentData>").getBytes(StandardCharsets.UTF_8);
+        long obsBefore = observations(phone.getUniqueIdentifier(), "occupancy");
+        HttpResponse<String> xxeReply = postEvent(PHONE_USER, "mike-phone", eventJson(xxeEventId, "700.0"), xxeEventId, xxeN42);
+        assertEquals("XXE N42 must be rejected with 400", 400, xxeReply.statusCode());
+        assertFalse("XXE N42 must NOT be written to disk",
+                Files.exists(bucketRoot().resolve("mobile/mike-phone/events/" + xxeEventId + ".n42")));
+        assertFalse("XXE event JSON must NOT be written to ledger",
+                Files.exists(bucketRoot().resolve("mobile/mike-phone/events/" + xxeEventId + ".json")));
+        assertEquals("XXE event must NOT insert occupancy", obsBefore, observations(phone.getUniqueIdentifier(), "occupancy"));
+
+        // 3. Burst beyond event limiter (burst=15) triggers 429 Too Many Requests + Retry-After header
+        int saw429 = 0;
+        String retryAfter = null;
+        for (int i = 0; i < 18; i++) {
+            String eid = String.format("20261126T1800%02dZ-r%03d", i, i);
+            HttpResponse<String> resp = postEvent(PHONE_USER, "mike-phone",
+                    "{\"v\":1,\"eventId\":\"" + eid + "\",\"startTime\":\"2026-11-26T18:00:00Z\","
+                            + "\"endTime\":\"2026-11-26T18:00:05Z\",\"alarmKind\":\"GAMMA\"}",
+                    null, null);
+            if (resp.statusCode() == 429) {
+                saw429++;
+                retryAfter = resp.headers().firstValue("Retry-After").orElse(null);
+                break;
+            }
+        }
+        assertTrue("rapid event burst must hit 429 Too Many Requests", saw429 > 0);
+        assertNotNull("429 response must include Retry-After header", retryAfter);
+        assertTrue("Retry-After must be positive integer", Integer.parseInt(retryAfter.trim()) >= 1);
+    }
+
     // ----------------------------------------------------------------- helpers
 
     private MobileDetectorSystem startPhoneLane(String uniqueId, String name, String allowedUser, boolean autoWebId) throws Exception {
@@ -380,7 +423,9 @@ public class MobileIngestIntegrationTests {
         config.name = name;
         config.autoStart = true;
         PhoneRPMConfig detector = new PhoneRPMConfig();
-        detector.allowedUsers.add(allowedUser);
+        if (allowedUser != null && !allowedUser.isBlank()) {
+            detector.allowedUsers.add(allowedUser);
+        }
         detector.autoWebId = autoWebId;
         config.detectorConfig = detector;
         var system = (MobileDetectorSystem) registry.loadModule(config);

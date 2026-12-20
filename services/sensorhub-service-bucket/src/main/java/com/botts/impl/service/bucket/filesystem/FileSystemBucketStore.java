@@ -94,6 +94,7 @@ public class FileSystemBucketStore implements IBucketStore {
     private final Path rootDirectory;
     private final long maxFileSizeBytes;
     private final Clock clock;
+    private volatile StorageHeadroomGuard storageHeadroomGuard;
     private final Set<Path> durableDirectoryEntries = ConcurrentHashMap.newKeySet();
 
     public FileSystemBucketStore(Path rootDirectory) throws IOException {
@@ -109,12 +110,21 @@ public class FileSystemBucketStore implements IBucketStore {
                 .toAbsolutePath().normalize();
         this.maxFileSizeBytes = UploadPolicy.maxFileSizeBytes(maxFileSizeMb);
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.storageHeadroomGuard = new StorageHeadroomGuard(this.rootDirectory);
         if (!Files.exists(this.rootDirectory)) {
             createDirectories(this.rootDirectory);
         }
         setDirectoryPermissions(this.rootDirectory);
         forceDirectoryEntry(this.rootDirectory);
         durableDirectoryEntries.add(this.rootDirectory);
+    }
+
+    public StorageHeadroomGuard getStorageHeadroomGuard() {
+        return storageHeadroomGuard;
+    }
+
+    public void setStorageHeadroomGuard(StorageHeadroomGuard storageHeadroomGuard) {
+        this.storageHeadroomGuard = Objects.requireNonNull(storageHeadroomGuard, "storageHeadroomGuard");
     }
 
     public static boolean isDateShardedBucket(String bucketName) {
@@ -629,6 +639,7 @@ public class FileSystemBucketStore implements IBucketStore {
     public void putObject(String bucketName, String key, InputStream data, Map<String, String> metadata) throws DataStoreException {
         Path resolved = null;
         try {
+            storageHeadroomGuard.checkUploadHeadroom(bucketName, 0L);
             UploadPolicy.validateUpload(key, metadata);
             Path path = getBucketPath(bucketName);
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
@@ -665,6 +676,7 @@ public class FileSystemBucketStore implements IBucketStore {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS))
             throw new DataStoreException(BUCKET_NOT_FOUND, new IllegalArgumentException());
         try {
+            storageHeadroomGuard.checkUploadHeadroom(bucketName, 0L);
             UploadPolicy.validateUpload(key, metadata);
             Path bucketPath = requireConfinedBucketDirectory(bucketName);
             String normalizedKey = key.replace('\\', '/');

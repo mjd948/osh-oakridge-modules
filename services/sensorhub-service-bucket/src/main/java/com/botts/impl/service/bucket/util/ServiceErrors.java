@@ -91,6 +91,33 @@ public class ServiceErrors
     {
         return new InvalidRequestException(ErrorCode.PAYLOAD_TOO_LARGE, msg);
     }
+
+
+    public static InvalidRequestException tooManyRequests(String msg, int retryAfterSeconds)
+    {
+        return new InvalidRequestException(ErrorCode.TOO_MANY_REQUESTS, msg, null, Math.max(1, retryAfterSeconds));
+    }
+
+
+    public static InvalidRequestException insufficientStorage(String msg)
+    {
+        return new InvalidRequestException(ErrorCode.INSUFFICIENT_STORAGE, msg);
+    }
+
+
+    /**
+     * Walks {@code error}'s cause chain and rethrows any nested {@link InvalidRequestException}
+     * (such as {@code 413}, {@code 429}, or {@code 507}) so bucket handlers preserve client/storage
+     * HTTP status codes instead of masking them behind HTTP 500.
+     */
+    public static void rethrowIfClientError(Throwable error) throws InvalidRequestException
+    {
+        for (Throwable cur = error; cur != null; cur = cur.getCause())
+        {
+            if (cur instanceof InvalidRequestException ire)
+                throw ire;
+        }
+    }
     
     
     public static InvalidRequestException internalError(String msg) 
