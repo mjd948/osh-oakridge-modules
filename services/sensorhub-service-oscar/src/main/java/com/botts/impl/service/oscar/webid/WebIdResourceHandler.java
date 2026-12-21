@@ -268,9 +268,9 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             return;
         }
         try {
-            RADHelper.validateN42Xml(data);
+            RADHelper.validateSpectroscopicXml(data);
         } catch (IllegalArgumentException e) {
-            throw ServiceErrors.badRequest("Invalid N42 XML payload: " + e.getMessage());
+            throw ServiceErrors.badRequest("Invalid spectroscopic XML payload: " + e.getMessage());
         }
     }
 

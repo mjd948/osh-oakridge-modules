@@ -107,7 +107,34 @@ public class RADHelper extends GeoPosHelper {
      * @throws IllegalArgumentException if the payload is empty, malformed, contains DOCTYPE/XXE,
      *                                  exceeds maximum nesting depth, or is not an N42 document.
      */
+    /**
+     * Validates an ANSI N42 XML payload strictly before persisting it to disk.
+     * Enforces XXE/DOCTYPE blocking, valid XML well-formedness, allowed N42 root
+     * elements ({@code RadInstrumentData} or {@code N42InstrumentData}), and caps XML nesting depth
+     * at {@value #MAX_N42_XML_DEPTH}.
+     *
+     * @throws IllegalArgumentException if the payload is empty, malformed, contains DOCTYPE/XXE,
+     *                                  exceeds maximum nesting depth, or is not an N42 document.
+     */
     public static void validateN42Xml(byte[] data) {
+        validateXmlDocument(data, false);
+    }
+
+    /**
+     * Validates an XML spectroscopy payload uploaded for secondary inspection / WebID
+     * before persisting it to disk. Enforces identical XXE/DOCTYPE blocking, well-formedness,
+     * and {@value #MAX_N42_XML_DEPTH}-level nesting bounds as {@link #validateN42Xml(byte[])},
+     * while accepting ANSI N42 ({@code RadInstrumentData}, {@code N42InstrumentData}) as well as
+     * RadComm Syclone ({@code RadSamplerData}) XML files supported by {@code WebIdAnalyzer}.
+     *
+     * @throws IllegalArgumentException if the payload is empty, malformed, contains DOCTYPE/XXE,
+     *                                  exceeds maximum nesting depth, or has an unsupported root element.
+     */
+    public static void validateSpectroscopicXml(byte[] data) {
+        validateXmlDocument(data, true);
+    }
+
+    private static void validateXmlDocument(byte[] data, boolean allowRadSamplerData) {
         if (data == null || data.length == 0) {
             throw new IllegalArgumentException("N42 XML payload is empty");
         }
@@ -146,7 +173,10 @@ public class RADHelper extends GeoPosHelper {
                                 name = name.substring(colon + 1);
                             }
                         }
-                        if (!"RadInstrumentData".equals(name) && !"N42InstrumentData".equals(name)) {
+                        boolean allowed = "RadInstrumentData".equals(name)
+                                || "N42InstrumentData".equals(name)
+                                || (allowRadSamplerData && "RadSamplerData".equals(name));
+                        if (!allowed) {
                             throw new SAXException("Unsupported N42 root element: " + name);
                         }
                         rootName[0] = name;

@@ -19,6 +19,8 @@ import java.security.KeyFactory;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -34,6 +36,16 @@ import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.jar.JarEntry;
@@ -58,10 +70,19 @@ public final class EmlLoadedRuntime implements AutoCloseable {
     public static final String PROP_EML_ALLOWED_SHA256 = "oscar.eml.allowedSha256";
     public static final String ENV_EML_SIGNING_PUBKEY = "OSCAR_EML_SIGNING_PUBKEY";
     public static final String PROP_EML_SIGNING_PUBKEY = "oscar.eml.signingPubkey";
+    public static final String ENV_EML_TRUSTED_CERT_SHA256 = "OSCAR_EML_TRUSTED_CERT_SHA256";
+    public static final String PROP_EML_TRUSTED_CERT_SHA256 = "oscar.eml.trustedCertSha256";
+    public static final String ENV_EML_POOL_TIMEOUT_MS = "OSCAR_EML_POOL_TIMEOUT_MS";
+    public static final String PROP_EML_POOL_TIMEOUT_MS = "oscar.eml.poolTimeoutMs";
+    public static final String ENV_EML_EVAL_TIMEOUT_MS = "OSCAR_EML_EVAL_TIMEOUT_MS";
+    public static final String PROP_EML_EVAL_TIMEOUT_MS = "oscar.eml.evalTimeoutMs";
 
     private static final Logger logger = LoggerFactory.getLogger(EmlLoadedRuntime.class);
     private static final Object GLOBAL_INIT_LOCK = new Object();
     private static final int MAX_POOL_SIZE_PER_MODE = 4;
+    private static final int MAX_SOURCES = 256;
+    private static final long DEFAULT_POOL_TIMEOUT_MS = 5_000L;
+    private static final long DEFAULT_EVAL_TIMEOUT_MS = 10_000L;
 
     private final Path extractedRoot;
     private final Path configDir;
@@ -136,6 +157,10 @@ public final class EmlLoadedRuntime implements AutoCloseable {
     private final AtomicInteger collimatedCreated = new AtomicInteger();
     private final AtomicInteger uncollimatedCreated = new AtomicInteger();
 
+    private final long acquireTimeoutMs;
+    private final long evalTimeoutMs;
+    private final ExecutorService evalExecutor;
+
     private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
     private volatile boolean closed = false;
 
@@ -147,8 +172,30 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         this.extractedRoot = bundle.rootDir();
         this.configDir = bundle.configDir();
 
-        String effectiveVerificationMode = verifyJarExtensionPolicy(
-                bundle.jarFiles(), archiveFileName, sha256, archiveVerificationMode);
+        // Initialize timeouts from system properties / environment variables with safe defaults
+        this.acquireTimeoutMs = getTimeoutProperty(ENV_EML_POOL_TIMEOUT_MS, PROP_EML_POOL_TIMEOUT_MS, DEFAULT_POOL_TIMEOUT_MS);
+        this.evalTimeoutMs = getTimeoutProperty(ENV_EML_EVAL_TIMEOUT_MS, PROP_EML_EVAL_TIMEOUT_MS, DEFAULT_EVAL_TIMEOUT_MS);
+        AtomicInteger evalThreadSeq = new AtomicInteger(1);
+        this.evalExecutor = new ThreadPoolExecutor(
+                0,
+                MAX_POOL_SIZE_PER_MODE * 2 + 4,
+                60L,
+                TimeUnit.SECONDS,
+                new SynchronousQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "eml-eval-" + evalThreadSeq.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                });
+
+        String effectiveVerificationMode;
+        try {
+            effectiveVerificationMode = verifyJarExtensionPolicy(
+                    bundle.jarFiles(), archiveFileName, sha256, archiveVerificationMode);
+        } catch (Throwable t) {
+            this.evalExecutor.shutdownNow();
+            throw t;
+        }
 
         URL[] urls = new URL[bundle.jarFiles().size()];
         for (int i = 0; i < bundle.jarFiles().size(); i++) {
@@ -254,6 +301,9 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                     if (!Files.isRegularFile(configDir.resolve("vm250LaneDatabase.xml"))) {
                         throw new IOException("EML config directory is missing vm250LaneDatabase.xml");
                     }
+
+                    // Fail-closed XML pre-scan to reject DOCTYPE/ENTITY before invoking LLNL DocumentReader
+                    EmlArchiveExtractor.rejectXmlEntityDeclarations(configDir.resolve("vm250LaneDatabase.xml"));
 
                     this.docReaderCls = Class.forName("gov.llnl.utility.xml.bind.DocumentReader", true, classLoader);
                     this.createReaderMethod = docReaderCls.getMethod("create", Class.class);
@@ -363,6 +413,7 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                 }
             }
         } catch (Throwable t) {
+            this.evalExecutor.shutdownNow();
             try {
                 this.classLoader.close();
             } catch (IOException ignored) {
@@ -401,91 +452,177 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             if (closed)
                 throw new IllegalStateException("EML runtime has been closed");
 
-            ClassLoader prev = Thread.currentThread().getContextClassLoader();
-            Thread.currentThread().setContextClassLoader(classLoader);
             if (customAlgorithm != null) {
-                try {
-                    return customAlgorithm.evaluate(params, occupancyLines);
-                } finally {
-                    Thread.currentThread().setContextClassLoader(prev);
-                }
+                return runBoundedEvaluation(params, () -> customAlgorithm.evaluate(params, occupancyLines), null, false);
             }
-            Object analyzer = null;
+
+            // Acquire pooled analyzer with bounded wait so a slow occupancy never deadlocks other lanes
+            final Object analyzer;
             try {
-                Object loader = dailyLoaderCtor.newInstance(laneDatabase);
-                setDefaultIntervalsMethod.invoke(loader, params.intervals());
-                setDefaultOccupancyHoldinMethod.invoke(loader, params.occupancyHoldin());
-                setBatchModeMethod.invoke(loader, false);
-
-                Object internal = loadFirstOccupancyMethod.invoke(loader, occupancyLines);
-                if (internal == null) {
-                    return null;
-                }
-
-                Object lane = getLaneMethod.invoke(internal);
-                setPanelsMethod.invoke(lane, 4);
-                Object laneDef = params.collimated() ? collimatedLaneDef : uncollimatedLaneDef;
-                invokeAssignLane(lane, laneDef);
-                setLaneWidthMethod.invoke(lane, params.laneWidth());
-
-                Object vm250Rec = vm250RecordCtor.newInstance(internal);
                 analyzer = borrowAnalyzer(params.collimated());
-                Object analysisRes;
-                synchronized (analyzer) {
-                    try {
-                        analysisRes = processRecordMethod.invoke(analyzer, vm250Rec);
-                    } catch (InvocationTargetException ite) {
-                        Throwable cause = ite.getCause() != null ? ite.getCause() : ite;
-                        logger.debug("EML processRecord reported analysis fallback on lane {}: {}",
-                                params.portId(), cause.getMessage());
-                        String modelUsed = params.collimated() ? status.collimatedModelId() : status.uncollimatedModelId();
-                        return new EmlEvaluationResult(
-                                status.versionId(),
-                                modelUsed,
-                                0.05,
-                                params.portId(),
-                                params.laneId(),
-                                System.currentTimeMillis(),
-                                0L,
-                                "ALARM",
-                                false,
-                                false,
-                                false,
-                                "INVESTIGATE",
-                                true,
-                                cause.toString(),
-                                1.0,
-                                0.0,
-                                false,
-                                false,
-                                0,
-                                0.0,
-                                "",
-                                List.of(),
-                                null);
-                    }
-                    Object results = resultsCtor.newInstance(analyzer, analysisRes);
-                    if (setPortIdMethod != null)
-                        setPortIdMethod.invoke(results, params.portId());
-                    if (setLaneIdLongMethod != null)
-                        setLaneIdLongMethod.invoke(results, (long) params.laneId());
-                    else if (setLaneIdIntMethod != null)
-                        setLaneIdIntMethod.invoke(results, params.laneId());
-                    return toPureResult(results, params);
-                }
-            } catch (InvocationTargetException ite) {
-                if (ite.getCause() instanceof Exception ex)
-                    throw ex;
-                throw ite;
-            } finally {
-                if (analyzer != null) {
-                    returnAnalyzer(params.collimated(), analyzer);
-                }
-                Thread.currentThread().setContextClassLoader(prev);
+            } catch (TimeoutException te) {
+                logger.warn("EML analyzer pool acquisition timed out after {}ms on lane {}: failing closed to INVESTIGATE",
+                        acquireTimeoutMs, params.portId());
+                return fallbackInvestigateResult(params, te.toString());
+            } catch (LinkageError | AssertionError | StackOverflowError err) {
+                logger.warn("EML analyzer initialization failed with non-fatal error on lane {}: {}",
+                        params.portId(), err.getMessage());
+                return fallbackInvestigateResult(params, err.toString());
             }
+
+            return runBoundedEvaluation(params, () -> evaluateWithAnalyzer(params, occupancyLines, analyzer), analyzer, params.collimated());
         } finally {
             lifecycleLock.readLock().unlock();
         }
+    }
+
+    private EmlEvaluationResult runBoundedEvaluation(
+            EmlLaneParameters params,
+            Callable<EmlEvaluationResult> task,
+            Object borrowedAnalyzer,
+            boolean collimated) throws Exception {
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        Future<EmlEvaluationResult> future;
+        try {
+            future = evalExecutor.submit(() -> {
+                ClassLoader prev = Thread.currentThread().getContextClassLoader();
+                Thread.currentThread().setContextClassLoader(classLoader);
+                try {
+                    return task.call();
+                } finally {
+                    if (borrowedAnalyzer != null) {
+                        if (timedOut.get()) {
+                            AtomicInteger created = collimated ? collimatedCreated : uncollimatedCreated;
+                            created.decrementAndGet();
+                        } else {
+                            returnAnalyzer(collimated, borrowedAnalyzer);
+                        }
+                    }
+                    Thread.currentThread().setContextClassLoader(prev);
+                }
+            });
+        } catch (RejectedExecutionException ree) {
+            if (borrowedAnalyzer != null) {
+                returnAnalyzer(collimated, borrowedAnalyzer);
+            }
+            logger.warn("EML evaluation executor saturated on lane {}: failing closed to INVESTIGATE", params.portId());
+            return fallbackInvestigateResult(params, ree.toString());
+        }
+
+        try {
+            return future.get(evalTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException te) {
+            timedOut.set(true);
+            future.cancel(true);
+            logger.warn("EML evaluation timed out after {}ms on lane {}: failing closed to INVESTIGATE",
+                    evalTimeoutMs, params.portId());
+            return fallbackInvestigateResult(params, "EML evaluation timed out after " + evalTimeoutMs + " ms");
+        } catch (ExecutionException ee) {
+            Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+            if (cause instanceof InvocationTargetException ite && ite.getCause() != null) {
+                cause = ite.getCause();
+            }
+            if (cause instanceof LinkageError || cause instanceof AssertionError || cause instanceof StackOverflowError) {
+                logger.warn("EML evaluation failed with non-fatal error on lane {}: {}", params.portId(), cause.getMessage());
+                return fallbackInvestigateResult(params, cause.toString());
+            }
+            if (cause instanceof Exception ex) {
+                throw ex;
+            }
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            throw new RuntimeException(cause);
+        } catch (InterruptedException ie) {
+            timedOut.set(true);
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return fallbackInvestigateResult(params, "EML evaluation interrupted");
+        }
+    }
+
+    private EmlEvaluationResult evaluateWithAnalyzer(
+            EmlLaneParameters params,
+            Stream<String> occupancyLines,
+            Object analyzer) throws Exception {
+        try {
+            Object loader = dailyLoaderCtor.newInstance(laneDatabase);
+            setDefaultIntervalsMethod.invoke(loader, params.intervals());
+            setDefaultOccupancyHoldinMethod.invoke(loader, params.occupancyHoldin());
+            setBatchModeMethod.invoke(loader, false);
+
+            Object internal = loadFirstOccupancyMethod.invoke(loader, occupancyLines);
+            if (internal == null) {
+                return null;
+            }
+
+            Object lane = getLaneMethod.invoke(internal);
+            setPanelsMethod.invoke(lane, 4);
+            Object laneDef = params.collimated() ? collimatedLaneDef : uncollimatedLaneDef;
+            invokeAssignLane(lane, laneDef);
+            setLaneWidthMethod.invoke(lane, params.laneWidth());
+
+            Object vm250Rec = vm250RecordCtor.newInstance(internal);
+            Object analysisRes;
+            synchronized (analyzer) {
+                try {
+                    analysisRes = processRecordMethod.invoke(analyzer, vm250Rec);
+                } catch (InvocationTargetException ite) {
+                    Throwable cause = ite.getCause() != null ? ite.getCause() : ite;
+                    logger.debug("EML processRecord reported analysis fallback on lane {}: {}",
+                            params.portId(), cause.getMessage());
+                    return fallbackInvestigateResult(params, cause.toString());
+                }
+                Object results = resultsCtor.newInstance(analyzer, analysisRes);
+                if (setPortIdMethod != null)
+                    setPortIdMethod.invoke(results, params.portId());
+                if (setLaneIdLongMethod != null)
+                    setLaneIdLongMethod.invoke(results, (long) params.laneId());
+                else if (setLaneIdIntMethod != null)
+                    setLaneIdIntMethod.invoke(results, params.laneId());
+                return toPureResult(results, params);
+            }
+        } catch (InvocationTargetException ite) {
+            Throwable cause = ite.getCause();
+            if (cause instanceof LinkageError || cause instanceof AssertionError || cause instanceof StackOverflowError) {
+                logger.warn("EML evaluation failed with non-fatal error on lane {}: {}", params.portId(), cause.getMessage());
+                return fallbackInvestigateResult(params, cause.toString());
+            }
+            if (cause instanceof Exception ex)
+                throw ex;
+            throw ite;
+        }
+    }
+
+    private EmlEvaluationResult fallbackInvestigateResult(EmlLaneParameters params, String errorMessage) {
+        String versionId = status != null ? status.versionId() : "unknown";
+        String modelUsed = status != null
+                ? (params.collimated() ? status.collimatedModelId() : status.uncollimatedModelId())
+                : "EML";
+        return new EmlEvaluationResult(
+                versionId,
+                modelUsed,
+                0.05,
+                params.portId(),
+                params.laneId(),
+                System.currentTimeMillis(),
+                0L,
+                "ALARM",
+                false,
+                false,
+                false,
+                "INVESTIGATE",
+                true,
+                errorMessage != null ? errorMessage : "",
+                1.0,
+                0.0,
+                false,
+                false,
+                0,
+                0.0,
+                "",
+                List.of(),
+                null);
     }
 
     private Object borrowAnalyzer(boolean collimated) throws Exception {
@@ -499,12 +636,16 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         while (true) {
             int current = created.get();
             if (current >= MAX_POOL_SIZE_PER_MODE) {
-                return pool.take();
+                Object pooled = pool.poll(acquireTimeoutMs, TimeUnit.MILLISECONDS);
+                if (pooled == null) {
+                    throw new TimeoutException("Timed out waiting " + acquireTimeoutMs + " ms for EML analyzer pool");
+                }
+                return pooled;
             }
             if (created.compareAndSet(current, current + 1)) {
                 try {
                     return createAnalyzerInstance(collimated);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     created.decrementAndGet();
                     throw e;
                 }
@@ -519,6 +660,9 @@ public final class EmlLoadedRuntime implements AutoCloseable {
 
     private Object createAnalyzerInstance(boolean collimated) throws Exception {
         synchronized (GLOBAL_INIT_LOCK) {
+            // Fail-closed XML pre-scan to reject DOCTYPE/ENTITY before invoking LLNL DocumentReader
+            EmlArchiveExtractor.rejectXmlEntityDeclarations(configDir.resolve("vm250Analysis.xml"));
+
             Object analysisReader = createReaderMethod.invoke(null, analysisCls);
             Object analysis = loadFileMethod.invoke(analysisReader, configDir.resolve("vm250Analysis.xml"));
             Path modelFile = collimated ? collimatedModelFile : uncollimatedModelFile;
@@ -613,8 +757,18 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         double vehicleLength = toDouble(getVehicleLengthMethod.invoke(results), 0.0);
         String yellowLightMsg = safeString(getYellowLightMessageMethod.invoke(results));
 
-        int numSources = (int) toLong(getNumberOfSourcesMethod.invoke(results), 0L);
-        List<EmlSourceBreakdown> sources = new ArrayList<>(Math.max(0, numSources));
+        long rawNumSources = toLong(getNumberOfSourcesMethod.invoke(results), 0L);
+        int numSources;
+        if (rawNumSources < 0L) {
+            logger.warn("EML reported negative source count ({}), clamping to 0", rawNumSources);
+            numSources = 0;
+        } else if (rawNumSources > MAX_SOURCES) {
+            logger.warn("EML reported {} sources, clamping to maximum of {}", rawNumSources, MAX_SOURCES);
+            numSources = MAX_SOURCES;
+        } else {
+            numSources = (int) rawNumSources;
+        }
+        List<EmlSourceBreakdown> sources = new ArrayList<>(numSources);
         for (int i = 0; i < numSources; i++) {
             Object src = getSourceMethod.invoke(results, i);
             if (src != null)
@@ -1023,6 +1177,7 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             if (closed)
                 return;
             closed = true;
+            evalExecutor.shutdownNow();
             collimatedPool.clear();
             uncollimatedPool.clear();
             if (customAlgorithm != null) {
@@ -1099,6 +1254,15 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             return null;
         }
         return Paths.get(raw.trim()).toAbsolutePath().normalize();
+    }
+
+    /**
+     * Returns the optional X.509 certificate SHA-256 fingerprints configured via {@code OSCAR_EML_TRUSTED_CERT_SHA256}
+     * (or {@code -Doscar.eml.trustedCertSha256}). Comma or whitespace separated list of 64-hex digests matching
+     * either the signer X.509 certificate DER SHA-256 or its SPKI SHA-256.
+     */
+    public static Set<String> configuredTrustedCertSha256() {
+        return parseSha256Set(System.getProperty(PROP_EML_TRUSTED_CERT_SHA256), System.getenv(ENV_EML_TRUSTED_CERT_SHA256));
     }
 
     private static Set<String> parseSha256Set(String propVal, String envVal) {
@@ -1232,10 +1396,13 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         }
         boolean disableUnsigned = isUnsignedJarExtensionsDisabled();
         Set<String> allowedDigests = configuredAllowedEmlSha256();
+        Set<String> trustedCertFingerprints = configuredTrustedCertSha256();
+        boolean trustCertsEnabled = !trustedCertFingerprints.isEmpty();
         String normArchiveSha = archiveSha256 != null ? archiveSha256.trim().toLowerCase(Locale.ROOT) : "";
         boolean archiveAllowlisted = !normArchiveSha.isEmpty() && allowedDigests.contains(normArchiveSha);
         boolean ed25519Verified = EmlRuntimeStatus.MODE_ED25519_SIGNED.equals(archiveVerificationMode);
         boolean allJarsSigned = true;
+        boolean allJarsTrustedByCert = trustCertsEnabled;
 
         for (Path jarPath : jarFiles) {
             String jarSha = sha256Hex(jarPath);
@@ -1245,21 +1412,41 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                         + "' (sha256=" + jarSha + ") is not in " + ENV_EML_ALLOWED_SHA256
                         + " / " + ENV_ALLOWED_EXTENSION_SHA256 + " allowlist.");
             }
-            boolean signed = inspectAndVerifyJarEntries(jarPath);
-            if (!signed) {
+            JarSignatureStatus sigStatus = inspectAndVerifyJarEntries(jarPath, trustedCertFingerprints);
+            if (!sigStatus.allCodeSigned()) {
                 allJarsSigned = false;
             }
-            if (!signed && disableUnsigned && !jarAllowlisted && !ed25519Verified) {
-                throw new SecurityException("Unsigned runtime extension JAR '" + jarPath.getFileName()
-                        + "' is rejected because unsigned JAR extensions are disabled ("
-                        + ENV_DISABLE_UNSIGNED_JARS + "=true). Sign the JAR or pin its SHA-256 in "
-                        + ENV_ALLOWED_EXTENSION_SHA256 + ".");
+            if (!sigStatus.allCodeTrustedByPinnedCert()) {
+                allJarsTrustedByCert = false;
             }
-            if (!signed) {
+            if (trustCertsEnabled && !sigStatus.allCodeTrustedByPinnedCert() && !jarAllowlisted && !ed25519Verified) {
+                throw new SecurityException("Runtime extension JAR '" + jarPath.getFileName()
+                        + "' is not signed by a certificate pinned in " + ENV_EML_TRUSTED_CERT_SHA256 + ".");
+            }
+            if (disableUnsigned) {
+                boolean anchored = ed25519Verified || jarAllowlisted
+                        || (trustCertsEnabled && sigStatus.allCodeTrustedByPinnedCert());
+                if (!anchored) {
+                    if (sigStatus.allCodeSigned()) {
+                        throw new SecurityException("Signed runtime extension JAR '" + jarPath.getFileName()
+                                + "' is rejected because " + ENV_DISABLE_UNSIGNED_JARS
+                                + "=true requires a pinned trust anchor (" + ENV_EML_TRUSTED_CERT_SHA256 + ", "
+                                + ENV_EML_SIGNING_PUBKEY + ", " + ENV_EML_ALLOWED_SHA256 + ", or "
+                                + ENV_ALLOWED_EXTENSION_SHA256 + "); arbitrary self-signed certificates are not trusted.");
+                    }
+                    throw new SecurityException("Unsigned runtime extension JAR '" + jarPath.getFileName()
+                            + "' is rejected because unsigned JAR extensions are disabled ("
+                            + ENV_DISABLE_UNSIGNED_JARS + "=true). Sign the JAR with a certificate pinned in "
+                            + ENV_EML_TRUSTED_CERT_SHA256 + ", verify via " + ENV_EML_SIGNING_PUBKEY
+                            + ", or pin its SHA-256 in " + ENV_ALLOWED_EXTENSION_SHA256 + ".");
+                }
+            }
+            if (!sigStatus.allCodeSigned()) {
                 logger.warn("[SECURITY AUDIT] Loading unsigned runtime extension JAR '{}' from '{}' (sha256={}). "
-                                + "Set {}=true or pin digests via {} / {} to restrict unsigned JAR loading.",
+                                + "Set {}=true with {}, {}, or {} to restrict unsigned JAR loading.",
                         jarPath.getFileName(), archiveName, jarSha,
-                        ENV_DISABLE_UNSIGNED_JARS, ENV_EML_ALLOWED_SHA256, ENV_ALLOWED_EXTENSION_SHA256);
+                        ENV_DISABLE_UNSIGNED_JARS, ENV_EML_TRUSTED_CERT_SHA256,
+                        ENV_EML_ALLOWED_SHA256, ENV_ALLOWED_EXTENSION_SHA256);
             }
         }
         if (ed25519Verified) {
@@ -1268,7 +1455,7 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         if (archiveAllowlisted || !allowedDigests.isEmpty()) {
             return EmlRuntimeStatus.MODE_SHA256_ALLOWLIST;
         }
-        if (allJarsSigned) {
+        if (allJarsSigned && (!trustCertsEnabled || allJarsTrustedByCert)) {
             return EmlRuntimeStatus.MODE_JAR_SIGNED;
         }
         return EmlRuntimeStatus.MODE_AUDIT_ONLY;
@@ -1318,9 +1505,14 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         }
     }
 
-    private static boolean inspectAndVerifyJarEntries(Path jarPath) throws IOException {
+    private record JarSignatureStatus(boolean allCodeSigned, boolean allCodeTrustedByPinnedCert) {}
+
+    private static JarSignatureStatus inspectAndVerifyJarEntries(Path jarPath, Set<String> trustedCertFingerprints)
+            throws IOException {
         boolean sawClassOrCode = false;
         boolean allCodeSigned = true;
+        boolean trustCertsEnabled = trustedCertFingerprints != null && !trustedCertFingerprints.isEmpty();
+        boolean allCodeTrusted = trustCertsEnabled;
         byte[] drainBuf = new byte[8192];
         try (JarFile jarFile = new JarFile(jarPath.toFile(), true)) {
             Enumeration<JarEntry> entries = jarFile.entries();
@@ -1345,10 +1537,57 @@ public final class EmlLoadedRuntime implements AutoCloseable {
                 CodeSigner[] signers = entry.getCodeSigners();
                 if (signers == null || signers.length == 0) {
                     allCodeSigned = false;
+                    allCodeTrusted = false;
+                } else if (trustCertsEnabled) {
+                    boolean signerMatches = false;
+                    for (CodeSigner cs : signers) {
+                        if (matchesTrustedCertFingerprint(cs, trustedCertFingerprints)) {
+                            signerMatches = true;
+                            break;
+                        }
+                    }
+                    if (!signerMatches) {
+                        allCodeTrusted = false;
+                    }
                 }
             }
         }
-        return sawClassOrCode && allCodeSigned;
+        return new JarSignatureStatus(
+                sawClassOrCode && allCodeSigned,
+                sawClassOrCode && allCodeSigned && allCodeTrusted);
+    }
+
+    private static boolean matchesTrustedCertFingerprint(CodeSigner signer, Set<String> trustedCertFingerprints) {
+        if (signer == null || signer.getSignerCertPath() == null) {
+            return false;
+        }
+        List<? extends Certificate> certs = signer.getSignerCertPath().getCertificates();
+        if (certs == null || certs.isEmpty()) {
+            return false;
+        }
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (Certificate cert : certs) {
+                if (cert instanceof X509Certificate x509) {
+                    String certSha256 = HexFormat.of().formatHex(md.digest(x509.getEncoded()));
+                    if (trustedCertFingerprints.contains(certSha256)) {
+                        return true;
+                    }
+                    md.reset();
+                    byte[] spki = x509.getPublicKey() != null ? x509.getPublicKey().getEncoded() : null;
+                    if (spki != null) {
+                        String spkiSha256 = HexFormat.of().formatHex(md.digest(spki));
+                        if (trustedCertFingerprints.contains(spkiSha256)) {
+                            return true;
+                        }
+                    }
+                    md.reset();
+                }
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        return false;
     }
 
     private static void validateSafeArchiveEntryName(String entryName, String archiveLabel) {
@@ -1374,6 +1613,27 @@ public final class EmlLoadedRuntime implements AutoCloseable {
             return HexFormat.of().formatHex(md.digest());
         } catch (Exception e) {
             throw new IOException("Unable to compute SHA-256 for " + path, e);
+        }
+    }
+
+    private static long getTimeoutProperty(String envVar, String sysProp, long defaultMs) {
+        String val = System.getProperty(sysProp);
+        if (val == null || val.isBlank()) {
+            val = System.getenv(envVar);
+        }
+        if (val == null || val.isBlank()) {
+            return defaultMs;
+        }
+        try {
+            long ms = Long.parseLong(val.trim());
+            if (ms <= 0) {
+                logger.warn("Invalid timeout value for {} / {} ({}), using default {}ms", envVar, sysProp, val, defaultMs);
+                return defaultMs;
+            }
+            return ms;
+        } catch (NumberFormatException e) {
+            logger.warn("Invalid timeout value for {} / {} ({}), using default {}ms", envVar, sysProp, val, defaultMs);
+            return defaultMs;
         }
     }
 }

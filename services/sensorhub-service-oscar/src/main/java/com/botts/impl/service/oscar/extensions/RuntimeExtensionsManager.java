@@ -398,6 +398,7 @@ public final class RuntimeExtensionsManager {
         m.put("verificationMode", s.verificationMode());
         m.put("allowlistEnforced", !EmlLoadedRuntime.configuredAllowedEmlSha256().isEmpty());
         m.put("ed25519Enforced", EmlLoadedRuntime.configuredEmlSigningPubkeyPath() != null);
+        m.put("trustedCertPinned", !EmlLoadedRuntime.configuredTrustedCertSha256().isEmpty());
         m.put("unsignedJarsDisabled", EmlLoadedRuntime.isUnsignedJarExtensionsDisabled());
         m.put("versionId", s.versionId());
         m.put("collimatedModelId", s.collimatedModelId());
@@ -660,6 +661,7 @@ public final class RuntimeExtensionsManager {
                     || msg.contains(EmlLoadedRuntime.ENV_ALLOWED_EXTENSION_SHA256)
                     || msg.contains(EmlLoadedRuntime.ENV_EML_ALLOWED_SHA256)
                     || msg.contains(EmlLoadedRuntime.ENV_EML_SIGNING_PUBKEY)
+                    || msg.contains(EmlLoadedRuntime.ENV_EML_TRUSTED_CERT_SHA256)
                     || msg.contains("Unsafe archive entry")) {
                 throw new SecurityException(msg);
             }

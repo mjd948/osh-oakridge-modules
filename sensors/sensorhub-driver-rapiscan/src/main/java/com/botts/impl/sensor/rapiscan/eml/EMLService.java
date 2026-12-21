@@ -128,6 +128,10 @@ public class EMLService implements IEventListener, AutoCloseable {
             RepetitiveWarningFilter.install();
             Stream<String> stream = snapshot.stream();
             return Optional.ofNullable(runtimeRegistry.evaluate(params, stream));
+        } catch (LinkageError | AssertionError | StackOverflowError e) {
+            parentSensor.getLogger().warn("EML occupancy evaluation failed with non-fatal error on lane {}: {}", 
+                    parentSensor.getConfiguration().name, e.getMessage());
+            return Optional.empty();
         } catch (Exception e) {
             parentSensor.getLogger().warn("EML occupancy evaluation failed on lane {}: {}",
                     parentSensor.getConfiguration().name, e.getMessage(), e);

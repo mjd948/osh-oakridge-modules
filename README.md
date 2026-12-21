@@ -7,7 +7,7 @@ OpenSensorHub sensor, lane, adjudication, retained-media, and daily-journal modu
 
 ## OSCAR operator documentation
 
-The complete OSCAR 4.5.20 administration and operations manual (`OSCAR 4.5.20 (Gelato)`) is available in every supported language:
+The complete OSCAR 4.5.21 administration and operations manual (`OSCAR 4.5.21 (Gelato)`) is available in every supported language:
 
 - [English](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README.md)
 - [Español](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_es.md)
@@ -31,9 +31,9 @@ and operator checks are documented in
 [`docs/daily-file-journal-v1.md`](docs/daily-file-journal-v1.md).
 
 Predictive Subsystem Health ("Long-Term Status of Health"), driver telemetry contracts, all 20 built-in maintenance indicators (continuously verified by a multi-seed Monte Carlo Poisson ground-truth benchmark with `100%` planted-fault recall and `0` clean-lane false positives), Runtime Extension Domain #8 (`diagnostics`) plus the browser Visual 20-Rule Threshold Editor (`/extensions?tab=diagnostics`), and the Layer 1/Layer 2 `ServiceLoader` SPIs are documented in
-[`docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md`](docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md). That guide also covers **OSCAR 4.5.20 (Gelato)** Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking (`POST /sensorhub/oscar/diagnostics/fleet-benchmark/aggregate`), and the Zero-SSH Detached Host-Admin Bridge (`HostAdminServlet` at `/sensorhub/oscar/host-admin/*`).
+[`docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md`](docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md). That guide also covers **OSCAR 4.5.21 (Gelato)** Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking (`POST /sensorhub/oscar/diagnostics/fleet-benchmark/aggregate`), and the Zero-SSH Detached Host-Admin Bridge (`HostAdminServlet` at `/sensorhub/oscar/host-admin/*`).
 
-OSCAR 4.5.20 (Gelato) uses the tiered PostgreSQL/Parquet database, required direct daily-file journal,
+OSCAR 4.5.21 (Gelato) uses the tiered PostgreSQL/Parquet database, required direct daily-file journal,
 exact-five JPEG retained-media implementation, and ephemeral Training Sandbox / Multi-Tenant OSCAR Academy
 (`TrainingSandboxManager` in-memory session presence and `SandboxAuthConfigSeeder`) in this repository. Deployment-level archive,
 retention-hold, portable-export, coordinated-backup, restore, deletion, host-health telemetry, optional Multi-Tenant OSCAR Academy (`oscar-academy.sh`), and optional side-by-side

@@ -5,7 +5,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -25,6 +27,8 @@ public final class EmlArchiveExtractor {
     private static final int MAX_ENTRIES = 4_096;
     private static final long MAX_UNPACKED_BYTES = 512L * 1024L * 1024L;
     private static final int MAX_TAR_METADATA_BYTES = 1024 * 1024;
+    private static final int MAX_XML_PRESCAN_BYTES = 8 * 1024 * 1024;
+    private static final Pattern DISALLOWED_XML_DECLARATION = Pattern.compile("(?i)<!\\s*(?:DOCTYPE|ENTITY)\\b");
     private static final int TAR_BLOCK_SIZE = 512;
 
     public record ExtractedBundle(Path rootDir, Path configDir, List<Path> jarFiles) {}
@@ -228,10 +232,14 @@ public final class EmlArchiveExtractor {
         if (analysisXml != null) {
             configDir = analysisXml.getParent();
             bundleRoot = configDir.getParent() != null ? configDir.getParent() : targetDir;
+            preScanConfigXmlFiles(configDir);
         } else {
             Path candidateConfig = targetDir.resolve("config");
             configDir = Files.isDirectory(candidateConfig) ? candidateConfig : targetDir;
             bundleRoot = targetDir;
+            if (Files.isDirectory(configDir)) {
+                preScanConfigXmlFiles(configDir);
+            }
         }
 
         List<Path> jars = collectRuntimeJars(bundleRoot, targetDir);
@@ -417,6 +425,82 @@ public final class EmlArchiveExtractor {
                 skipTarPadding(in, size);
             }
         }
+    }
+
+    private static void preScanConfigXmlFiles(Path configDir) throws IOException {
+        try (Stream<Path> walk = Files.walk(configDir, 3)) {
+            for (Path xmlFile : walk.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml"))
+                    .toList()) {
+                rejectXmlEntityDeclarations(xmlFile);
+            }
+        }
+    }
+
+    /**
+     * Fail-closed XML pre-scan helper that rejects {@code <!DOCTYPE} or {@code <!ENTITY}
+     * declarations (case-insensitive, encoding-aware for UTF-8 and UTF-16) before invoking
+     * external XML document parsers.
+     */
+    public static void rejectXmlEntityDeclarations(Path xmlPath) throws IOException {
+        if (xmlPath == null || !Files.isRegularFile(xmlPath)) {
+            throw new IOException("XML configuration file is missing: " + xmlPath);
+        }
+        long size = Files.size(xmlPath);
+        if (size <= 0) {
+            throw new IOException("XML configuration file is empty: " + xmlPath.getFileName());
+        }
+        if (size > MAX_XML_PRESCAN_BYTES) {
+            throw new IOException("XML configuration file exceeds maximum permitted size ("
+                    + MAX_XML_PRESCAN_BYTES + " bytes): " + xmlPath.getFileName());
+        }
+        rejectXmlEntityDeclarations(Files.readAllBytes(xmlPath), xmlPath.getFileName().toString());
+    }
+
+    public static void rejectXmlEntityDeclarations(byte[] data, String label) throws IOException {
+        if (data == null || data.length == 0) {
+            throw new IOException("XML content is empty: " + label);
+        }
+        if (data.length > MAX_XML_PRESCAN_BYTES) {
+            throw new IOException("XML content exceeds maximum permitted size ("
+                    + MAX_XML_PRESCAN_BYTES + " bytes): " + label);
+        }
+        Charset charset = detectXmlCharset(data);
+        String decoded = new String(data, charset);
+        if (DISALLOWED_XML_DECLARATION.matcher(decoded).find()) {
+            throw new IOException("Disallowed XML DOCTYPE or ENTITY declaration detected in " + label);
+        }
+    }
+
+    private static Charset detectXmlCharset(byte[] data) {
+        if (data.length >= 3
+                && (data[0] & 0xFF) == 0xEF
+                && (data[1] & 0xFF) == 0xBB
+                && (data[2] & 0xFF) == 0xBF) {
+            return StandardCharsets.UTF_8;
+        }
+        if (data.length >= 2) {
+            int b0 = data[0] & 0xFF;
+            int b1 = data[1] & 0xFF;
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return StandardCharsets.UTF_16LE;
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return StandardCharsets.UTF_16BE;
+            }
+            // BOM-less UTF-16 heuristic (e.g. '<\0' or '\0<')
+            if (data.length >= 4) {
+                int b2 = data[2] & 0xFF;
+                int b3 = data[3] & 0xFF;
+                if (b0 == 0x00 && b1 != 0x00 && b2 == 0x00 && b3 != 0x00) {
+                    return StandardCharsets.UTF_16BE;
+                }
+                if (b0 != 0x00 && b1 == 0x00 && b2 != 0x00 && b3 == 0x00) {
+                    return StandardCharsets.UTF_16LE;
+                }
+            }
+        }
+        return StandardCharsets.UTF_8;
     }
 
     private static boolean shouldSkipEntry(String entryName) {

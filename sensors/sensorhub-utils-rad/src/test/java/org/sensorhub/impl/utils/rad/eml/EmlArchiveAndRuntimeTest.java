@@ -34,6 +34,8 @@ public class EmlArchiveAndRuntimeTest {
 
     @After
     public void tearDown() {
+        System.clearProperty(EmlLoadedRuntime.PROP_EML_POOL_TIMEOUT_MS);
+        System.clearProperty(EmlLoadedRuntime.PROP_EML_EVAL_TIMEOUT_MS);
         EmlArchiveExtractor.deleteRecursivelyQuietly(tempDir);
     }
 
@@ -778,5 +780,396 @@ public class EmlArchiveAndRuntimeTest {
                 workerEnteredLockDuringCallback.get());
         assertFalse("Registry should be unloaded cleanly after concurrent callback unload", registry.isLoaded());
         assertEquals(2, callbacks.get());
+    }
+
+    @Test
+    public void rejectsBundleWithDoctypeOrEntityInConfigXml() throws Exception {
+        Path mockJar = buildSyntheticMockPluginJar(tempDir.resolve("base-mock.jar"));
+
+        // Archive with <!DOCTYPE in vm250Analysis.xml must fail extraction closed
+        Path badAnalysisZip = tempDir.resolve("bad-analysis.zip");
+        copyZipWithOverride(mockJar, badAnalysisZip, "config/vm250Analysis.xml",
+                "<!DOCTYPE foo [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><vm250Analysis/>");
+        assertThrows(IOException.class,
+                () -> EmlArchiveExtractor.extract(badAnalysisZip, "bad-analysis.zip", tempDir.resolve("out-bad-analysis")));
+
+        // Archive with <!ENTITY in vm250LaneDatabase.xml must also fail extraction closed
+        Path badLaneDbZip = tempDir.resolve("bad-lanedb.zip");
+        copyZipWithOverride(mockJar, badLaneDbZip, "config/vm250LaneDatabase.xml",
+                "<?xml version=\"1.0\"?><!ENTITY ext SYSTEM \"http://127.0.0.1/\"><laneDatabase/>");
+        assertThrows(IOException.class,
+                () -> EmlArchiveExtractor.extract(badLaneDbZip, "bad-lanedb.zip", tempDir.resolve("out-bad-lanedb")));
+    }
+
+    @Test
+    public void boundsEvalTimeoutNonFatalErrorsSourceCountAndPoolAcquisition() throws Exception {
+        System.setProperty(EmlLoadedRuntime.PROP_EML_EVAL_TIMEOUT_MS, "200");
+        System.setProperty(EmlLoadedRuntime.PROP_EML_POOL_TIMEOUT_MS, "150");
+
+        Path guardSpiJar = buildGuardTestSpiJar(tempDir.resolve("guard-spi-1.0.0.jar"));
+        EmlRuntimeRegistry registry = new EmlRuntimeRegistry();
+        try {
+            registry.installFromArchive("guard-spi-1.0.0.jar", guardSpiJar);
+            EmlLaneParameters params = new EmlLaneParameters("lane9", 9, true, 4.82, 20, 5);
+
+            // 1. Slow evaluation must fail closed to INVESTIGATE within bounded timeout
+            long t0 = System.nanoTime();
+            EmlEvaluationResult timedOut = registry.evaluate(params, Stream.of("MODE:SLOW"));
+            long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            assertNotNull(timedOut);
+            assertEquals("INVESTIGATE", timedOut.result());
+            assertTrue(timedOut.fallback());
+            assertFalse(timedOut.isAutoReleaseNonThreat());
+            assertTrue("Timed out evaluation should return promptly, took " + elapsedMs + "ms", elapsedMs < 2_000L);
+
+            // 2. Non-fatal Error subclasses (AssertionError, LinkageError, StackOverflowError) fail closed
+            for (String mode : List.of("MODE:ASSERTION", "MODE:LINKAGE", "MODE:STACKOVERFLOW")) {
+                EmlEvaluationResult errRes = registry.evaluate(params, Stream.of(mode));
+                assertNotNull("Expected fallback INVESTIGATE result for " + mode, errRes);
+                assertEquals("INVESTIGATE", errRes.result());
+                assertTrue(errRes.fallback());
+                assertFalse(errRes.isAutoReleaseNonThreat());
+            }
+
+            // 3. Synthetic ERNIE plugin reporting excessive source count (>256) clamps to 256,
+            //    and pool saturation fails closed on the 5th concurrent lane without deadlocking.
+            Path stressErnieJar = buildStressMockErniePluginJar(tempDir.resolve("stress-ernie-1.0.0.jar"));
+            registry.installFromArchive("stress-ernie-1.0.0.jar", stressErnieJar);
+
+            EmlEvaluationResult manySources = registry.evaluate(params, Stream.of("MANY_SOURCES"));
+            assertNotNull(manySources);
+            assertEquals(256, manySources.sources().size());
+
+            // Saturate all 4 collimated pool slots with slow evaluations, then verify 5th fails closed promptly
+            System.setProperty(EmlLoadedRuntime.PROP_EML_EVAL_TIMEOUT_MS, "2500");
+            System.setProperty(EmlLoadedRuntime.PROP_EML_POOL_TIMEOUT_MS, "150");
+            registry.installFromArchive("stress-ernie-pool-1.0.0.jar", stressErnieJar);
+
+            java.util.concurrent.CountDownLatch workersStarted = new java.util.concurrent.CountDownLatch(4);
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+            try {
+                List<java.util.concurrent.Future<EmlEvaluationResult>> futs = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    final int laneNum = i + 1;
+                    futs.add(pool.submit(() -> {
+                        workersStarted.countDown();
+                        return registry.evaluate(
+                                new EmlLaneParameters("lane" + laneNum, laneNum, true, 4.82, 20, 5),
+                                Stream.of("HOLD_800MS"));
+                    }));
+                }
+                assertTrue(workersStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                Thread.sleep(150);
+
+                long waitStart = System.nanoTime();
+                EmlEvaluationResult fifth = registry.evaluate(
+                        new EmlLaneParameters("lane5", 5, true, 4.82, 20, 5),
+                        Stream.of("FAST"));
+                long waitMs = (System.nanoTime() - waitStart) / 1_000_000L;
+                assertNotNull(fifth);
+                assertEquals("INVESTIGATE", fifth.result());
+                assertTrue(fifth.fallback());
+                assertFalse(fifth.isAutoReleaseNonThreat());
+                assertTrue("Pool wait timeout should return promptly, took " + waitMs + "ms", waitMs < 1_500L);
+
+                for (var f : futs) {
+                    f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+        } finally {
+            registry.unload();
+        }
+    }
+
+    private static void copyZipWithOverride(Path srcZip, Path dstZip, String overrideEntry, String overrideText)
+            throws IOException {
+        try (var zis = new java.util.zip.ZipInputStream(Files.newInputStream(srcZip));
+             ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(dstZip))) {
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                zos.putNextEntry(new ZipEntry(e.getName()));
+                if (overrideEntry.equals(e.getName())) {
+                    zos.write(overrideText.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    zos.write(zis.readAllBytes());
+                }
+                zos.closeEntry();
+            }
+        }
+    }
+
+    private static Path buildGuardTestSpiJar(Path targetJar) throws Exception {
+        Path srcDir = Files.createTempDirectory(targetJar.getParent(), "guard-spi-src-");
+        Path classesDir = Files.createTempDirectory(targetJar.getParent(), "guard-spi-cls-");
+        Path srcFile = srcDir.resolve("example/guard/GuardTestAssessor.java");
+        Files.createDirectories(srcFile.getParent());
+        Files.writeString(srcFile, """
+                package example.guard;
+                import org.sensorhub.impl.utils.rad.eml.EmlAlarmAssessmentAlgorithm;
+                import org.sensorhub.impl.utils.rad.eml.EmlEvaluationResult;
+                import org.sensorhub.impl.utils.rad.eml.EmlLaneParameters;
+                import java.util.List;
+                public class GuardTestAssessor implements EmlAlarmAssessmentAlgorithm {
+                    @Override public String getVersionId() { return "1.0.0-guard"; }
+                    @Override public String getCollimatedModelId() { return "guard-model"; }
+                    @Override
+                    public EmlEvaluationResult evaluate(EmlLaneParameters params, List<String> lines) {
+                        String mode = lines.isEmpty() ? "" : lines.get(0);
+                        if ("MODE:SLOW".equals(mode)) {
+                            try { Thread.sleep(3000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                        } else if ("MODE:ASSERTION".equals(mode)) {
+                            throw new AssertionError("synthetic assertion failure");
+                        } else if ("MODE:LINKAGE".equals(mode)) {
+                            throw new NoClassDefFoundError("synthetic missing dependency");
+                        } else if ("MODE:STACKOVERFLOW".equals(mode)) {
+                            throw new StackOverflowError("synthetic recursion overflow");
+                        }
+                        return new EmlEvaluationResult(
+                                getVersionId(), getCollimatedModelId(), 0.05, params.portId(), params.laneId(),
+                                System.currentTimeMillis(), 1L, "ALARM", true, false, false,
+                                "RELEASE", false, "", 0.01, 0.99, true, false, 1, 5.0, "", List.of(), null);
+                    }
+                }
+                """, StandardCharsets.UTF_8);
+
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        int rc = compiler.run(null, null, null,
+                "-cp", System.getProperty("java.class.path"),
+                "-d", classesDir.toString(),
+                srcFile.toString());
+        assertEquals(0, rc);
+
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(targetJar));
+             Stream<Path> walk = Files.walk(classesDir)) {
+            addZipText(zos, "META-INF/services/" + EmlAlarmAssessmentAlgorithm.class.getName(),
+                    "example.guard.GuardTestAssessor\n");
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                String rel = classesDir.relativize(p).toString().replace('\\', '/');
+                zos.putNextEntry(new ZipEntry(rel));
+                zos.write(Files.readAllBytes(p));
+                zos.closeEntry();
+            }
+        }
+        return targetJar;
+    }
+
+    private static Path buildStressMockErniePluginJar(Path targetJar) throws Exception {
+        Path srcDir = Files.createTempDirectory(targetJar.getParent(), "stress-mock-src-");
+        Path classesDir = Files.createTempDirectory(targetJar.getParent(), "stress-mock-cls-");
+
+        Map<String, String> sources = Map.ofEntries(
+                Map.entry("gov/llnl/utility/xml/bind/DocumentReader.java", """
+                        package gov.llnl.utility.xml.bind;
+                        import java.nio.file.Path;
+                        public class DocumentReader<T> {
+                            private final Class<T> cls;
+                            private DocumentReader(Class<T> cls) { this.cls = cls; }
+                            public static <T> DocumentReader<T> create(Class<T> cls) { return new DocumentReader<>(cls); }
+                            public T loadFile(Path path) throws Exception {
+                                if (cls.getName().endsWith("LaneDatabase")) {
+                                    return cls.cast(Class.forName("gov.llnl.ernie.vm250.VM250LaneDatabase", true, cls.getClassLoader()).getConstructor().newInstance());
+                                }
+                                return cls.cast(Class.forName("gov.llnl.ernie.vm250.VM250Analysis", true, cls.getClassLoader()).getConstructor().newInstance());
+                            }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/data/LaneDefinition.java", """
+                        package gov.llnl.ernie.data;
+                        public class LaneDefinition {
+                            private final boolean collimated;
+                            public LaneDefinition(boolean collimated) { this.collimated = collimated; }
+                            public boolean isCollimated() { return collimated; }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/data/LaneDatabase.java", "package gov.llnl.ernie.data; public interface LaneDatabase {}"),
+                Map.entry("gov/llnl/ernie/vm250/VM250LaneDatabase.java", """
+                        package gov.llnl.ernie.vm250;
+                        import gov.llnl.ernie.data.LaneDatabase;
+                        import gov.llnl.ernie.data.LaneDefinition;
+                        import java.util.List;
+                        public class VM250LaneDatabase implements LaneDatabase {
+                            public Iterable<LaneDefinition> getDefaultLanes() {
+                                return List.of(new LaneDefinition(true), new LaneDefinition(false));
+                            }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/data/LaneImpl.java", """
+                        package gov.llnl.ernie.data;
+                        public class LaneImpl {
+                            public void setPanels(int panels) {}
+                            public void setLaneWidth(double w) {}
+                            public void assign(LaneDefinition def) {}
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/data/Record.java", "package gov.llnl.ernie.data; public interface Record {}"),
+                Map.entry("gov/llnl/ernie/vm250/data/VM250RecordInternal.java", """
+                        package gov.llnl.ernie.vm250.data;
+                        import gov.llnl.ernie.data.LaneImpl;
+                        import java.util.List;
+                        public class VM250RecordInternal {
+                            public final List<String> lines;
+                            public final LaneImpl lane = new LaneImpl();
+                            public VM250RecordInternal(List<String> lines) { this.lines = lines; }
+                            public LaneImpl getLane() { return lane; }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/vm250/data/VM250Record.java", """
+                        package gov.llnl.ernie.vm250.data;
+                        import gov.llnl.ernie.data.Record;
+                        public class VM250Record implements Record {
+                            public final VM250RecordInternal internal;
+                            public VM250Record(VM250RecordInternal internal) { this.internal = internal; }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/vm250/tools/DailyFileLoader.java", """
+                        package gov.llnl.ernie.vm250.tools;
+                        import gov.llnl.ernie.data.LaneDatabase;
+                        import gov.llnl.ernie.vm250.data.VM250RecordInternal;
+                        import java.util.List;
+                        import java.util.stream.Stream;
+                        public class DailyFileLoader {
+                            public DailyFileLoader(LaneDatabase db) {}
+                            public void setDefaultIntervals(int i) {}
+                            public void setDefaultOccupancyHoldin(int h) {}
+                            public void setBatchMode(boolean b) {}
+                            public VM250RecordInternal loadFirstOccupancy(Stream<String> lines) {
+                                List<String> collected = lines.toList();
+                                return collected.isEmpty() ? null : new VM250RecordInternal(collected);
+                            }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/AnalysisResult.java", """
+                        package gov.llnl.ernie;
+                        public class AnalysisResult {
+                            public final int sourceCount;
+                            public AnalysisResult(int sourceCount) { this.sourceCount = sourceCount; }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/classifier/Classifier.java", """
+                        package gov.llnl.ernie.classifier;
+                        public class Classifier {
+                            public Classifier(String modelFile, String metricFile) {}
+                            public String[] getFeatureNames() { return new String[]{"f1"}; }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/Analysis.java", """
+                        package gov.llnl.ernie;
+                        import gov.llnl.ernie.data.Record;
+                        public abstract class Analysis {
+                            public abstract AnalysisResult processRecord(Record record);
+                            public AnalysisResult allocateResult() { return new AnalysisResult(1); }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/vm250/VM250Analysis.java", """
+                        package gov.llnl.ernie.vm250;
+                        import gov.llnl.ernie.Analysis;
+                        import gov.llnl.ernie.AnalysisResult;
+                        import gov.llnl.ernie.classifier.Classifier;
+                        import gov.llnl.ernie.data.Record;
+                        import gov.llnl.ernie.vm250.data.VM250Record;
+                        public class VM250Analysis extends Analysis {
+                            public void setClassifier(Classifier c) {}
+                            @Override
+                            public AnalysisResult processRecord(Record record) {
+                                VM250Record r = (VM250Record) record;
+                                String first = r.internal.lines.isEmpty() ? "" : r.internal.lines.get(0);
+                                if ("HOLD_800MS".equals(first)) {
+                                    try { Thread.sleep(800); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                                    return new AnalysisResult(1);
+                                }
+                                if ("MANY_SOURCES".equals(first)) {
+                                    return new AnalysisResult(10_000);
+                                }
+                                return new AnalysisResult(1);
+                            }
+                        }
+                        """),
+                Map.entry("gov/llnl/ernie/api/Results.java", """
+                        package gov.llnl.ernie.api;
+                        import gov.llnl.ernie.Analysis;
+                        import gov.llnl.ernie.AnalysisResult;
+                        import java.time.Instant;
+                        public class Results {
+                            private final AnalysisResult res;
+                            private String portId = "";
+                            private int laneId = 0;
+                            public static class Thresholds { public double getPrimary() { return 0.05; } }
+                            public static class Source {
+                                String getSourceType() { return "NORM"; }
+                                String getClassifierUsed() { return "stress_collimated"; }
+                                double getxLocation1() { return 0.5; }
+                                double getxLocation2() { return 2.5; }
+                                double getyLocation() { return 1.0; }
+                                double getzLocation() { return 1.2; }
+                                double getProbabilityNonEmitting() { return 0.01; }
+                                double getProbabilityNORM() { return 0.98; }
+                                double getProbabilityThreat() { return 0.01; }
+                            }
+                            Results(Analysis a, AnalysisResult r) { this.res = r; }
+                            public void setPortID(String p) { this.portId = p; }
+                            public void setLaneID(int l) { this.laneId = l; }
+                            public String getResult() { return "RELEASE"; }
+                            public boolean isFallback() { return false; }
+                            public Throwable getException() { return null; }
+                            public double getReleaseProbability() { return 0.98; }
+                            public double getInvestigateProbability() { return 0.02; }
+                            public boolean getERNIEGammaAlert() { return true; }
+                            public boolean getERNIENeutronAlert() { return false; }
+                            public int getVehicleClass() { return 1; }
+                            public double getVehicleLength() { return 5.0; }
+                            public String getYellowLightMessage() { return ""; }
+                            public String getVersionID() { return "1.0.2-stress"; }
+                            public String getModelID() { return "stress_collimated"; }
+                            public Thresholds getThresholds() { return new Thresholds(); }
+                            public String getPortID() { return portId; }
+                            public int getLaneID() { return laneId; }
+                            public Instant getDateTime() { return Instant.ofEpochMilli(1700000000000L); }
+                            public long getSegmentId() { return 1L; }
+                            public String getRPMResult() { return "ALARM"; }
+                            public boolean getRPMGammaAlert() { return true; }
+                            public boolean getRPMNeutronAlert() { return false; }
+                            public boolean getRPMScanError() { return false; }
+                            public int getNumberOfSources() { return res.sourceCount; }
+                            public Source getSource(int idx) { return new Source(); }
+                            public Source getOverallSource() { return new Source(); }
+                        }
+                        """)
+        );
+
+        List<String> compilerArgs = new ArrayList<>();
+        compilerArgs.add("-d");
+        compilerArgs.add(classesDir.toString());
+        for (var entry : sources.entrySet()) {
+            Path file = srcDir.resolve(entry.getKey());
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, entry.getValue(), StandardCharsets.UTF_8);
+            compilerArgs.add(file.toString());
+        }
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertEquals(0, compiler.run(null, null, null, compilerArgs.toArray(new String[0])));
+
+        Path innerJar = srcDir.resolve("stress-ernie-runtime.jar");
+        try (ZipOutputStream iz = new ZipOutputStream(Files.newOutputStream(innerJar));
+             Stream<Path> walk = Files.walk(classesDir)) {
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                String rel = classesDir.relativize(p).toString().replace('\\', '/');
+                iz.putNextEntry(new ZipEntry(rel));
+                iz.write(Files.readAllBytes(p));
+                iz.closeEntry();
+            }
+        }
+        try (ZipOutputStream bz = new ZipOutputStream(Files.newOutputStream(targetJar))) {
+            addZipText(bz, "config/vm250Analysis.xml", "<vm250Analysis/>");
+            addZipText(bz, "config/vm250LaneDatabase.xml", "<laneDatabase/>");
+            addZipText(bz, "config/CMU_metric.csv", "feature,weight\nf1,1.0\n");
+            addZipText(bz, "config/multi_site_collimated.txt", "mock\n");
+            addZipText(bz, "config/multi_site_uncollimated.txt", "mock\n");
+            bz.putNextEntry(new ZipEntry("jars/gov.llnl.ernie.stress.jar"));
+            bz.write(Files.readAllBytes(innerJar));
+            bz.closeEntry();
+        }
+        return targetJar;
     }
 }
