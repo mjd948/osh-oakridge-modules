@@ -1,10 +1,10 @@
 package com.botts.impl.system.lane.mobile;
 
-import com.botts.impl.sensor.kromek.d5.D5Sensor;
+import com.botts.impl.sensor.rs350.RS350Sensor;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.OcrConfig;
+import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
@@ -14,6 +14,8 @@ import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.api.module.ModuleEvent;
 import org.sensorhub.impl.SensorHub;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -67,12 +69,12 @@ public class MobileDetectorSystemTest {
         assertNotNull("Expected MobileDetectorSystem to reject Rapiscan detector config",
                 invalidModule.getCurrentError());
 
-        // 2. Valid Kromek D5 mobile walker clears portal options, sets location output, preserves urn:osh:system:lane:* UID,
+        // 2. Valid RS-350 mobile backpack clears portal options, sets location output, preserves urn:osh:system:lane:* UID,
         // and sets MobileDetectorLane definition + oscar:mobile-detector:true keyword
         MobileDetectorConfig mobileCfg = (MobileDetectorConfig) reg.createModuleConfig(new MobileDetectorDescriptor());
         mobileCfg.id = UUID.randomUUID().toString();
-        mobileCfg.name = "Patrol D5";
-        mobileCfg.uniqueID = "patrol-d5";
+        mobileCfg.name = "Patrol RS350";
+        mobileCfg.uniqueID = "patrol-rs350";
         mobileCfg.autoStart = false;
         mobileCfg.operationalViewKeys = new ArrayList<>(List.of("roving-team"));
 
@@ -87,42 +89,44 @@ public class MobileDetectorSystemTest {
         mobileCfg.webRelayConfig = new WebRelayConfig();
         mobileCfg.webRelayConfig.enabled = true;
 
-        D5RPMConfig d5 = new D5RPMConfig();
-        d5.remoteHost = "198.51.100.60";
-        d5.remotePort = 10111;
-        mobileCfg.detectorConfig = d5;
+        try (ServerSocket mockRs350 = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            RS350RPMConfig rs350 = new RS350RPMConfig();
+            rs350.remoteHost = "127.0.0.1";
+            rs350.remotePort = mockRs350.getLocalPort();
+            mobileCfg.detectorConfig = rs350;
 
-        MobileDetectorSystem mobile = (MobileDetectorSystem) reg.loadModule(mobileCfg);
-        mobile.init();
-        assertTrue(mobile.waitForState(ModuleEvent.ModuleState.INITIALIZED, 5_000));
+            MobileDetectorSystem mobile = (MobileDetectorSystem) reg.loadModule(mobileCfg);
+            mobile.init();
+            assertTrue(mobile.waitForState(ModuleEvent.ModuleState.INITIALIZED, 5_000));
 
-        assertEquals("urn:osh:system:lane:patrol-d5", mobile.getUniqueIdentifier());
-        assertFalse(mobile.getConfiguration().ocrConfig.enabled);
-        assertFalse(mobile.getConfiguration().webRelayConfig.enabled);
-        assertNull(mobile.getOutputs().get("vehicleOcr"));
-        assertNull(mobile.getCommandInputs().get("laneRelay"));
+            assertEquals("urn:osh:system:lane:patrol-rs350", mobile.getUniqueIdentifier());
+            assertFalse(mobile.getConfiguration().ocrConfig.enabled);
+            assertFalse(mobile.getConfiguration().webRelayConfig.enabled);
+            assertNull(mobile.getOutputs().get("vehicleOcr"));
+            assertNull(mobile.getCommandInputs().get("laneRelay"));
 
-        D5Sensor d5Child = mobile.getMembers().values().stream()
-                .filter(D5Sensor.class::isInstance)
-                .map(D5Sensor.class::cast)
-                .findFirst()
-                .orElse(null);
-        assertNotNull("Expected D5Sensor child module", d5Child);
-        assertTrue(d5Child.getConfiguration().outputs.enableLocationOutput);
-        assertNotNull("Expected initialized location output on mobile D5 child",
-                d5Child.getOutputs().get("location"));
+            RS350Sensor rs350Child = mobile.getMembers().values().stream()
+                    .filter(RS350Sensor.class::isInstance)
+                    .map(RS350Sensor.class::cast)
+                    .findFirst()
+                    .orElse(null);
+            assertNotNull("Expected RS350Sensor child module", rs350Child);
+            assertTrue(rs350Child.getConfiguration().outputs.enableLocationOutput);
+            assertNotNull("Expected initialized location output on mobile RS-350 child",
+                    rs350Child.getOutputs().get("location"));
 
-        var sml = mobile.getCurrentDescription();
-        assertNotNull(sml);
-        assertEquals(MobileDetectorSystem.MOBILE_DETECTOR_SYSTEM_DEFINITION, sml.getDefinition());
+            var sml = mobile.getCurrentDescription();
+            assertNotNull(sml);
+            assertEquals(MobileDetectorSystem.MOBILE_DETECTOR_SYSTEM_DEFINITION, sml.getDefinition());
 
-        List<String> keywords = new ArrayList<>();
-        sml.getKeywordsList().forEach(kwList -> keywords.addAll(kwList.getKeywordList()));
-        assertTrue(keywords.contains(MobileDetectorSystem.MOBILE_DETECTOR_KEYWORD));
-        assertTrue(keywords.contains("oscar:view:roving-team"));
-        assertFalse("Mobile detector must not advertise portal extended-occupancy threshold keyword",
-                keywords.stream().anyMatch(k -> k.startsWith("oscar:extended-occupancy-threshold-min:")));
-        assertFalse("Mobile detector must not advertise portal webrelay keyword",
-                keywords.contains("oscar:webrelay-enabled:true"));
+            List<String> keywords = new ArrayList<>();
+            sml.getKeywordsList().forEach(kwList -> keywords.addAll(kwList.getKeywordList()));
+            assertTrue(keywords.contains(MobileDetectorSystem.MOBILE_DETECTOR_KEYWORD));
+            assertTrue(keywords.contains("oscar:view:roving-team"));
+            assertFalse("Mobile detector must not advertise portal extended-occupancy threshold keyword",
+                    keywords.stream().anyMatch(k -> k.startsWith("oscar:extended-occupancy-threshold-min:")));
+            assertFalse("Mobile detector must not advertise portal webrelay keyword",
+                    keywords.contains("oscar:webrelay-enabled:true"));
+        }
     }
 }

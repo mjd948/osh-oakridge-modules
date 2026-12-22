@@ -8,6 +8,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.security.ISecurityManager;
 import org.sensorhub.api.security.IUserInfo;
@@ -16,6 +18,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
@@ -37,6 +40,8 @@ import java.util.Set;
 public final class OscarServletSecurity {
 
     public static final int DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
+    public static final int MAX_JSON_DEPTH = 32;
+    public static final int MAX_JSON_NODES = 100_000;
     public static final int SC_PAYLOAD_TOO_LARGE = 413;
 
     public static final Set<String> ROLE_ADMIN = Set.of("admin");
@@ -173,6 +178,7 @@ public final class OscarServletSecurity {
         if (raw.isEmpty()) {
             return new JsonObject();
         }
+        validateJsonStructure(raw, MAX_JSON_DEPTH, MAX_JSON_NODES);
         try {
             JsonElement parsed = JsonParser.parseString(raw);
             if (parsed == null || !parsed.isJsonObject()) {
@@ -181,6 +187,85 @@ public final class OscarServletSecurity {
             return parsed.getAsJsonObject();
         } catch (JsonSyntaxException jse) {
             throw new IllegalArgumentException("Malformed JSON request body: " + jse.getMessage(), jse);
+        }
+    }
+
+    /**
+     * Iterative {@link JsonReader} pre-validation guard enforcing strict nesting depth and total
+     * JSON node caps before {@link JsonParser#parseString(String)} runs, preventing recursive
+     * {@link StackOverflowError} and heap exhaustion on adversarial payloads.
+     */
+    public static void validateJsonStructure(String rawJson, int maxDepth, int maxNodes) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return;
+        }
+        int depth = 0;
+        int nodes = 0;
+        try (JsonReader reader = new JsonReader(new StringReader(rawJson))) {
+            while (true) {
+                JsonToken token = reader.peek();
+                switch (token) {
+                    case BEGIN_OBJECT -> {
+                        if (++depth > maxDepth) {
+                            throw new IllegalArgumentException(
+                                    "JSON nesting depth exceeds maximum allowed depth of " + maxDepth);
+                        }
+                        if (++nodes > maxNodes) {
+                            throw new IllegalArgumentException(
+                                    "JSON document exceeds maximum allowed node count of " + maxNodes);
+                        }
+                        reader.beginObject();
+                    }
+                    case END_OBJECT -> {
+                        reader.endObject();
+                        depth = Math.max(0, depth - 1);
+                    }
+                    case BEGIN_ARRAY -> {
+                        if (++depth > maxDepth) {
+                            throw new IllegalArgumentException(
+                                    "JSON nesting depth exceeds maximum allowed depth of " + maxDepth);
+                        }
+                        if (++nodes > maxNodes) {
+                            throw new IllegalArgumentException(
+                                    "JSON document exceeds maximum allowed node count of " + maxNodes);
+                        }
+                        reader.beginArray();
+                    }
+                    case END_ARRAY -> {
+                        reader.endArray();
+                        depth = Math.max(0, depth - 1);
+                    }
+                    case NAME -> reader.nextName();
+                    case STRING, NUMBER -> {
+                        if (++nodes > maxNodes) {
+                            throw new IllegalArgumentException(
+                                    "JSON document exceeds maximum allowed node count of " + maxNodes);
+                        }
+                        reader.nextString();
+                    }
+                    case BOOLEAN -> {
+                        if (++nodes > maxNodes) {
+                            throw new IllegalArgumentException(
+                                    "JSON document exceeds maximum allowed node count of " + maxNodes);
+                        }
+                        reader.nextBoolean();
+                    }
+                    case NULL -> {
+                        if (++nodes > maxNodes) {
+                            throw new IllegalArgumentException(
+                                    "JSON document exceeds maximum allowed node count of " + maxNodes);
+                        }
+                        reader.nextNull();
+                    }
+                    case END_DOCUMENT -> {
+                        return;
+                    }
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Malformed JSON request body: " + e.getMessage(), e);
         }
     }
 }

@@ -81,12 +81,31 @@ public class SpreadsheetHandler implements IFileHandler {
         if (!store.objectExists(SPREADSHEET_BUCKET, filename))
             return false;
         try (InputStream stream = store.getObject(SPREADSHEET_BUCKET, filename)) {
-            handleCSV(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            handleCSV(readBoundedCsv(stream, SpreadsheetParser.MAX_CSV_BYTES));
         } catch (IOException | SensorHubException | IllegalArgumentException e) {
             logger.error("Could not load config file {}: {}", filename, e.getMessage());
             return false;
         }
         return true;
+    }
+
+    private static String readBoundedCsv(InputStream stream, int maxBytes) throws IOException {
+        if (stream == null) {
+            throw new IOException("CSV stream is unavailable");
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 8192));
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = stream.read(buf)) >= 0) {
+            if (n > maxBytes - total) {
+                throw new IllegalArgumentException(
+                        "CSV file exceeds maximum allowed size of " + maxBytes + " bytes");
+            }
+            out.write(buf, 0, n);
+            total += n;
+        }
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     /**
@@ -138,8 +157,14 @@ public class SpreadsheetHandler implements IFileHandler {
     }
 
     private void handleCSV(String csvData) throws IOException, SensorHubException {
-        Collection<LaneConfig> lanes = parser.deserialize(csvData);
-        validateRetentionPolicy(parser.getRetentionPolicyConfig(), resolveOscarConfig(), hasActiveTieredArchive(reg));
+        // Atomic validate-before-persist: parse ALL lanes and validate ALL retention fields
+        // in an isolated staging parser BEFORE mutating live parser state, OSCARServiceConfig,
+        // archive configs, or loading any lanes.
+        SpreadsheetParser stagingParser = new SpreadsheetParser();
+        Collection<LaneConfig> lanes = stagingParser.deserialize(csvData);
+        SpreadsheetParser.RetentionPolicyConfig validatedRetention = stagingParser.getRetentionPolicyConfig();
+        validateRetentionPolicy(validatedRetention, resolveOscarConfig(), hasActiveTieredArchive(reg));
+        parser.setRetentionPolicyConfig(validatedRetention);
         applyRetentionPolicyToModules();
         loadModules(lanes);
     }
@@ -194,7 +219,7 @@ public class SpreadsheetHandler implements IFileHandler {
         }
         if (retention.storagePressureStoragePath != null && !retention.storagePressureStoragePath.isBlank()) {
             String candidate = retention.storagePressureStoragePath.trim();
-            if (candidate.indexOf('\0') >= 0 || candidate.contains("..")) {
+            if (candidate.indexOf('\0') >= 0 || candidate.contains("..") || containsControlChar(candidate)) {
                 throw new IllegalArgumentException("Invalid storagePressureStoragePath in CSV retention policy");
             }
             String existingPath = (existingOscarConfig != null && existingOscarConfig.storagePressureRetentionConfig != null
@@ -206,17 +231,53 @@ public class SpreadsheetHandler implements IFileHandler {
                         "CSV retention policy cannot modify host-managed storagePressureRetention.storagePath");
             }
         }
+        if (retention.dailyFileObservationMode != null && containsControlChar(retention.dailyFileObservationMode)) {
+            throw new IllegalArgumentException("Invalid dailyFileObservationMode in CSV retention policy");
+        }
         if (retention.timeToRetentionDays < 0) {
             throw new IllegalArgumentException("timeToRetentionDays must be zero or positive");
         }
         if (retention.videoQueryPeriodMinutes < 1) {
             throw new IllegalArgumentException("videoQueryPeriodMinutes must be at least 1");
         }
+        if (retention.maximumCatchUpHours < 1) {
+            throw new IllegalArgumentException("maximumCatchUpHours must be at least 1");
+        }
+        if (retention.lateArrivalOverlapHours < 0) {
+            throw new IllegalArgumentException("lateArrivalOverlapHours must be zero or positive");
+        }
+        if (retention.lateArrivalScanPeriodMinutes < 1) {
+            throw new IllegalArgumentException("lateArrivalScanPeriodMinutes must be at least 1");
+        }
+        if (retention.lateArrivalCatchUpHours < 1) {
+            throw new IllegalArgumentException("lateArrivalCatchUpHours must be at least 1");
+        }
+        if (retention.reconciliationCatchUpHours < 1) {
+            throw new IllegalArgumentException("reconciliationCatchUpHours must be at least 1");
+        }
+        if (retention.reconciliationPeriodHours < 1) {
+            throw new IllegalArgumentException("reconciliationPeriodHours must be at least 1");
+        }
+        if (retention.occupancyStreamRefreshMinutes < 1) {
+            throw new IllegalArgumentException("occupancyStreamRefreshMinutes must be at least 1");
+        }
+        if (retention.maintenanceWorkLimit < 1) {
+            throw new IllegalArgumentException("maintenanceWorkLimit must be at least 1");
+        }
+        if (retention.metadataReclamationWorkLimit < 1) {
+            throw new IllegalArgumentException("metadataReclamationWorkLimit must be at least 1");
+        }
         if (retention.frameRetentionCount < 0) {
             throw new IllegalArgumentException("frameRetentionCount must be zero or positive");
         }
         if (retention.jpegQuality < 1 || retention.jpegQuality > 100) {
             throw new IllegalArgumentException("jpegQuality must be between 1 and 100");
+        }
+        if (retention.sourceRollbackGraceHours < 0) {
+            throw new IllegalArgumentException("sourceRollbackGraceHours must be zero or positive");
+        }
+        if (retention.secondaryFrameRetentionDays < 0) {
+            throw new IllegalArgumentException("secondaryFrameRetentionDays must be zero or positive");
         }
         if (retention.storagePressureTriggerUsagePercent < 1 || retention.storagePressureTriggerUsagePercent > 99) {
             throw new IllegalArgumentException("storagePressureTriggerUsagePercent must be between 1 and 99");
@@ -226,8 +287,29 @@ public class SpreadsheetHandler implements IFileHandler {
             throw new IllegalArgumentException(
                     "storagePressureTargetUsagePercent must be in [0, 98] and strictly below triggerUsagePercent");
         }
+        if (retention.storagePressureCheckPeriodMinutes < 1) {
+            throw new IllegalArgumentException("storagePressureCheckPeriodMinutes must be at least 1");
+        }
+        if (retention.storagePressureMinimumObjectAgeMinutes < 0) {
+            throw new IllegalArgumentException("storagePressureMinimumObjectAgeMinutes must be zero or positive");
+        }
+        if (retention.storagePressureMaximumMediaSetsPerCycle < 1) {
+            throw new IllegalArgumentException("storagePressureMaximumMediaSetsPerCycle must be at least 1");
+        }
+        if (retention.storagePressureOcrCropRetentionDays < 0) {
+            throw new IllegalArgumentException("storagePressureOcrCropRetentionDays must be zero or positive");
+        }
+        if (retention.dailyFilePurgeWorkLimit < 1) {
+            throw new IllegalArgumentException("dailyFilePurgeWorkLimit must be at least 1");
+        }
+        if (retention.connectionStatusRetentionHours < 0) {
+            throw new IllegalArgumentException("connectionStatusRetentionHours must be zero or positive");
+        }
         if (retention.sealedJournalRetentionDays < 0) {
             throw new IllegalArgumentException("sealedJournalRetentionDays must be zero or positive");
+        }
+        if (retention.archiveHotRetentionDays < 0) {
+            throw new IllegalArgumentException("archiveHotRetentionDays must be zero or positive");
         }
         if (retention.archiveParquetPrimaryDelayMinutes < 1) {
             throw new IllegalArgumentException("archiveParquetPrimaryDelayMinutes must be at least 1");
@@ -243,11 +325,26 @@ public class SpreadsheetHandler implements IFileHandler {
         }
         if (retention.archiveParquetPrimaryIntervalMinutes < 1
                 || retention.archiveMaximumStagePartitionsPerCycle < 1
+                || retention.archiveIntervalMinutes < 1
                 || retention.archiveMaximumGenerationsPerCycle < 1
                 || retention.archiveMaximumVerificationsPerCycle < 1
+                || retention.archiveMaximumDeletionsPerCycle < 1
                 || retention.archiveMaximumCycleMinutes < 1) {
             throw new IllegalArgumentException("Archive cycle limits and intervals must be at least 1");
         }
+        if (retention.archiveRollbackGraceDays < 0) {
+            throw new IllegalArgumentException("archiveRollbackGraceDays must be zero or positive");
+        }
+    }
+
+    private static boolean containsControlChar(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private OSCARServiceConfig resolveOscarConfig() {

@@ -1,6 +1,5 @@
 package com.botts.impl.service.oscar.admin;
 
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
@@ -15,7 +14,7 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * The admin API's Mobile Detectors endpoints accept an OSCAR-MIKE phone as well as the RS-350
- * and Kromek D5, and leave out the endpoint fields a phone does not use.
+ * backpack, and leave out the endpoint fields a phone does not use.
  */
 public class AdminMobilePhoneDetectorTest {
 
@@ -44,7 +43,7 @@ public class AdminMobilePhoneDetectorTest {
 
     @Test
     public void keepsEndpointForDialOutDetectors() {
-        for (Class<?> cls : new Class<?>[] {RS350RPMConfig.class, D5RPMConfig.class}) {
+        for (Class<?> cls : new Class<?>[] {RS350RPMConfig.class}) {
             JsonObject cfg = mobileConfig(cls.getName());
             AdminLaneAndServiceFacade.validateMobileDetectorConfigJson(cfg);
             assertTrue(cfg.getAsJsonObject("detectorConfig").has("remoteHost"));
@@ -68,7 +67,7 @@ public class AdminMobilePhoneDetectorTest {
 
     @Test
     public void supportedDetectorListIsTheOneSourceOfTruth() {
-        assertEquals(3, MobileDetectorSystem.SUPPORTED_DETECTOR_CONFIGS.size());
+        assertEquals(2, MobileDetectorSystem.SUPPORTED_DETECTOR_CONFIGS.size());
         assertTrue(MobileDetectorSystem.isSupportedDetectorConfig(PhoneRPMConfig.class.getName()));
         assertFalse(MobileDetectorSystem.isSupportedDetectorConfig(RapiscanRPMConfig.class.getName()));
         assertTrue(MobileDetectorSystem.unusedDetectorFields(RS350RPMConfig.class).isEmpty());

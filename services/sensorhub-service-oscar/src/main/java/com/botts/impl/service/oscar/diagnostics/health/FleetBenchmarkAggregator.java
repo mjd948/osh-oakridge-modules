@@ -22,6 +22,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -45,6 +46,14 @@ public final class FleetBenchmarkAggregator {
     public static final int SCHEMA_VERSION = 1;
     public static final int MAX_EXPORTS = 50;
     public static final int MAX_REQUEST_BYTES = 5 * 1024 * 1024;
+    public static final int MAX_PORTAL_MODELS_PER_EXPORT = 256;
+    public static final int MAX_MOBILE_MODELS_PER_EXPORT = 256;
+    public static final int MAX_CLIMATE_TAGS_PER_EXPORT = 32;
+    public static final int MAX_DTC_ENTRIES_PER_MODEL = 128;
+    public static final long MAX_UNIT_COUNT = 100_000L;
+    public static final long MAX_OPERATING_HOURS = 1_000_000_000L;
+    public static final double MAX_DTC_VALUE_PER_CODE = 1_000_000_000.0;
+    public static final int MAX_KEY_STRING_LENGTH = 96;
     private static final int TOP_DTC_LIMIT = 5;
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -141,7 +150,12 @@ public final class FleetBenchmarkAggregator {
         }
         JsonArray arr = new JsonArray(rawExports.size());
         for (Object item : rawExports) {
-            arr.add(item instanceof JsonElement je ? je : GSON.toJsonTree(item));
+            if (item instanceof JsonElement je) {
+                arr.add(je);
+            } else {
+                FleetReliabilityExporter.validateObjectTreeBounds(item, 0, new int[]{0});
+                arr.add(GSON.toJsonTree(item));
+            }
         }
         return aggregate(arr, now);
     }
@@ -180,6 +194,7 @@ public final class FleetBenchmarkAggregator {
             if (!checklist.passed()) {
                 throw new PrivacyGateRejectedException(i, checklist);
             }
+            validateExportBoundsAndKeys(i, obj);
             validatedExports.add(obj);
         }
 
@@ -243,29 +258,29 @@ public final class FleetBenchmarkAggregator {
                     String key = family + "|" + driverModel;
                     PortalModelAcc acc = portalByKey.computeIfAbsent(key, k -> new PortalModelAcc(family, driverModel));
                     acc.siteIndices.add(siteIdx);
-                    acc.unitCount += units;
-                    acc.operatingHours += opHours;
+                    acc.unitCount = safeAddLong(acc.unitCount, units, "portal unitCount");
+                    acc.operatingHours = safeAddLong(acc.operatingHours, opHours, "portal operatingHours");
                     if (rpmUptime != null && Double.isFinite(rpmUptime) && opHours > 0L) {
-                        acc.rpmUptimeWeightedSum += rpmUptime * opHours;
-                        acc.rpmUptimeWeightHours += opHours;
-                        siteRpmUptimeSum += rpmUptime * opHours;
-                        siteRpmUptimeWeight += opHours;
+                        acc.rpmUptimeWeightedSum = safeAddFiniteDouble(acc.rpmUptimeWeightedSum, rpmUptime * opHours, "rpmUptimeWeightedSum");
+                        acc.rpmUptimeWeightHours = safeAddLong(acc.rpmUptimeWeightHours, opHours, "rpmUptimeWeightHours");
+                        siteRpmUptimeSum = safeAddFiniteDouble(siteRpmUptimeSum, rpmUptime * opHours, "siteRpmUptimeSum");
+                        siteRpmUptimeWeight = safeAddLong(siteRpmUptimeWeight, opHours, "siteRpmUptimeWeight");
                     }
                     if (camUptime != null && Double.isFinite(camUptime) && opHours > 0L) {
-                        acc.camUptimeWeightedSum += camUptime * opHours;
-                        acc.camUptimeWeightHours += opHours;
-                        siteCamUptimeSum += camUptime * opHours;
-                        siteCamUptimeWeight += opHours;
+                        acc.camUptimeWeightedSum = safeAddFiniteDouble(acc.camUptimeWeightedSum, camUptime * opHours, "camUptimeWeightedSum");
+                        acc.camUptimeWeightHours = safeAddLong(acc.camUptimeWeightHours, opHours, "camUptimeWeightHours");
+                        siteCamUptimeSum = safeAddFiniteDouble(siteCamUptimeSum, camUptime * opHours, "siteCamUptimeSum");
+                        siteCamUptimeWeight = safeAddLong(siteCamUptimeWeight, opHours, "siteCamUptimeWeight");
                     }
                     if (diurnal != null && Double.isFinite(diurnal)) {
                         acc.diurnalSwings.add(diurnal);
                     }
                     for (Map.Entry<String, Double> de : modelDtcCounts.entrySet()) {
-                        acc.dtcCounts.merge(de.getKey(), de.getValue(), Double::sum);
-                        siteDtcCounts.merge(de.getKey(), de.getValue(), Double::sum);
+                        acc.dtcCounts.merge(de.getKey(), de.getValue(), FleetBenchmarkAggregator::safeMergeDouble);
+                        siteDtcCounts.merge(de.getKey(), de.getValue(), FleetBenchmarkAggregator::safeMergeDouble);
                     }
-                    siteLaneHours += opHours;
-                    totalOperatingLaneHours += opHours;
+                    siteLaneHours = safeAddLong(siteLaneHours, opHours, "siteLaneHours");
+                    totalOperatingLaneHours = safeAddLong(totalOperatingLaneHours, opHours, "totalOperatingLaneHours");
                 }
             }
 
@@ -290,15 +305,15 @@ public final class FleetBenchmarkAggregator {
                     String key = family + "|" + model + "|" + firmware;
                     MobileModelAcc acc = mobileByKey.computeIfAbsent(key, k -> new MobileModelAcc(family, model, firmware));
                     acc.siteIndices.add(siteIdx);
-                    acc.unitCount += units;
-                    acc.operatingHours += opHours;
+                    acc.unitCount = safeAddLong(acc.unitCount, units, "mobile unitCount");
+                    acc.operatingHours = safeAddLong(acc.operatingHours, opHours, "mobile operatingHours");
                     if (stab != null && Double.isFinite(stab)) acc.stabP95Values.add(stab);
                     if (decay != null && Double.isFinite(decay)) acc.decaySlopes.add(decay);
                     if (k40 != null && Double.isFinite(k40)) acc.k40Drifts.add(k40);
                     for (Map.Entry<String, Double> de : modelDtcCounts.entrySet()) {
-                        acc.dtcCounts.merge(de.getKey(), de.getValue(), Double::sum);
+                        acc.dtcCounts.merge(de.getKey(), de.getValue(), FleetBenchmarkAggregator::safeMergeDouble);
                     }
-                    totalOperatingMobileHours += opHours;
+                    totalOperatingMobileHours = safeAddLong(totalOperatingMobileHours, opHours, "totalOperatingMobileHours");
                 }
             }
 
@@ -306,13 +321,13 @@ public final class FleetBenchmarkAggregator {
             for (String tag : siteClimateTags) {
                 ClimateAcc cAcc = climateByTag.computeIfAbsent(tag, ClimateAcc::new);
                 cAcc.siteIndices.add(siteIdx);
-                cAcc.operatingHours += siteLaneHours;
-                cAcc.rpmUptimeWeightedSum += siteRpmUptimeSum;
-                cAcc.rpmUptimeWeightHours += siteRpmUptimeWeight;
-                cAcc.camUptimeWeightedSum += siteCamUptimeSum;
-                cAcc.camUptimeWeightHours += siteCamUptimeWeight;
+                cAcc.operatingHours = safeAddLong(cAcc.operatingHours, siteLaneHours, "climate operatingHours");
+                cAcc.rpmUptimeWeightedSum = safeAddFiniteDouble(cAcc.rpmUptimeWeightedSum, siteRpmUptimeSum, "climate rpmUptimeWeightedSum");
+                cAcc.rpmUptimeWeightHours = safeAddLong(cAcc.rpmUptimeWeightHours, siteRpmUptimeWeight, "climate rpmUptimeWeightHours");
+                cAcc.camUptimeWeightedSum = safeAddFiniteDouble(cAcc.camUptimeWeightedSum, siteCamUptimeSum, "climate camUptimeWeightedSum");
+                cAcc.camUptimeWeightHours = safeAddLong(cAcc.camUptimeWeightHours, siteCamUptimeWeight, "climate camUptimeWeightHours");
                 for (Map.Entry<String, Double> de : siteDtcCounts.entrySet()) {
-                    cAcc.dtcCounts.merge(de.getKey(), de.getValue(), Double::sum);
+                    cAcc.dtcCounts.merge(de.getKey(), de.getValue(), FleetBenchmarkAggregator::safeMergeDouble);
                 }
             }
 
@@ -441,6 +456,219 @@ public final class FleetBenchmarkAggregator {
         result.put("byClimateTag", byClimateTag);
         result.put("siteComparisons", siteComparisons);
         return result;
+    }
+
+    private static void validateExportBoundsAndKeys(int exportIdx, JsonObject exp) {
+        String prefix = "Export #" + exportIdx + ": ";
+        JsonObject siteProfile = exp.getAsJsonObject("siteProfile");
+        validateOptionalBoundedKey(siteProfile, "sitePseudonym", prefix + "siteProfile.sitePseudonym");
+        validateOptionalBoundedKey(siteProfile, "laneCountBucket", prefix + "siteProfile.laneCountBucket");
+        validateOptionalBoundedKey(siteProfile, "dailyThroughputTier", prefix + "siteProfile.dailyThroughputTier");
+        validateOptionalBoundedKey(siteProfile, "oscarVersion", prefix + "siteProfile.oscarVersion");
+
+        if (siteProfile.has("climateTags") && !siteProfile.get("climateTags").isJsonNull()) {
+            if (!siteProfile.get("climateTags").isJsonArray()) {
+                throw new IllegalArgumentException(prefix + "siteProfile.climateTags must be a JSON array");
+            }
+            JsonArray tags = siteProfile.getAsJsonArray("climateTags");
+            if (tags.size() > MAX_CLIMATE_TAGS_PER_EXPORT) {
+                throw new IllegalArgumentException(prefix + "climateTags count (" + tags.size()
+                        + ") exceeds maximum of " + MAX_CLIMATE_TAGS_PER_EXPORT);
+            }
+            for (int t = 0; t < tags.size(); t++) {
+                JsonElement tagEl = tags.get(t);
+                if (tagEl != null && tagEl.isJsonPrimitive() && tagEl.getAsJsonPrimitive().isString()) {
+                    validateKeyString(tagEl.getAsString(), prefix + "climateTags[" + t + "]");
+                }
+            }
+        }
+
+        if (exp.has("portalModels") && !exp.get("portalModels").isJsonNull()) {
+            if (!exp.get("portalModels").isJsonArray()) {
+                throw new IllegalArgumentException(prefix + "portalModels must be a JSON array");
+            }
+            JsonArray portals = exp.getAsJsonArray("portalModels");
+            if (portals.size() > MAX_PORTAL_MODELS_PER_EXPORT) {
+                throw new IllegalArgumentException(prefix + "portalModels count (" + portals.size()
+                        + ") exceeds maximum of " + MAX_PORTAL_MODELS_PER_EXPORT);
+            }
+            for (int m = 0; m < portals.size(); m++) {
+                JsonElement pmEl = portals.get(m);
+                if (pmEl == null || pmEl.isJsonNull()) {
+                    continue;
+                }
+                if (!pmEl.isJsonObject()) {
+                    throw new IllegalArgumentException(prefix + "portalModels[" + m + "] must be a JSON object");
+                }
+                JsonObject pm = pmEl.getAsJsonObject();
+                String ctx = prefix + "portalModels[" + m + "].";
+                validateOptionalBoundedKey(pm, "equipmentFamily", ctx + "equipmentFamily");
+                validateOptionalBoundedKey(pm, "driverModel", ctx + "driverModel");
+                validateOptionalLongRange(pm, "unitCount", 0L, MAX_UNIT_COUNT, ctx + "unitCount");
+                validateOptionalLongRange(pm, "operatingHours", 0L, MAX_OPERATING_HOURS, ctx + "operatingHours");
+                validateOptionalLongRange(pm, "totalOperatingHours", 0L, MAX_OPERATING_HOURS, ctx + "totalOperatingHours");
+                validateOptionalDoubleRange(pm, "rpmUptimePct", 0.0, 100.0, ctx + "rpmUptimePct");
+                validateOptionalDoubleRange(pm, "meanAvailabilityPct", 0.0, 100.0, ctx + "meanAvailabilityPct");
+                validateOptionalDoubleRange(pm, "cameraUptimePct", 0.0, 100.0, ctx + "cameraUptimePct");
+                validateOptionalDoubleRange(pm, "diurnalSwingP50Pct", 0.0, 10_000.0, ctx + "diurnalSwingP50Pct");
+                validateOptionalDtcMap(pm, "dtcCountsByCode", ctx + "dtcCountsByCode");
+                validateOptionalDtcMap(pm, "dtcRatesPer1000Hours", ctx + "dtcRatesPer1000Hours");
+            }
+        }
+
+        if (exp.has("mobileModels") && !exp.get("mobileModels").isJsonNull()) {
+            if (!exp.get("mobileModels").isJsonArray()) {
+                throw new IllegalArgumentException(prefix + "mobileModels must be a JSON array");
+            }
+            JsonArray mobiles = exp.getAsJsonArray("mobileModels");
+            if (mobiles.size() > MAX_MOBILE_MODELS_PER_EXPORT) {
+                throw new IllegalArgumentException(prefix + "mobileModels count (" + mobiles.size()
+                        + ") exceeds maximum of " + MAX_MOBILE_MODELS_PER_EXPORT);
+            }
+            for (int m = 0; m < mobiles.size(); m++) {
+                JsonElement mmEl = mobiles.get(m);
+                if (mmEl == null || mmEl.isJsonNull()) {
+                    continue;
+                }
+                if (!mmEl.isJsonObject()) {
+                    throw new IllegalArgumentException(prefix + "mobileModels[" + m + "] must be a JSON object");
+                }
+                JsonObject mm = mmEl.getAsJsonObject();
+                String ctx = prefix + "mobileModels[" + m + "].";
+                validateOptionalBoundedKey(mm, "equipmentFamily", ctx + "equipmentFamily");
+                validateOptionalBoundedKey(mm, "deviceModel", ctx + "deviceModel");
+                validateOptionalBoundedKey(mm, "firmwareVersion", ctx + "firmwareVersion");
+                validateOptionalLongRange(mm, "unitCount", 0L, MAX_UNIT_COUNT, ctx + "unitCount");
+                validateOptionalLongRange(mm, "operatingHours", 0L, MAX_OPERATING_HOURS, ctx + "operatingHours");
+                validateOptionalDoubleRange(mm, "coldStartStabP95MedianSec", 0.0, 86_400.0, ctx + "coldStartStabP95MedianSec");
+                validateOptionalDoubleRange(mm, "medianColdStartStabP95Sec", 0.0, 86_400.0, ctx + "medianColdStartStabP95Sec");
+                validateOptionalDoubleRange(mm, "batteryDecaySlopePctPer30d", -1_000.0, 1_000.0, ctx + "batteryDecaySlopePctPer30d");
+                validateOptionalDoubleRange(mm, "k40DriftP50Pct", 0.0, 1_000.0, ctx + "k40DriftP50Pct");
+                validateOptionalDoubleRange(mm, "medianAbsK40DriftPct", 0.0, 1_000.0, ctx + "medianAbsK40DriftPct");
+                validateOptionalDtcMap(mm, "dtcCountsByCode", ctx + "dtcCountsByCode");
+                validateOptionalDtcMap(mm, "dtcRatesPer1000Hours", ctx + "dtcRatesPer1000Hours");
+            }
+        }
+    }
+
+    private static void validateOptionalBoundedKey(JsonObject obj, String key, String fieldPath) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()) {
+            throw new IllegalArgumentException(fieldPath + " must be a string");
+        }
+        validateKeyString(el.getAsString(), fieldPath);
+    }
+
+    private static void validateKeyString(String raw, String fieldPath) {
+        if (raw == null) {
+            return;
+        }
+        if (raw.length() > MAX_KEY_STRING_LENGTH) {
+            throw new IllegalArgumentException(fieldPath + " exceeds maximum length of " + MAX_KEY_STRING_LENGTH + " chars");
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                throw new IllegalArgumentException(fieldPath + " contains forbidden control character");
+            }
+        }
+    }
+
+    private static void validateOptionalLongRange(JsonObject obj, String key, long min, long max, String fieldPath) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException(fieldPath + " must be a finite integer in [" + min + ", " + max + "]");
+        }
+        try {
+            double asDouble = el.getAsDouble();
+            if (!Double.isFinite(asDouble)) {
+                throw new IllegalArgumentException(fieldPath + " must be finite");
+            }
+            BigDecimal bd = el.getAsBigDecimal();
+            if (bd.compareTo(BigDecimal.valueOf(min)) < 0 || bd.compareTo(BigDecimal.valueOf(max)) > 0) {
+                throw new IllegalArgumentException(fieldPath + " out of allowed range [" + min + ", " + max + "]");
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(fieldPath + " is not a valid finite number", e);
+        }
+    }
+
+    private static void validateOptionalDoubleRange(JsonObject obj, String key, double min, double max, String fieldPath) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException(fieldPath + " must be a finite number in [" + min + ", " + max + "]");
+        }
+        try {
+            double v = el.getAsDouble();
+            if (!Double.isFinite(v) || v < min || v > max) {
+                throw new IllegalArgumentException(fieldPath + " out of allowed range [" + min + ", " + max + "]");
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(fieldPath + " is not a valid finite number", e);
+        }
+    }
+
+    private static void validateOptionalDtcMap(JsonObject obj, String key, String fieldPath) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            return;
+        }
+        JsonElement mapEl = obj.get(key);
+        if (!mapEl.isJsonObject()) {
+            throw new IllegalArgumentException(fieldPath + " must be a JSON object");
+        }
+        JsonObject mapObj = mapEl.getAsJsonObject();
+        if (mapObj.size() > MAX_DTC_ENTRIES_PER_MODEL) {
+            throw new IllegalArgumentException(fieldPath + " entry count (" + mapObj.size()
+                    + ") exceeds maximum of " + MAX_DTC_ENTRIES_PER_MODEL);
+        }
+        for (Map.Entry<String, JsonElement> e : mapObj.entrySet()) {
+            String code = e.getKey();
+            if (code == null || code.isBlank()) {
+                throw new IllegalArgumentException(fieldPath + " contains blank DTC key");
+            }
+            validateKeyString(code, fieldPath + "." + code);
+            JsonElement val = e.getValue();
+            if (val == null || val.isJsonNull()) {
+                continue;
+            }
+            if (!val.isJsonPrimitive() || !val.getAsJsonPrimitive().isNumber()) {
+                throw new IllegalArgumentException(fieldPath + "." + code + " must be a finite non-negative number");
+            }
+            double v = val.getAsDouble();
+            if (!Double.isFinite(v) || v < 0.0 || v > MAX_DTC_VALUE_PER_CODE) {
+                throw new IllegalArgumentException(fieldPath + "." + code
+                        + " out of allowed range [0, " + MAX_DTC_VALUE_PER_CODE + "]");
+            }
+        }
+    }
+
+    private static long safeAddLong(long a, long b, String label) {
+        try {
+            return Math.addExact(a, b);
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("Numeric overflow while aggregating " + label, overflow);
+        }
+    }
+
+    private static double safeAddFiniteDouble(double a, double b, String label) {
+        double sum = a + b;
+        if (!Double.isFinite(sum)) {
+            throw new IllegalArgumentException("Non-finite numeric overflow while aggregating " + label);
+        }
+        return sum;
+    }
+
+    private static double safeMergeDouble(double a, double b) {
+        return safeAddFiniteDouble(a, b, "DTC counts");
     }
 
     private static Map<String, Double> extractDtcCounts(JsonObject modelObj, long opHours) {

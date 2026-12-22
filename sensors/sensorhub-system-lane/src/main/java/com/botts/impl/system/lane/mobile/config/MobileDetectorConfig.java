@@ -19,12 +19,12 @@ import com.botts.impl.system.lane.config.RPMConfig;
 import org.sensorhub.api.config.DisplayInfo;
 
 /**
- * Configuration for a mobile radiation detector (RS-350 backpack, Kromek D5 or OSCAR-MIKE phone)
+ * Configuration for a mobile radiation detector (RS-350 backpack or OSCAR-MIKE phone)
  * deployed as a trackable system.
  */
 public class MobileDetectorConfig extends LaneConfig {
 
-    @DisplayInfo(label = "Detector Connection", desc = "Detector type (RS-350, Kromek D5 or OSCAR-MIKE phone) and its TCP "
+    @DisplayInfo(label = "Detector Connection", desc = "Detector type (RS-350 or OSCAR-MIKE phone) and its TCP "
             + "endpoint. This is the single place to configure the detector's address: changes are pushed down to the "
             + "detector driver every time the module is (re)initialized. A phone has no endpoint: it posts to this node.")
     public RPMConfig detectorConfig;

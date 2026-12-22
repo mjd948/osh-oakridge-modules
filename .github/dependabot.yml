@@ -14,17 +14,8 @@ updates:
       - "/processing/*"
       - "/security/*"
       - "/sensors/*"
-      - "/sensors/zwave/*"
-      - "/tools/*"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
-    ignore:
-      # Pi4J v4 is a full API rewrite from v1.2 (com.pi4j.io.gpio.* removed); tracked on OSCAR roadmap.
-      - dependency-name: "com.pi4j:pi4j-core"
-        update-types: ["version-update:semver-major"]
-      # opencsv 5.x introduces checked CsvException in Rapiscan MessageHandler; tracked on OSCAR roadmap.
-      - dependency-name: "com.opencsv:opencsv"
-        update-types: ["version-update:semver-major"]

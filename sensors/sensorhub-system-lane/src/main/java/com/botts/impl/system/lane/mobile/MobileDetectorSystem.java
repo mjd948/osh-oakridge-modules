@@ -14,10 +14,8 @@
 
 package com.botts.impl.system.lane.mobile;
 
-import com.botts.impl.sensor.kromek.d5.D5Config;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.system.lane.LaneSystem;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
 import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.RPMConfig;
@@ -29,8 +27,8 @@ import net.opengis.sensorml.v20.KeywordList;
 import org.sensorhub.api.common.SensorHubException;
 
 /**
- * Lane system specialization for mobile radiation detectors (RS-350 backpack,
- * Kromek D5 walker, or an OSCAR-MIKE phone that pushes its readings). Shares the
+ * Lane system specialization for mobile radiation detectors (RS-350 backpack
+ * or an OSCAR-MIKE phone that pushes its readings). Shares the
  * {@link LaneSystem} runtime and system UID scheme ({@code urn:osh:system:lane:*}) so the
  * OSCAR viewer and ConSys APIs treat it as a first-class lane, while enforcing mobile-only
  * constraints, enabling child GPS {@code location} datastreams, disabling portal Extended
@@ -51,7 +49,6 @@ public class MobileDetectorSystem extends LaneSystem {
      */
     public static final List<Class<? extends RPMConfig>> SUPPORTED_DETECTOR_CONFIGS = List.of(
             RS350RPMConfig.class,
-            D5RPMConfig.class,
             PhoneRPMConfig.class);
 
     /** Whether {@code className} names one of {@link #SUPPORTED_DETECTOR_CONFIGS}. */
@@ -90,7 +87,7 @@ public class MobileDetectorSystem extends LaneSystem {
             }
 
             if (cfg.detectorConfig != null && !isSupportedDetectorConfig(cfg.detectorConfig)) {
-                throw new SensorHubException("Mobile Detector System supports RS-350, Kromek D5 or OSCAR-MIKE phone detectors only");
+                throw new SensorHubException("Mobile Detector System supports RS-350 or OSCAR-MIKE phone detectors only");
             }
 
             if (cfg.laneOptionsConfig != null) {
@@ -117,8 +114,6 @@ public class MobileDetectorSystem extends LaneSystem {
                 }
                 if (sub.config instanceof RS350Config rs350Cfg && rs350Cfg.outputs != null) {
                     rs350Cfg.outputs.enableLocationOutput = true;
-                } else if (sub.config instanceof D5Config d5Cfg && d5Cfg.outputs != null) {
-                    d5Cfg.outputs.enableLocationOutput = true;
                 }
             }
         }
@@ -128,8 +123,6 @@ public class MobileDetectorSystem extends LaneSystem {
             }
             if (member.getConfiguration() instanceof RS350Config rs350Cfg && rs350Cfg.outputs != null) {
                 rs350Cfg.outputs.enableLocationOutput = true;
-            } else if (member.getConfiguration() instanceof D5Config d5Cfg && d5Cfg.outputs != null) {
-                d5Cfg.outputs.enableLocationOutput = true;
             }
         }
     }

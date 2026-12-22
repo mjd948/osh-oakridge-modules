@@ -177,7 +177,7 @@ public class OscarAdminServletTest {
         }
         List<Map<String, Object>> rpmSubtypes = (List<Map<String, Object>>) optByName.get("rpmConfig").get("polymorphicTypes");
         assertNotNull("rpmConfig must expose polymorphicTypes", rpmSubtypes);
-        assertEquals(4, rpmSubtypes.size());
+        assertEquals(3, rpmSubtypes.size());
         assertNotNull("rpm subtype must include defaultConfig", rpmSubtypes.get(0).get("defaultConfig"));
 
         List<Map<String, Object>> camSubtypes = (List<Map<String, Object>>) optByName.get("ffmpegConfig").get("polymorphicTypes");
@@ -185,7 +185,7 @@ public class OscarAdminServletTest {
         assertEquals(3, camSubtypes.size());
         assertNotNull("camera subtype must include defaultConfig", camSubtypes.get(0).get("defaultConfig"));
 
-        // MobileDetectorConfig restricts detectorConfig to RS-350, Kromek D5 and the OSCAR-MIKE phone
+        // MobileDetectorConfig restricts detectorConfig to RS-350 and the OSCAR-MIKE phone
         Map<String, Object> mobileSchema = AdminConfigSchemaReflector.buildModuleSchema(
                 MobileDetectorConfig.class, Locale.ENGLISH, null);
         List<Map<String, Object>> mobileFields = (List<Map<String, Object>>) mobileSchema.get("fields");
@@ -197,8 +197,8 @@ public class OscarAdminServletTest {
         assertFalse(mobileByName.containsKey("webRelayConfig"));
         List<Map<String, Object>> mobileSubtypes = (List<Map<String, Object>>) mobileByName.get("detectorConfig").get("polymorphicTypes");
         assertNotNull(mobileSubtypes);
-        assertEquals(3, mobileSubtypes.size());
-        Map<String, Object> phoneSubtype = mobileSubtypes.get(2);
+        assertEquals(2, mobileSubtypes.size());
+        Map<String, Object> phoneSubtype = mobileSubtypes.get(1);
         assertEquals(PhoneRPMConfig.class.getName(), phoneSubtype.get("className"));
         assertEquals("OSCAR-MIKE Phone", phoneSubtype.get("label"));
         Set<String> phoneFieldNames = new LinkedHashSet<>();

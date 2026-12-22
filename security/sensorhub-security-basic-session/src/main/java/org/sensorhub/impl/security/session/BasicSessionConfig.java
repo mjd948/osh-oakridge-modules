@@ -104,4 +104,25 @@ public class BasicSessionConfig extends SecurityModuleConfig {
 
     @DisplayInfo(label = "Auto-Provision Tunnel Users as Viewer", desc = "Automatically create a read-only Viewer profile when a verified tunnel user has no existing local OSCAR account.")
     public boolean trustedTunnelAutoProvisionViewer = false;
+
+    @DisplayInfo(label = "Enable SIEM Syslog over TLS", desc = "Forward OSCAR administrative audit records and authentication failures to an external SIEM collector using RFC 5424/5425 Syslog over TLS (opt-in; disabled by default).")
+    public boolean syslogTlsEnabled = false;
+
+    @DisplayInfo(label = "SIEM Syslog TLS Host", desc = "Hostname or IP address of the external RFC 5425 Syslog-over-TLS collector.")
+    public String syslogTlsHost = "";
+
+    @DisplayInfo(label = "SIEM Syslog TLS Port", desc = "TCP port of the Syslog-over-TLS collector (default 6514).")
+    public int syslogTlsPort = 6514;
+
+    @DisplayInfo(label = "SIEM Syslog Custom CA Certificate Path", desc = "Optional PEM file or directory of .crt/.pem CA certificates trusted for private-CA SIEM collectors alongside standard public CAs.")
+    public String syslogTlsTrustedCaCertificatePath = "";
+
+    @DisplayInfo(label = "SIEM Syslog Facility", desc = "RFC 5424 syslog facility code 0-23 (default 10 for security/authorization).")
+    public int syslogTlsFacility = 10;
+
+    @DisplayInfo(label = "SIEM Syslog App Name", desc = "RFC 5424 APP-NAME identifier emitted in forwarded syslog headers (default oscar).")
+    public String syslogTlsAppName = "oscar";
+
+    @DisplayInfo(label = "Forward Authentication Failures to SIEM", desc = "Also emit real-time SIEM alerts for rejected Bearer, Tunnel, Basic, Form, WebAuthn, and OIDC authentication attempts.")
+    public boolean syslogTlsForwardAuthFailures = true;
 }

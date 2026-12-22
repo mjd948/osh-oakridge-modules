@@ -98,6 +98,12 @@ public class OscarSettingsAuditLogTest {
         assertFalse("Token prefix must be redacted",
                 res.entries().stream().anyMatch(e -> e.summary.contains("oscar_fed_secret")));
 
+        assertEquals(OscarSettingsAuditLog.REDACTED,
+                OscarSettingsAuditLog.sanitizeDisplayValue("summary", "leaked oscar_mob_secretToken999", 160));
+        assertFalse("Inline secret redaction must mask oscar_mob_ tokens",
+                OscarSettingsAuditLog.redactInlineSecrets("rejected oscar_mob_abc123.xyz from 10.0.0.1")
+                        .contains("oscar_mob_abc123"));
+
         String csv = OscarSettingsAuditLog.formatCsv(res.entries());
         assertTrue("Formula-leading targetName must be prefixed with apostrophe",
                 csv.contains("'=HYPERLINK"));

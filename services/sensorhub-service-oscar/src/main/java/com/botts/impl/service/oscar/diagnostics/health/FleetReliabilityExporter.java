@@ -51,6 +51,8 @@ import java.util.regex.Pattern;
 public final class FleetReliabilityExporter {
 
     public static final int SCHEMA_VERSION = 1;
+    public static final int MAX_JSON_DEPTH = 32;
+    public static final int MAX_JSON_NODES = 100_000;
     public static final String EXPORT_TYPE = "OSCAR_VOLUNTARY_FLEET_RELIABILITY";
     public static final String PSEUDONYM_EPHEMERAL = "EPHEMERAL_PER_EXPORT";
     public static final String PSEUDONYM_LONGITUDINAL = "LONGITUDINAL_SITE_HASH";
@@ -254,7 +256,13 @@ public final class FleetReliabilityExporter {
      * export payload and reports exact counts across all five leakage categories.
      */
     public static PrivacyChecklist verifyPrivacyGate(Object exportPayload, SensitiveContext ctx) {
-        JsonElement root = GSON.toJsonTree(exportPayload);
+        final JsonElement root;
+        if (exportPayload instanceof JsonElement existing) {
+            root = existing;
+        } else {
+            validateObjectTreeBounds(exportPayload, 0, new int[]{0});
+            root = GSON.toJsonTree(exportPayload);
+        }
         int[] counts = new int[5]; // [siteId, ipHost, gps, vehicleMedia, freeText]
         List<String> violations = new ArrayList<>();
 
@@ -275,7 +283,7 @@ public final class FleetReliabilityExporter {
             }
         }
 
-        scanJsonElement("$", root, sensitiveIds, sensitiveTexts, counts, violations);
+        scanJsonElement("$", root, 0, new int[]{0}, sensitiveIds, sensitiveTexts, counts, violations);
 
         boolean passed = counts[0] == 0 && counts[1] == 0 && counts[2] == 0 && counts[3] == 0 && counts[4] == 0;
         return new PrivacyChecklist(
@@ -289,14 +297,51 @@ public final class FleetReliabilityExporter {
         );
     }
 
+    static void validateObjectTreeBounds(Object value, int depth, int[] visitedNodes) {
+        if (depth > MAX_JSON_DEPTH) {
+            throw new IllegalArgumentException(
+                    "Fleet reliability payload nesting depth exceeds maximum of " + MAX_JSON_DEPTH);
+        }
+        if (++visitedNodes[0] > MAX_JSON_NODES) {
+            throw new IllegalArgumentException(
+                    "Fleet reliability payload node count exceeds maximum of " + MAX_JSON_NODES);
+        }
+        if (value == null) {
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                validateObjectTreeBounds(entry.getValue(), depth + 1, visitedNodes);
+            }
+        } else if (value instanceof Iterable<?> iterable) {
+            for (Object item : iterable) {
+                validateObjectTreeBounds(item, depth + 1, visitedNodes);
+            }
+        } else if (value instanceof Object[] arr) {
+            for (Object item : arr) {
+                validateObjectTreeBounds(item, depth + 1, visitedNodes);
+            }
+        }
+    }
+
     private static void scanJsonElement(
             String path,
             JsonElement elem,
+            int depth,
+            int[] visitedNodes,
             Set<String> sensitiveIds,
             Set<String> sensitiveTexts,
             int[] counts,
             List<String> violations
     ) {
+        if (depth > MAX_JSON_DEPTH) {
+            throw new IllegalArgumentException(
+                    "Fleet reliability JSON nesting depth exceeds maximum of " + MAX_JSON_DEPTH);
+        }
+        if (++visitedNodes[0] > MAX_JSON_NODES) {
+            throw new IllegalArgumentException(
+                    "Fleet reliability JSON node count exceeds maximum of " + MAX_JSON_NODES);
+        }
         if (elem == null || elem.isJsonNull()) {
             return;
         }
@@ -318,14 +363,14 @@ public final class FleetReliabilityExporter {
                     counts[1]++;
                     violations.add("Sensitive pattern in JSON key at " + childPath);
                 }
-                scanJsonElement(childPath, entry.getValue(), sensitiveIds, sensitiveTexts, counts, violations);
+                scanJsonElement(childPath, entry.getValue(), depth + 1, visitedNodes, sensitiveIds, sensitiveTexts, counts, violations);
             }
             return;
         }
         if (elem.isJsonArray()) {
             var arr = elem.getAsJsonArray();
             for (int i = 0; i < arr.size(); i++) {
-                scanJsonElement(path + "[" + i + "]", arr.get(i), sensitiveIds, sensitiveTexts, counts, violations);
+                scanJsonElement(path + "[" + i + "]", arr.get(i), depth + 1, visitedNodes, sensitiveIds, sensitiveTexts, counts, violations);
             }
             return;
         }

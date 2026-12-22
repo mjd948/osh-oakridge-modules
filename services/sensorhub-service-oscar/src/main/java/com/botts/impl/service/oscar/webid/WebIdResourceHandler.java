@@ -11,6 +11,7 @@ import com.google.gson.JsonArray;
 import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.impl.utils.rad.RADHelper;
+import org.sensorhub.impl.utils.rad.cambio.CambioConverter;
 import org.sensorhub.impl.utils.rad.model.WebIdAnalysis;
 import org.sensorhub.impl.utils.rad.webid.WebIdAnalyzer;
 import org.sensorhub.impl.utils.rad.webid.WebIdClient;
@@ -78,10 +79,14 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             String targetKey = (objectKey != null && !objectKey.isBlank())
                     ? objectKey
                     : webIdContext.getForegroundFileName();
-            validateN42IfXmlPayload(targetKey, parsed.foregroundContentType(), webIdContext.getForegroundData());
+            Map<String, String> metadata = buildObjectMetadata(ctx, targetKey, parsed.foregroundContentType());
             if (targetKey != null && !targetKey.isBlank()) {
-                Map<String, String> metadata = buildObjectMetadata(ctx, targetKey, parsed.foregroundContentType());
                 UploadPolicy.validateUpload(targetKey, metadata);
+            } else {
+                UploadPolicy.validateMetadata(metadata);
+            }
+            validateUploadedPayload(targetKey, parsed.foregroundContentType(), webIdContext.getForegroundData());
+            if (targetKey != null && !targetKey.isBlank()) {
                 try {
                     boolean existed = bucketStore.objectExists(bucketName, targetKey);
                     bucketStore.putObject(
@@ -126,20 +131,51 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
 
         ParsedUpload parsed = parseUpload(ctx);
         WebIdRequestContext webIdContext = parsed.webIdContext();
-        // Validate every XML/N42 payload strictly before persisting anything to disk.
+
+        // Validate ALL UploadPolicy + content/structural checks upfront BEFORE persisting the first file
+        // so partial writes can never occur when any part (foreground, background, or extra attachment) fails.
+        Map<String, String> fgMeta = null;
         if (webIdContext.getForegroundData() != null) {
-            validateN42IfXmlPayload(webIdContext.getForegroundFileName(), parsed.foregroundContentType(),
-                    webIdContext.getForegroundData());
-        }
-        if (webIdContext.getBackgroundData() != null) {
-            validateN42IfXmlPayload(webIdContext.getBackgroundFileName(), parsed.backgroundContentType(),
-                    webIdContext.getBackgroundData());
-        }
-        for (ExtraAttachment extra : parsed.extraAttachments()) {
-            if (extra.data() != null) {
-                validateN42IfXmlPayload(extra.fileName(), extra.contentType(), extra.data());
+            if (webIdContext.hasForegroundFileName()) {
+                String fgKey = webIdContext.getForegroundFileName();
+                fgMeta = buildObjectMetadata(ctx, fgKey, parsed.foregroundContentType());
+                UploadPolicy.validateUpload(fgKey, fgMeta);
+                validateUploadedPayload(fgKey, parsed.foregroundContentType(), webIdContext.getForegroundData());
+            } else {
+                fgMeta = buildObjectMetadata(ctx, null, parsed.foregroundContentType());
+                UploadPolicy.validateMetadata(fgMeta);
+                validateUploadedPayload(null, parsed.foregroundContentType(), webIdContext.getForegroundData());
             }
         }
+
+        Map<String, String> bgMeta = null;
+        if (webIdContext.getBackgroundData() != null) {
+            String bgKey = webIdContext.getBackgroundFileName();
+            bgMeta = buildObjectMetadata(ctx, bgKey, parsed.backgroundContentType());
+            if (bgKey != null && !bgKey.isBlank()) {
+                UploadPolicy.validateUpload(bgKey, bgMeta);
+            } else {
+                UploadPolicy.validateMetadata(bgMeta);
+            }
+            validateUploadedPayload(bgKey, parsed.backgroundContentType(), webIdContext.getBackgroundData());
+        }
+
+        List<Map<String, String>> extraMetas = new ArrayList<>(parsed.extraAttachments().size());
+        for (ExtraAttachment extra : parsed.extraAttachments()) {
+            if (extra.data() == null) {
+                extraMetas.add(null);
+                continue;
+            }
+            Map<String, String> meta = buildObjectMetadata(ctx, extra.fileName(), extra.contentType());
+            if (extra.fileName() != null && !extra.fileName().isBlank()) {
+                UploadPolicy.validateUpload(extra.fileName(), meta);
+            } else {
+                UploadPolicy.validateMetadata(meta);
+            }
+            validateUploadedPayload(extra.fileName(), extra.contentType(), extra.data());
+            extraMetas.add(meta);
+        }
+
         List<String> resourceURIs = new ArrayList<>();
 
         // Store foreground first so returned [fgURI, bgURI] aligns with AdjudicationDetail upload order
@@ -147,8 +183,6 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
             try {
                 if (webIdContext.hasForegroundFileName()) {
                     String fgKey = webIdContext.getForegroundFileName();
-                    Map<String, String> fgMeta = buildObjectMetadata(ctx, fgKey, parsed.foregroundContentType());
-                    UploadPolicy.validateUpload(fgKey, fgMeta);
                     bucketStore.putObject(
                             bucketName,
                             fgKey,
@@ -157,12 +191,10 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                     );
                     resourceURIs.add(bucketStore.getRelativeResourceURI(bucketName, fgKey));
                 } else {
-                    Map<String, String> anonMeta = buildObjectMetadata(ctx, null, parsed.foregroundContentType());
-                    UploadPolicy.validateMetadata(anonMeta);
                     String newObjectKey = bucketStore.createObject(
                             bucketName,
                             new ByteArrayInputStream(webIdContext.getForegroundData()),
-                            anonMeta
+                            fgMeta
                     );
                     if (newObjectKey == null || newObjectKey.isBlank()) {
                         throw new IOException(IBucketStore.FAILED_CREATE_OBJECT + bucketName);
@@ -172,8 +204,6 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                     resourceURIs.add(relUri);
                 }
                 ctx.getResponse().setStatus(HttpServletResponse.SC_CREATED);
-            } catch (InvalidRequestException e) {
-                throw e;
             } catch (Exception e) {
                 ServiceErrors.rethrowIfClientError(e);
                 throw new IOException("Failed to put foreground data in bucket store", e);
@@ -185,8 +215,6 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
                 && webIdContext.getBackgroundFileName() != null
                 && !webIdContext.getBackgroundFileName().isBlank()) {
             String bgKey = webIdContext.getBackgroundFileName();
-            Map<String, String> bgMeta = buildObjectMetadata(ctx, bgKey, parsed.backgroundContentType());
-            UploadPolicy.validateUpload(bgKey, bgMeta);
             try {
                 bucketStore.putObject(
                         bucketName,
@@ -203,27 +231,23 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         }
 
         // Preserve any extra attachments sent in the same multipart request
-        for (ExtraAttachment extra : parsed.extraAttachments()) {
+        for (int i = 0; i < parsed.extraAttachments().size(); i++) {
+            ExtraAttachment extra = parsed.extraAttachments().get(i);
             if (extra.data() == null) {
                 continue;
             }
+            Map<String, String> meta = extraMetas.get(i);
             try {
                 if (extra.fileName() != null && !extra.fileName().isBlank()) {
-                    Map<String, String> meta = buildObjectMetadata(ctx, extra.fileName(), extra.contentType());
-                    UploadPolicy.validateUpload(extra.fileName(), meta);
                     bucketStore.putObject(bucketName, extra.fileName(), new ByteArrayInputStream(extra.data()), meta);
                     resourceURIs.add(bucketStore.getRelativeResourceURI(bucketName, extra.fileName()));
                 } else {
-                    Map<String, String> meta = buildObjectMetadata(ctx, null, extra.contentType());
-                    UploadPolicy.validateMetadata(meta);
                     String createdKey = bucketStore.createObject(bucketName, new ByteArrayInputStream(extra.data()), meta);
                     if (createdKey != null && !createdKey.isBlank()) {
                         resourceURIs.add(bucketStore.getRelativeResourceURI(bucketName, createdKey));
                     }
                 }
                 ctx.getResponse().setStatus(HttpServletResponse.SC_CREATED);
-            } catch (InvalidRequestException e) {
-                throw e;
             } catch (DataStoreException e) {
                 ServiceErrors.rethrowIfClientError(e);
                 throw new IOException(IBucketStore.FAILED_CREATE_OBJECT + bucketName, e);
@@ -253,24 +277,44 @@ public class WebIdResourceHandler extends DefaultObjectHandler {
         }
     }
 
-    private static void validateN42IfXmlPayload(String fileName, String contentType, byte[] data)
+    private static void validateUploadedPayload(String fileName, String contentType, byte[] data)
             throws InvalidRequestException {
         if (data == null) {
             return;
         }
+        if (data.length > MAX_SPECTROSCOPY_UPLOAD_BYTES) {
+            throw ServiceErrors.payloadTooLarge(
+                    "Spectroscopy upload exceeds maximum allowed size of 32 MiB");
+        }
         String lowerName = fileName != null ? fileName.trim().toLowerCase(Locale.ROOT) : "";
         String lowerCt = contentType != null ? contentType.trim().toLowerCase(Locale.ROOT) : "";
-        boolean isN42OrXml = lowerName.endsWith(".n42")
+        boolean sniffedXml = CambioConverter.looksLikeXml(data);
+        boolean declaredXml = lowerName.endsWith(".n42")
                 || lowerName.endsWith(".xml")
                 || lowerCt.contains("application/xml")
                 || lowerCt.contains("text/xml");
-        if (!isN42OrXml) {
+        if (sniffedXml || declaredXml) {
+            try {
+                RADHelper.validateSpectroscopicXml(data);
+            } catch (IllegalArgumentException e) {
+                throw ServiceErrors.badRequest("Invalid spectroscopic XML payload: " + e.getMessage());
+            }
             return;
         }
-        try {
-            RADHelper.validateSpectroscopicXml(data);
-        } catch (IllegalArgumentException e) {
-            throw ServiceErrors.badRequest("Invalid spectroscopic XML payload: " + e.getMessage());
+        if (lowerName.endsWith(".spe")) {
+            try {
+                WebIdAnalyzer.validateIaeaSpeBytes(data);
+            } catch (IllegalArgumentException e) {
+                throw ServiceErrors.badRequest("Invalid IAEA SPE spectroscopy payload: " + e.getMessage());
+            }
+            return;
+        }
+        if (lowerName.endsWith(".chn")) {
+            try {
+                CambioConverter.validateOrtecChnBytes(data);
+            } catch (IllegalArgumentException e) {
+                throw ServiceErrors.badRequest("Invalid ORTEC CHN spectroscopy payload: " + e.getMessage());
+            }
         }
     }
 

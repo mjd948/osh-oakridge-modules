@@ -152,6 +152,25 @@ public class MessageHandlerTest {
                 () -> MessageHandler.splitCsvLine("\"unterminated,quote"));
     }
 
+    @Test
+    public void splitCsvLineHandlesOpenCsv5QuotedEscapedAndMalformedInputs() throws Exception {
+        assertArrayEquals(
+                new String[]{"GA", "12,34", "56\"78", "90"},
+                MessageHandler.splitCsvLine("\"GA\",\"12,34\",\"56\"\"78\",90"));
+        assertArrayEquals(
+                new String[]{"SG1", "line1\nline2", "ok"},
+                MessageHandler.splitCsvLine("SG1,\"line1\nline2\",ok"));
+        assertArrayEquals(
+                new String[]{"GB", "a,b", "c"},
+                MessageHandler.splitCsvLine("GB,a\\,b,c"));
+        IOException malformed = assertThrows(
+                IOException.class,
+                () -> MessageHandler.splitCsvLine("GA,\"unclosed"));
+        assertTrue("Expected OpenCSV CsvException cause or IOException message",
+                malformed.getCause() instanceof com.opencsv.exceptions.CsvException
+                        || malformed.getMessage() != null);
+    }
+
     private RapiscanSensor configuredSensor() {
         var sensor = new RapiscanSensor();
         sensor.setConfiguration(new RapiscanConfig());

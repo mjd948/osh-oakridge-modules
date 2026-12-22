@@ -39,6 +39,8 @@ public final class UffZipReader {
     private static final int MAX_EOCD_SEARCH = 65_557;
     private static final int MAX_CEN_BYTES = 8 * 1024 * 1024;
     private static final int MAX_ENTRIES = 2_048;
+    static final long ZIP_BOMB_RATIO_THRESHOLD_BYTES = 1024L * 1024L;
+    static final long MAX_DEFLATE_COMPRESSION_RATIO = 100L;
 
     public record ZipEntryMeta(
             String name,
@@ -92,16 +94,22 @@ public final class UffZipReader {
             int locPos = eocdPos - 20;
             if (getIntLE(tail, locPos) == ZIP64_LOCATOR_SIG) {
                 long zip64EocdOffset = getLongLE(tail, locPos + 8);
+                if (totalSize < 56L || zip64EocdOffset < 0L || zip64EocdOffset > totalSize - 56L) {
+                    throw new IOException("Invalid ZIP64 EOCD offset (" + zip64EocdOffset
+                            + ") for archive size " + totalSize);
+                }
                 byte[] z64 = new byte[56];
                 source.readFullyAt(zip64EocdOffset, z64, 0, 56);
-                if (getIntLE(z64, 0) == ZIP64_EOCD_SIG) {
-                    cdSize = getLongLE(z64, 40);
-                    cdOffset = getLongLE(z64, 48);
+                if (getIntLE(z64, 0) != ZIP64_EOCD_SIG) {
+                    throw new IOException("Invalid ZIP64 EOCD signature at offset " + zip64EocdOffset);
                 }
+                cdSize = getLongLE(z64, 40);
+                cdOffset = getLongLE(z64, 48);
             }
         }
 
-        if (cdSize < 0 || cdSize > MAX_CEN_BYTES || cdOffset < 0 || cdOffset + cdSize > totalSize) {
+        if (cdSize < 0L || cdSize > MAX_CEN_BYTES || cdSize > totalSize
+                || cdOffset < 0L || cdOffset > totalSize - cdSize) {
             throw new IOException("Invalid or oversized UFF Central Directory (size=" + cdSize + ", offset=" + cdOffset + ")");
         }
 
@@ -127,31 +135,40 @@ public final class UffZipReader {
             int commentLen = getUShortLE(cen, pos + 32);
             long locOffset = getUIntLE(cen, pos + 42);
 
-            if (pos + 46 + nameLen + extraLen + commentLen > cen.length) {
+            if (46 + nameLen + extraLen + commentLen > cen.length - pos) {
                 throw new IOException("Truncated UFF Central Directory entry");
             }
 
             String rawName = new String(cen, pos + 46, nameLen, StandardCharsets.UTF_8);
-            String safeName = sanitizeEntryName(rawName);
+            final String safeName;
+            try {
+                safeName = sanitizeEntryName(rawName);
+            } catch (SecurityException se) {
+                throw new IOException("Unsafe UFF ZIP entry name: " + se.getMessage(), se);
+            }
 
             // Parse ZIP64 extended info extra field (0x0001) if present
             if (extraLen >= 4 && (uncompSize == 0xFFFF_FFFFL || compSize == 0xFFFF_FFFFL || locOffset == 0xFFFF_FFFFL)) {
                 int ep = pos + 46 + nameLen;
                 int eEnd = ep + extraLen;
-                while (ep + 4 <= eEnd) {
+                while (ep <= eEnd - 4) {
                     int headerId = getUShortLE(cen, ep);
                     int dataSize = getUShortLE(cen, ep + 2);
                     int dp = ep + 4;
-                    if (headerId == 0x0001 && dp + dataSize <= eEnd) {
-                        if (uncompSize == 0xFFFF_FFFFL && dp + 8 <= ep + 4 + dataSize) {
+                    if (dataSize > eEnd - dp) {
+                        break;
+                    }
+                    if (headerId == 0x0001) {
+                        int fieldEnd = dp + dataSize;
+                        if (uncompSize == 0xFFFF_FFFFL && dp <= fieldEnd - 8) {
                             uncompSize = getLongLE(cen, dp);
                             dp += 8;
                         }
-                        if (compSize == 0xFFFF_FFFFL && dp + 8 <= ep + 4 + dataSize) {
+                        if (compSize == 0xFFFF_FFFFL && dp <= fieldEnd - 8) {
                             compSize = getLongLE(cen, dp);
                             dp += 8;
                         }
-                        if (locOffset == 0xFFFF_FFFFL && dp + 8 <= ep + 4 + dataSize) {
+                        if (locOffset == 0xFFFF_FFFFL && dp <= fieldEnd - 8) {
                             locOffset = getLongLE(cen, dp);
                         }
                         break;
@@ -160,8 +177,17 @@ public final class UffZipReader {
                 }
             }
 
+            if (compSize < 0L || uncompSize < 0L || locOffset < 0L
+                    || compSize > totalSize
+                    || totalSize < 30L || locOffset > totalSize - 30L) {
+                throw new IOException("Invalid ZIP64/entry size or local header offset on UFF entry: " + safeName);
+            }
+
             boolean isDir = rawName.endsWith("/") || rawName.endsWith("\\");
             if (!safeName.isEmpty()) {
+                if (map.containsKey(safeName)) {
+                    throw new IOException("Duplicate UFF ZIP Central Directory entry rejected: " + safeName);
+                }
                 map.put(safeName, new ZipEntryMeta(safeName, method, compSize, uncompSize, locOffset, crc, isDir));
             }
             pos += 46 + nameLen + extraLen + commentLen;
@@ -186,7 +212,7 @@ public final class UffZipReader {
         if (meta == null) {
             throw new IOException("UFF entry not found: " + entryName);
         }
-        if (meta.uncompressedSize() > maxBytes) {
+        if (meta.uncompressedSize() < 0L || meta.uncompressedSize() > maxBytes) {
             throw new IOException("UFF entry '" + entryName + "' (" + meta.uncompressedSize()
                     + " B) exceeds limit (" + maxBytes + " B)");
         }
@@ -208,11 +234,15 @@ public final class UffZipReader {
         if (meta.directory()) {
             throw new IOException("Cannot stream directory entry: " + meta.name());
         }
-        if (meta.uncompressedSize() > maxBytes) {
+        if (meta.uncompressedSize() < 0L || meta.uncompressedSize() > maxBytes) {
             throw new IOException("UFF entry '" + meta.name() + "' (" + meta.uncompressedSize()
                     + " B) exceeds maximum permitted stream size (" + maxBytes + " B)");
         }
+        long totalSize = source.size();
         long locPos = meta.localHeaderOffset();
+        if (locPos < 0L || totalSize < 30L || locPos > totalSize - 30L) {
+            throw new IOException("Out-of-bounds ZIP local header offset for entry: " + meta.name());
+        }
         byte[] loc = new byte[30];
         source.readFullyAt(locPos, loc, 0, 30);
         if (getIntLE(loc, 0) != LOC_SIG) {
@@ -220,19 +250,23 @@ public final class UffZipReader {
         }
         int nameLen = getUShortLE(loc, 26);
         int extraLen = getUShortLE(loc, 28);
-        long dataOffset = locPos + 30L + nameLen + extraLen;
+        long localHeaderLen = 30L + nameLen + extraLen;
+        if (localHeaderLen > totalSize - locPos) {
+            throw new IOException("Out-of-bounds UFF entry local header: " + meta.name());
+        }
+        long dataOffset = locPos + localHeaderLen;
         long compSize = meta.compressedSize();
-        if (dataOffset < 0 || dataOffset + compSize > source.size()) {
+        if (compSize < 0L || compSize > totalSize - dataOffset) {
             throw new IOException("Out-of-bounds UFF entry payload: " + meta.name());
         }
 
         InputStream rawIn = new SeekableSliceInputStream(source, dataOffset, compSize);
         if (meta.compressionMethod() == METHOD_STORED) {
-            copyBounded(rawIn, out, maxBytes, meta.name());
+            copyBounded(rawIn, out, maxBytes, -1L, meta.name());
         } else if (meta.compressionMethod() == METHOD_DEFLATED) {
             Inflater inflater = new Inflater(true);
             try (InflaterInputStream infIn = new InflaterInputStream(rawIn, inflater, 32_768)) {
-                copyBounded(infIn, out, maxBytes, meta.name());
+                copyBounded(infIn, out, maxBytes, compSize, meta.name());
             } finally {
                 inflater.end();
             }
@@ -270,7 +304,13 @@ public final class UffZipReader {
         return norm;
     }
 
-    private static void copyBounded(InputStream in, OutputStream out, long maxBytes, String label) throws IOException {
+    private static void copyBounded(
+            InputStream in,
+            OutputStream out,
+            long maxBytes,
+            long compressedBytesForRatioCheck,
+            String label
+    ) throws IOException {
         byte[] buf = new byte[65_536];
         long total = 0L;
         int n;
@@ -278,9 +318,15 @@ public final class UffZipReader {
             if (n == 0) {
                 continue;
             }
-            total += n;
-            if (total > maxBytes) {
+            if (n > maxBytes - total) {
                 throw new IOException("Decompressed UFF entry '" + label + "' exceeded maximum bound (" + maxBytes + " B)");
+            }
+            total += n;
+            if (compressedBytesForRatioCheck >= 0L
+                    && total > ZIP_BOMB_RATIO_THRESHOLD_BYTES
+                    && (total / Math.max(compressedBytesForRatioCheck, 1L)) > MAX_DEFLATE_COMPRESSION_RATIO) {
+                throw new IOException("Decompressed UFF entry '" + label
+                        + "' exceeded maximum Deflate compression ratio (" + MAX_DEFLATE_COMPRESSION_RATIO + ":1)");
             }
             out.write(buf, 0, n);
         }

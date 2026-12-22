@@ -1,6 +1,5 @@
 package com.botts.impl.system.lane.mobile;
 
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessModule;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessModule;
 import com.botts.impl.sensor.phone.PhoneEvent;
 import com.botts.impl.sensor.phone.PhoneLiveBatch;
@@ -107,7 +106,7 @@ public class MobilePhoneLaneTest {
 
         for (var member : lane.getMembers().values())
             assertFalse("a phone needs no occupancy process: " + member.getName(),
-                    member instanceof Rs350OccupancyProcessModule || member instanceof D5OccupancyProcessModule);
+                    member instanceof Rs350OccupancyProcessModule);
         assertFalse(lane.getOccupancyWrapper().isExtendedOccupancyMonitoringEnabled());
     }
 

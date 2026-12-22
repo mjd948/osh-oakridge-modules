@@ -1,6 +1,5 @@
 package com.botts.impl.system.lane.helpers.occupancy;
 
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessModule;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessModule;
 import com.botts.impl.sensor.aspect.AspectSensor;
 import com.botts.impl.sensor.phone.PhonePushSensor;
@@ -460,8 +459,6 @@ public class OccupancyWrapper {
         } else if (sensor instanceof RapiscanSensor) {
             return new RapiscanStateManager();
         } else if (sensor instanceof Rs350OccupancyProcessModule){
-            return new Rs350StateManager();
-        } else if (sensor instanceof D5OccupancyProcessModule){
             return new Rs350StateManager();
         } else if (sensor instanceof PhonePushSensor) {
             // The phone driver publishes the same RS350-named dailyFile record ("occupied" while

@@ -18,15 +18,12 @@ package com.botts.impl.system.lane;
 import com.botts.impl.system.lane.helpers.RpmRecoverySupervisor;
 
 
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessConfig;
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessModule;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessConfig;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessModule;
 import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.aspect.AspectSensor;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProvider;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProviderConfig;
-import com.botts.impl.sensor.kromek.d5.D5Sensor;
 import com.botts.impl.sensor.rapiscan.EMLConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanSensor;
@@ -88,7 +85,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
     private static final String LANE_SYSTEM_PREFIX = URN_PREFIX + "osh:system:lane:";
     private static final String RAPISCAN_URI = URN_PREFIX + "osh:sensor:rapiscan";
     private static final String RS350_URI = URN_PREFIX + "osh:sensor:rsi:rs350";
-    private static final String D5_URI = URN_PREFIX + "osh:sensor:kromek:d5";
     // Must match PhonePushSensor.UID_PREFIX (urn:osh:sensor:phone:)
     private static final String PHONE_URI = URN_PREFIX + "osh:sensor:phone";
     private static final String ASPECT_URI = URN_PREFIX + "osh:sensor:aspect";
@@ -209,10 +205,10 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             } else if (member instanceof FFMPEGSensor) {
                 ffmpegConfigs.put(member.getLocalID(), ((FFMPEGSensor) member).getConfiguration());
 
-            // Want to be able to handle both RS350/D5 and their processes.
-            } else if (member instanceof RS350Sensor || member instanceof D5Sensor) {
+            // Want to be able to handle both RS350 and its occupancy process.
+            } else if (member instanceof RS350Sensor) {
                 existingRPMModule = (AbstractSensorModule<?>) member;
-            } else if (member instanceof Rs350OccupancyProcessModule || member instanceof D5OccupancyProcessModule) {
+            } else if (member instanceof Rs350OccupancyProcessModule) {
                 occupancyProducer = (IDataProducerModule<?>) member;
             }
         }
@@ -275,7 +271,7 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 catch (Exception e) {
                     // If RPM fails to initialize, then don't load process module
                     if (module instanceof RapiscanSensor || module instanceof AspectSensor
-                            || module instanceof RS350Sensor || module instanceof D5Sensor
+                            || module instanceof RS350Sensor
                             || module instanceof PhonePushSensor)
                         rpmFailedToInit = true;
                     getLogger().error("Cannot initialize system component {}", MsgUtils.moduleString(module), e);
@@ -529,7 +525,7 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
 
     private void removeOccupancyProcess() throws SensorHubException {
         for (var member : new ArrayList<>(this.getMembers().values())) {
-            if (member instanceof Rs350OccupancyProcessModule || member instanceof D5OccupancyProcessModule) {
+            if (member instanceof Rs350OccupancyProcessModule) {
                 this.removeSubSystem(member.getConfiguration().id);
             }
         }
@@ -545,16 +541,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             if (rs350Module.getCurrentState() == ModuleEvent.ModuleState.STARTED
                     && occupancyProducer instanceof Rs350OccupancyProcessModule rs350Process) {
                 rs350Process.getConfiguration().systemUID = rs350Module.getUniqueIdentifier();
-                occupancyProducer.init();
-                OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
-                        autoStartDispatchComplete, threadPool, getLogger());
-            }
-        } else if (existingRPMModule instanceof D5Sensor d5Module) {
-            var processConfig = createOccupancyProcessConfig(d5Module);
-            occupancyProducer = (IDataProducerModule<?>) registerSubmodule(processConfig);
-            if (d5Module.getCurrentState() == ModuleEvent.ModuleState.STARTED
-                    && occupancyProducer instanceof D5OccupancyProcessModule d5Process) {
-                d5Process.getConfiguration().systemUID = d5Module.getUniqueIdentifier();
                 occupancyProducer.init();
                 OccupancyProcessStarter.startIfStranded(occupancyProducer, isStarted(),
                         autoStartDispatchComplete, threadPool, getLogger());
@@ -943,7 +929,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 if (event.getSystemUID().contains(RAPISCAN_URI)
                         || event.getSystemUID().contains(ASPECT_URI)
                         || event.getSystemUID().contains(RS350_URI)
-                        || event.getSystemUID().contains(D5_URI)
                         || event.getSystemUID().contains(PHONE_URI)) {
                     if (occupancyWrapper != null)
                         occupancyWrapper.removeRpmSensor();
@@ -989,7 +974,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 else if ((event.getModule() instanceof RapiscanSensor
                         || event.getModule() instanceof AspectSensor
                         || event.getModule() instanceof RS350Sensor
-                        || event.getModule() instanceof D5Sensor
                         || event.getModule() instanceof PhonePushSensor)
                 && getMembers().containsValue(event.getModule())) {
                     var state = event.getNewState();
@@ -999,8 +983,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                             try {
                                 if (occupancyProducer instanceof Rs350OccupancyProcessModule rs350Process) {
                                     rs350Process.getConfiguration().systemUID = existingRPMModule.getUniqueIdentifier();
-                                } else if (occupancyProducer instanceof D5OccupancyProcessModule d5Process) {
-                                    d5Process.getConfiguration().systemUID = existingRPMModule.getUniqueIdentifier();
                                 }
                                 occupancyProducer.init();
                             } catch (SensorHubException ex) {
@@ -1058,7 +1040,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
                 if ((event.getModule() instanceof RapiscanSensor
                         || event.getModule() instanceof AspectSensor
                         || event.getModule() instanceof RS350Sensor
-                        || event.getModule() instanceof D5Sensor
                         || event.getModule() instanceof PhonePushSensor)
                         && getMembers().containsValue(event.getModule())) {
                     var rpmModule = (AbstractSensorModule<?>) event.getModule();
@@ -1123,13 +1104,6 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
             rs350Config.name = getConfiguration().name + " - Occupancy";
             rs350Config.autoStart = true;
             config = rs350Config;
-        } else if (parentRpm instanceof D5Sensor) {
-            var d5Config = new D5OccupancyProcessConfig();
-            d5Config.serialNumber = getConfiguration().uniqueID;
-            d5Config.moduleClass = D5OccupancyProcessModule.class.getCanonicalName();
-            d5Config.name = getConfiguration().name + " - Occupancy";
-            d5Config.autoStart = true;
-            config = d5Config;
         }
         return config;
     }

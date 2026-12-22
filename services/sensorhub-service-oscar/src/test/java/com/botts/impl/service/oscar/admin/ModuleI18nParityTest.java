@@ -4,27 +4,16 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.admin;
 
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessConfig;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessConfig;
 import com.botts.impl.sensor.aspect.AspectConfig;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProviderConfig;
 import com.botts.impl.sensor.aspect.comm.ModbusTCPConfig;
-import com.botts.impl.sensor.ds100.DS100Config;
-import com.botts.impl.sensor.kromek.d3s.D3sConfig;
-import com.botts.impl.sensor.kromek.d5.D5Config;
-import com.botts.impl.sensor.kromek.d5.D5ConfigOutputs;
-import com.botts.impl.sensor.proximity.GpioEnum;
-import com.botts.impl.sensor.proximity.ProximityConfig;
 import com.botts.impl.sensor.rapiscan.EMLConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rapiscan.SetupGammaConfig;
 import com.botts.impl.sensor.rapiscan.SetupNeutronConfig;
 import com.botts.impl.sensor.rs350.RS350Config;
 import com.botts.impl.sensor.rs350.RS350Outputs;
-import com.botts.impl.sensor.wadwaz1.WADWAZ1Config;
-import com.botts.impl.sensor.wapirz1.WAPIRZ1Config;
-import com.botts.impl.sensor.zse18.ZSE18Config;
-import com.botts.impl.sensor.zw100.ZW100Config;
 import com.botts.impl.service.bucket.BucketServiceConfig;
 import com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
@@ -37,7 +26,6 @@ import com.botts.impl.system.lane.config.AxisCameraConfig;
 import com.botts.impl.system.lane.config.ConnectionConfig;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
 import com.botts.impl.sensor.phone.PhonePushConfig;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
@@ -47,7 +35,6 @@ import com.botts.impl.system.lane.config.RPMConfig;
 import com.botts.impl.system.lane.config.RapiscanRPMConfig;
 import com.botts.impl.system.lane.config.WebRelayConfig;
 import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
-import com.botts.sensorhub.impl.zwave.comms.ZwaveCommServiceConfig;
 import org.junit.Test;
 import org.sensorhub.api.comm.CommProviderConfig;
 import org.sensorhub.api.module.ModuleConfig;
@@ -67,7 +54,6 @@ import org.sensorhub.impl.sensor.SensorSystemConfig;
 import org.sensorhub.impl.sensor.ffmpeg.config.Connection;
 import org.sensorhub.impl.sensor.ffmpeg.config.FFMPEGConfig;
 import org.sensorhub.impl.sensor.ffmpeg.config.Output;
-import org.sensorhub.impl.sensor.tstar.TSTARConfig;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileJournalClientConfig;
 
 import java.io.InputStream;
@@ -108,21 +94,11 @@ public class ModuleI18nParityTest {
             "/com/botts/impl/sensor/aspect/i18n/ConfigMessages",
             "/com/botts/impl/sensor/aspect/comm/i18n/ConfigMessages",
             "/org/sensorhub/impl/sensor/ffmpeg/config/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/kromek/d3s/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/kromek/d5/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/proximity/i18n/ConfigMessages",
             "/com/botts/impl/sensor/rapiscan/i18n/ConfigMessages",
             "/com/botts/impl/sensor/rs350/i18n/ConfigMessages",
             "/com/botts/impl/sensor/phone/i18n/ConfigMessages",
-            "/org/sensorhub/impl/sensor/tstar/i18n/ConfigMessages",
             "/com/botts/impl/system/lane/config/i18n/ConfigMessages",
             "/com/botts/impl/system/lane/mobile/config/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/ds100/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/wadwaz1/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/wapirz1/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/zse18/i18n/ConfigMessages",
-            "/com/botts/impl/sensor/zw100/i18n/ConfigMessages",
-            "/com/botts/sensorhub/impl/zwave/comms/i18n/ConfigMessages",
             "/com/botts/impl/service/oscar/i18n/ConfigMessages",
             "/com/botts/impl/service/oscar/siteinfo/i18n/ConfigMessages",
             "/com/botts/impl/service/oscar/video/i18n/ConfigMessages",
@@ -133,7 +109,6 @@ public class ModuleI18nParityTest {
             "/org/sensorhub/impl/security/session/i18n/ConfigMessages",
             "/org/sensorhub/impl/utils/rad/dailyfile/i18n/ConfigMessages",
             "/com/botts/impl/process/rs350/occupancy/i18n/ConfigMessages",
-            "/com/botts/impl/process/d5/occupancy/i18n/ConfigMessages",
             "/com/botts/impl/service/oscar/admin/siteref/i18n/SiteReferenceMessages");
 
     private static final List<Class<?>> OAKRIDGE_README_CONFIGS = Arrays.asList(
@@ -141,26 +116,15 @@ public class ModuleI18nParityTest {
             AspectConfig.class,
             ModbusTCPCommProviderConfig.class,
             FFMPEGConfig.class,
-            D3sConfig.class,
-            D5Config.class,
             PhonePushConfig.class,
-            ProximityConfig.class,
             RapiscanConfig.class,
             RS350Config.class,
-            TSTARConfig.class,
             LaneConfig.class,
             MobileDetectorConfig.class,
-            DS100Config.class,
-            WADWAZ1Config.class,
-            WAPIRZ1Config.class,
-            ZSE18Config.class,
-            ZW100Config.class,
             BucketServiceConfig.class,
             DailyFileJournalServiceConfig.class,
             BasicSessionConfig.class,
-            Rs350OccupancyProcessConfig.class,
-            D5OccupancyProcessConfig.class,
-            ZwaveCommServiceConfig.class);
+            Rs350OccupancyProcessConfig.class);
 
     private static final List<Class<?>> MODULE_CONFIGS = Arrays.asList(
             TCPCommProviderConfig.class,
@@ -168,26 +132,15 @@ public class ModuleI18nParityTest {
             AspectConfig.class,
             ModbusTCPCommProviderConfig.class,
             FFMPEGConfig.class,
-            D3sConfig.class,
-            D5Config.class,
             PhonePushConfig.class,
-            ProximityConfig.class,
             RapiscanConfig.class,
             RS350Config.class,
-            TSTARConfig.class,
-            DS100Config.class,
-            WADWAZ1Config.class,
-            WAPIRZ1Config.class,
-            ZSE18Config.class,
-            ZW100Config.class,
             OSCARServiceConfig.class,
             BucketServiceConfig.class,
             DailyFileJournalServiceConfig.class,
             BasicSessionConfig.class,
             Rs350OccupancyProcessConfig.class,
-            D5OccupancyProcessConfig.class,
-            MobileDetectorConfig.class,
-            ZwaveCommServiceConfig.class);
+            MobileDetectorConfig.class);
 
     private static final List<Class<?>> FORM_CONFIGS = Arrays.asList(
             ModuleConfigBase.class,
@@ -210,7 +163,6 @@ public class ModuleI18nParityTest {
             AspectRPMConfig.AddressRange.class,
             RapiscanRPMConfig.class,
             RapiscanRPMConfig.EMLConfig.class,
-            D5RPMConfig.class,
             AxisCameraConfig.class,
             CustomCameraConfig.class,
             CommProviderConfig.class,
@@ -229,27 +181,12 @@ public class ModuleI18nParityTest {
             FFMPEGConfig.class,
             Connection.class,
             Output.class,
-            D3sConfig.class,
-            D5Config.class,
-            D5ConfigOutputs.class,
-            ProximityConfig.class,
             RapiscanConfig.class,
             SetupGammaConfig.class,
             SetupNeutronConfig.class,
             EMLConfig.class,
             RS350Config.class,
             RS350Outputs.class,
-            TSTARConfig.class,
-            DS100Config.class,
-            DS100Config.DS100SensorDriverConfigurations.class,
-            WADWAZ1Config.class,
-            WADWAZ1Config.WADWAZSensorDriverConfigurations.class,
-            WAPIRZ1Config.class,
-            WAPIRZ1Config.WAPIRZSensorDriverConfigurations.class,
-            ZSE18Config.class,
-            ZSE18Config.ZSE18SensorDriverConfigurations.class,
-            ZW100Config.class,
-            ZW100Config.ZW100SensorDriverConfigurations.class,
             OSCARServiceConfig.class,
             SiteDiagramConfig.class,
             SiteDiagramConfig.LatLonLocation.class,
@@ -261,12 +198,9 @@ public class ModuleI18nParityTest {
             DailyFileJournalClientConfig.class,
             BasicSessionConfig.class,
             Rs350OccupancyProcessConfig.class,
-            D5OccupancyProcessConfig.class,
             MobileDetectorConfig.class,
             PhoneRPMConfig.class,
-            PhonePushConfig.class,
-            ZwaveCommServiceConfig.class,
-            ZwaveCommServiceConfig.NodeList.class);
+            PhonePushConfig.class);
 
     @Test
     public void translatesRepresentativeLaneAndSensorMetadata() {
@@ -280,8 +214,6 @@ public class ModuleI18nParityTest {
                 ModuleI18nResolver.trConfigExact(Locale.FRENCH, CustomCameraConfig.class, "type.name", null));
         assertEquals("Σύστημα λωρίδας",
                 ModuleI18nResolver.trConfigExact(GREEK, LaneConfig.class, "module.name", null));
-        assertEquals("Kromek D5",
-                ModuleI18nResolver.trConfigExact(Locale.ENGLISH, D5RPMConfig.class, "type.name", null));
         assertEquals("OSCAR-MIKE Phone",
                 ModuleI18nResolver.trConfigExact(Locale.ENGLISH, PhoneRPMConfig.class, "type.name", null));
         assertEquals("Sistema de detector móvil",
@@ -290,8 +222,6 @@ public class ModuleI18nParityTest {
                 ModuleI18nResolver.trConfigExact(SPANISH, AspectConfig.class, "module.name", null));
         assertEquals("Fotogramas de vídeo",
                 ModuleI18nResolver.trConfigExact(SPANISH, Output.class, "useVideoFrames.label", null));
-        assertEquals("No establecido",
-                ModuleI18nResolver.trConfigExact(SPANISH, GpioEnum.class, "value.PIN_UNSET", null));
         assertEquals("Módulo de servicio OSCAR",
                 ModuleI18nResolver.trConfigExact(SPANISH, OSCARServiceConfig.class, "module.name", null));
         assertEquals("Deployment Name",

@@ -71,7 +71,6 @@ jobs:
             :sensorhub-service-bucket:test \
             :sensorhub-service-dailyfile-journal:test \
             :sensorhub-system-lane:test \
-            :sensorhub-process-d5-occupancy:test \
             :sensorhub-security-basic-session:test
 
           ./gradlew --no-parallel \
@@ -82,13 +81,12 @@ jobs:
             --tests org.sensorhub.impl.utils.rad.output.OccupancyOutputConcurrencyTest \
             --tests org.sensorhub.impl.utils.rad.model.OccupancyExtendedSchemaCompatibilityTest \
             --tests org.sensorhub.impl.utils.rad.RadHelperXxeAndExtensionPolicyTest \
+            --tests org.sensorhub.impl.utils.rad.SpectroscopyAdversarialParserTest \
             --tests org.sensorhub.impl.utils.rad.webid.WebIdAnalyzerXmlEscapingTest
 
           ./gradlew --no-parallel \
             :sensorhub-driver-aspect:test \
             :sensorhub-driver-rs350:test \
-            :sensorhub-driver-kromek-d3s:test \
-            :sensorhub-driver-kromek-d5:test \
             :sensorhub-driver-phone:test \
             :sensorhub-driver-rapiscan:test
 

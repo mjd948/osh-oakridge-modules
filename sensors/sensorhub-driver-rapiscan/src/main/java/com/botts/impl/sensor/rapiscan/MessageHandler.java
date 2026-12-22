@@ -4,6 +4,7 @@ package com.botts.impl.sensor.rapiscan;
 import com.botts.impl.sensor.rapiscan.output.SetupGammaOutput;
 import com.botts.impl.sensor.rapiscan.output.SetupNeutronOutput;
 import com.opencsv.CSVReader;
+import com.opencsv.exceptions.CsvException;
 import org.sensorhub.impl.utils.rad.eml.EmlEvaluationResult;
 import org.sensorhub.impl.utils.rad.eml.PendingEmlAutoAdjudicationRegistry;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
@@ -740,6 +741,8 @@ public class MessageHandler {
                 return EMPTY_TOKENS;
             }
             return rows.get(0);
+        } catch (CsvException e) {
+            throw new IOException("Malformed CSV line", e);
         }
     }
 

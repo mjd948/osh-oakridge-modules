@@ -104,11 +104,19 @@ public final class OscarSettingsAuditLog {
     private static final Pattern SECRET_VALUE_PATTERN = Pattern.compile(
             "(?i)(-----BEGIN\\s+[A-Z0-9 ]*KEY-----|-----BEGIN\\s+CERTIFICATE-----"
                     + "|\\boscar_fed_[A-Za-z0-9._-]+"
+                    + "|\\boscar_mob_[A-Za-z0-9._-]+"
                     + "|\\boscar_inv_[A-Za-z0-9._-]+"
                     + "|\\btskey-[A-Za-z0-9._-]+"
                     + "|\\bgh[pousr]_[A-Za-z0-9_]+"
                     + "|^\\s*(?:Bearer|Basic)\\s+\\S+)"
     );
+
+    private static final Pattern INLINE_AUTH_HEADER_PATTERN = Pattern.compile(
+            "(?i)\\b(Bearer|Basic)\\s+\\S+"
+    );
+
+    private static final Object SIEM_HOOK_LOCK = new Object();
+    private static volatile java.util.function.Consumer<AuditRecord> siemForwarder = null;
 
     private static final Set<PosixFilePermission> FILE_MODE_0600 = EnumSet.of(
             PosixFilePermission.OWNER_READ,
@@ -190,6 +198,24 @@ public final class OscarSettingsAuditLog {
         return stateDir.resolve(".moduledata").resolve(AUDIT_FILENAME);
     }
 
+    public static void setSiemForwarder(java.util.function.Consumer<AuditRecord> forwarder) {
+        synchronized (SIEM_HOOK_LOCK) {
+            siemForwarder = forwarder;
+        }
+    }
+
+    static void clearSiemForwarderIfMatches(java.util.function.Consumer<AuditRecord> expected) {
+        synchronized (SIEM_HOOK_LOCK) {
+            if (siemForwarder == expected) {
+                siemForwarder = null;
+            }
+        }
+    }
+
+    static java.util.function.Consumer<AuditRecord> getSiemForwarderForTesting() {
+        return siemForwarder;
+    }
+
     public static OscarSettingsAuditLog defaultLog() {
         return new OscarSettingsAuditLog(defaultAuditFile());
     }
@@ -252,6 +278,14 @@ public final class OscarSettingsAuditLog {
 
         String line = serializeBoundedLine(rec);
         appendLineSafely(line);
+        java.util.function.Consumer<AuditRecord> forwarder = siemForwarder;
+        if (forwarder != null) {
+            try {
+                forwarder.accept(rec);
+            } catch (Exception e) {
+                LOG.debug("SIEM audit forwarder skipped record {}: {}", rec.id, e.getMessage());
+            }
+        }
         return rec;
     }
 
@@ -467,6 +501,27 @@ public final class OscarSettingsAuditLog {
             return cleaned.substring(0, Math.max(0, maxChars - 3)) + "...";
         }
         return cleaned;
+    }
+
+    /**
+     * Redacts inline secrets (OSCAR federation/mobile/invite tokens, PEM headers,
+     * Authorization header tokens, GitHub/Tailscale tokens, and URI credentials)
+     * in place while preserving surrounding operational context for SIEM emission.
+     */
+    static String redactInlineSecrets(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        String redacted = SECRET_VALUE_PATTERN.matcher(value).replaceAll(REDACTED);
+        redacted = INLINE_AUTH_HEADER_PATTERN.matcher(redacted).replaceAll("$1 " + REDACTED);
+        if (URI_USERINFO_PATTERN.matcher(redacted).find()) {
+            redacted = URI_USERINFO_PATTERN.matcher(redacted).replaceAll(match -> {
+                String m = match.group();
+                int idx = m.indexOf("://");
+                return (idx > 0 ? m.substring(0, idx + 3) : "") + REDACTED + "@";
+            });
+        }
+        return redacted;
     }
 
     // -------------------------------------------------------------------------

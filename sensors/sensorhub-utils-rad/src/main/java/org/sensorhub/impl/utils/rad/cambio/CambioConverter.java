@@ -1,15 +1,22 @@
 package org.sensorhub.impl.utils.rad.cambio;
 
 import gov.sandia.specutils.*;
+import org.sensorhub.impl.utils.rad.RADHelper;
 
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public class CambioConverter {
 
     private static final String DATA_TEMP_DIR_PROPERTY = "oscar.data.tmpdir";
+    public static final int MAX_INPUT_BYTES = 32 * 1024 * 1024;
+    public static final int MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+    public static final int ORTEC_CHN_HEADER_BYTES = 32;
+    public static final int MAX_CHN_CHANNELS = 65_536;
+    private static final Pattern SAFE_EXTENSION_BODY = Pattern.compile("^[a-zA-Z0-9]{1,8}$");
 
     static {
         SpecUtilsNativeLoader.load();
@@ -74,6 +81,11 @@ public class CambioConverter {
     }
 
     public SpectrumInfo readSpectrumInfo(File inputFile, ParserType parserType) throws CambioException {
+        try {
+            validateInputFileBeforeJni(inputFile, parserType);
+        } catch (IOException | IllegalArgumentException e) {
+            throw new CambioException("Invalid spectrum input file: " + e.getMessage(), e);
+        }
         SpecFile specFile = new SpecFile();
         try {
             if (!specFile.load_file(inputFile.getAbsolutePath(), parserType, "")) {
@@ -103,7 +115,7 @@ public class CambioConverter {
 
     public ConversionResult convert(ConversionRequest request) throws CambioException {
         File tempInputFile = null;
-        SpecFile specFile = new SpecFile();
+        SpecFile specFile = null;
 
         try {
             File inputFile;
@@ -114,6 +126,9 @@ public class CambioConverter {
                 inputFile = tempInputFile;
             }
 
+            validateInputFileBeforeJni(inputFile, request.getInputFormat());
+
+            specFile = new SpecFile();
             if (!specFile.load_file(inputFile.getAbsolutePath(), request.getInputFormat(), "")) {
                 return new ConversionResult.Builder()
                         .successful(false)
@@ -144,10 +159,14 @@ public class CambioConverter {
                         .warnings(warnings)
                         .build();
             }
+        } catch (CambioException ce) {
+            throw ce;
         } catch (Exception e) {
             throw new CambioException("Conversion failed: " + e.getMessage(), e);
         } finally {
-            specFile.delete();
+            if (specFile != null) {
+                specFile.delete();
+            }
             deleteTempFile(tempInputFile);
         }
     }
@@ -310,6 +329,11 @@ public class CambioConverter {
                 specFile.write_to_file(tempOutputFile.getAbsolutePath(), request.getOutputFormat());
             }
 
+            long outputSize = Files.size(tempOutputFile.toPath());
+            if (outputSize > MAX_OUTPUT_BYTES) {
+                throw new CambioException("Converted spectrum output (" + outputSize
+                        + " B) exceeds maximum allowed size of " + MAX_OUTPUT_BYTES + " B");
+            }
             return Files.readAllBytes(tempOutputFile.toPath());
         } catch (IOException e) {
             throw new CambioException("Failed to write output to bytes: " + e.getMessage(), e);
@@ -344,24 +368,212 @@ public class CambioConverter {
         }
     }
 
-    File createTempFile(InputStream inputStream, String filename) throws IOException {
-        String extension = "";
-        if (filename != null && filename.contains(".")) {
-            extension = filename.substring(filename.lastIndexOf("."));
+    /**
+     * Returns {@code true} when the first non-whitespace byte (after an optional UTF-8 BOM)
+     * is {@code '<'}, indicating an XML payload regardless of declared filename or MIME type.
+     */
+    public static boolean looksLikeXml(byte[] data) {
+        if (data == null || data.length == 0) {
+            return false;
         }
-        File tempFile = createDataTempFile("cambio_input_", extension);
-        try (FileOutputStream fos = new FileOutputStream(tempFile)) {
-            byte[] buffer = new byte[8192];
-            int bytesRead;
-            while ((bytesRead = inputStream.read(buffer)) != -1) {
-                fos.write(buffer, 0, bytesRead);
+        int offset = 0;
+        if (data.length >= 3
+                && (data[0] & 0xFF) == 0xEF
+                && (data[1] & 0xFF) == 0xBB
+                && (data[2] & 0xFF) == 0xBF) {
+            offset = 3;
+        }
+        while (offset < data.length && (data[offset] == ' ' || data[offset] == '\t'
+                || data[offset] == '\r' || data[offset] == '\n')) {
+            offset++;
+        }
+        return offset < data.length && data[offset] == '<';
+    }
+
+    /**
+     * Strictly validates an ORTEC Maestro binary {@code .chn} spectrum payload:
+     * 32-byte header with little-endian signed {@code int16} type {@code == -1},
+     * {@code 1 <= numChannels <= 65_536}, and total size in {@code [32 + 4 * numChannels, 32 MiB]}.
+     */
+    public static void validateOrtecChnBytes(byte[] data) {
+        if (data == null || data.length < ORTEC_CHN_HEADER_BYTES) {
+            throw new IllegalArgumentException("ORTEC CHN file is truncated (requires at least 32-byte header)");
+        }
+        if (data.length > MAX_INPUT_BYTES) {
+            throw new IllegalArgumentException("ORTEC CHN file exceeds maximum allowed size of " + MAX_INPUT_BYTES + " bytes");
+        }
+        validateOrtecChnHeaderAndSize(data, data.length);
+    }
+
+    /**
+     * Strictly validates an ORTEC Maestro binary {@code .chn} file on disk before JNI ingestion.
+     */
+    public static void validateOrtecChnFile(File inputFile) throws IOException {
+        if (inputFile == null || !inputFile.isFile()) {
+            throw new IOException("ORTEC CHN file does not exist");
+        }
+        long fileSize = Files.size(inputFile.toPath());
+        if (fileSize < ORTEC_CHN_HEADER_BYTES) {
+            throw new IllegalArgumentException("ORTEC CHN file is truncated (requires at least 32-byte header)");
+        }
+        if (fileSize > MAX_INPUT_BYTES) {
+            throw new IllegalArgumentException("ORTEC CHN file exceeds maximum allowed size of " + MAX_INPUT_BYTES + " bytes");
+        }
+        byte[] header = new byte[ORTEC_CHN_HEADER_BYTES];
+        try (InputStream in = Files.newInputStream(inputFile.toPath())) {
+            int off = 0;
+            while (off < header.length) {
+                int n = in.read(header, off, header.length - off);
+                if (n < 0) {
+                    throw new IllegalArgumentException("ORTEC CHN file is truncated (requires at least 32-byte header)");
+                }
+                off += n;
             }
         }
-        return tempFile;
+        validateOrtecChnHeaderAndSize(header, fileSize);
+    }
+
+    private static void validateOrtecChnHeaderAndSize(byte[] header, long totalBytes) {
+        short type = (short) ((header[0] & 0xFF) | ((header[1] & 0xFF) << 8));
+        if (type != -1) {
+            throw new IllegalArgumentException("Invalid ORTEC CHN header magic type (expected -1, got " + type + ")");
+        }
+        int numChannels = (header[30] & 0xFF) | ((header[31] & 0xFF) << 8);
+        if (numChannels < 1 || numChannels > MAX_CHN_CHANNELS) {
+            throw new IllegalArgumentException("Invalid ORTEC CHN channel count: " + numChannels
+                    + " (must be in 1.." + MAX_CHN_CHANNELS + ")");
+        }
+        long minRequiredBytes = ORTEC_CHN_HEADER_BYTES + 4L * numChannels;
+        if (totalBytes < minRequiredBytes) {
+            throw new IllegalArgumentException("ORTEC CHN file size (" + totalBytes
+                    + " B) is smaller than declared " + numChannels + " channels (" + minRequiredBytes + " B)");
+        }
+    }
+
+    /**
+     * Pre-JNI validation gate executed before passing any untrusted file to native {@code SpecUtils}:
+     * enforces {@value #MAX_INPUT_BYTES}-byte size cap, XXE/DOCTYPE validation whenever the payload
+     * begins with XML ({@code '<'}), and ORTEC {@code .chn} header/size validation.
+     */
+    public static void validateInputFileBeforeJni(File inputFile, ParserType parserType) throws IOException {
+        if (inputFile == null || !inputFile.isFile()) {
+            throw new IOException("Spectrum input file does not exist");
+        }
+        long fileSize = Files.size(inputFile.toPath());
+        if (fileSize <= 0L) {
+            throw new IOException("Spectrum input file is empty");
+        }
+        if (fileSize > MAX_INPUT_BYTES) {
+            throw new IOException("Spectrum input file (" + fileSize
+                    + " B) exceeds maximum allowed size of " + MAX_INPUT_BYTES + " B");
+        }
+
+        byte[] probe = new byte[(int) Math.min(fileSize, 4096L)];
+        try (InputStream in = Files.newInputStream(inputFile.toPath())) {
+            int off = 0;
+            while (off < probe.length) {
+                int n = in.read(probe, off, probe.length - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+        }
+
+        if (looksLikeXml(probe)) {
+            byte[] allBytes = Files.readAllBytes(inputFile.toPath());
+            RADHelper.validateSpectroscopicXml(allBytes);
+            return;
+        }
+
+        String lowerName = inputFile.getName().toLowerCase(Locale.ROOT);
+        if (parserType == ParserType.Chn || lowerName.endsWith(".chn")) {
+            validateOrtecChnFile(inputFile);
+        }
+    }
+
+    static String sanitizeTempExtension(String filename) throws IOException {
+        if (filename == null || filename.isBlank()) {
+            return "";
+        }
+        if (filename.indexOf('\0') >= 0) {
+            throw new IOException("Invalid spectrum filename: contains null byte");
+        }
+        int dot = filename.lastIndexOf('.');
+        if (dot < 0) {
+            if (filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0) {
+                throw new IOException("Invalid spectrum filename: path separator without safe extension");
+            }
+            return "";
+        }
+        String extBody = filename.substring(dot + 1);
+        if (!SAFE_EXTENSION_BODY.matcher(extBody).matches()) {
+            throw new IOException("Invalid spectrum file extension: must match ^[a-zA-Z0-9]{1,8}$");
+        }
+        switch (extBody.toLowerCase(Locale.ROOT)) {
+            case "n42": return ".n42";
+            case "spe": return ".spe";
+            case "chn": return ".chn";
+            case "xml": return ".xml";
+            case "pcf": return ".pcf";
+            case "spc": return ".spc";
+            case "cnf": return ".cnf";
+            case "tka": return ".tka";
+            case "txt": return ".txt";
+            case "csv": return ".csv";
+            case "phd": return ".phd";
+            case "mca": return ".mca";
+            case "dat": return ".dat";
+            case "bin": return ".bin";
+            case "json": return ".json";
+            case "lis": return ".lis";
+            case "lzs": return ".lzs";
+            case "mps": return ".mps";
+            case "aram": return ".aram";
+            case "htm": return ".htm";
+            case "html": return ".html";
+            case "tmp": return ".tmp";
+            default: return ".bin";
+        }
+    }
+
+    public File createTempFile(InputStream inputStream, String filename) throws IOException {
+        if (inputStream == null) {
+            throw new IOException("Spectrum input stream is null");
+        }
+        String extension = sanitizeTempExtension(filename);
+        File tempFile = createDataTempFile("cambio_input_", extension);
+        boolean completed = false;
+        try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+            byte[] buffer = new byte[8192];
+            long totalBytes = 0L;
+            int bytesRead;
+            while ((bytesRead = inputStream.read(buffer)) != -1) {
+                totalBytes += bytesRead;
+                if (totalBytes > MAX_INPUT_BYTES) {
+                    throw new IOException("Spectrum input stream exceeds maximum allowed size of "
+                            + MAX_INPUT_BYTES + " bytes");
+                }
+                fos.write(buffer, 0, bytesRead);
+            }
+            completed = true;
+            return tempFile;
+        } finally {
+            if (!completed) {
+                deleteTempFile(tempFile);
+            }
+        }
     }
 
     static File createDataTempFile(String prefix, String extension) throws IOException {
-        return File.createTempFile(prefix, extension, dataTempDirectory());
+        String safeExtension = (extension == null || extension.isEmpty()) ? "" : sanitizeTempExtension("f" + extension);
+        Path tempDir = dataTempDirectory().toPath().toRealPath();
+        Path created = Files.createTempFile(tempDir, prefix, safeExtension).toAbsolutePath().normalize();
+        if (!created.startsWith(tempDir)) {
+            Files.deleteIfExists(created);
+            throw new IOException("Temporary file resolved outside managed data temp directory");
+        }
+        return created.toFile();
     }
 
     static File dataTempDirectory() throws IOException {

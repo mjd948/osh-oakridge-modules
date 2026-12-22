@@ -8,7 +8,6 @@ import com.botts.impl.service.oscar.OSCARServiceConfig;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
 import com.botts.impl.system.lane.config.AxisCameraConfig;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.RPMConfig;
@@ -430,7 +429,6 @@ public final class AdminConfigSchemaReflector {
                 candidates.add(RapiscanRPMConfig.class);
                 candidates.add(AspectRPMConfig.class);
                 candidates.add(RS350RPMConfig.class);
-                candidates.add(D5RPMConfig.class);
             }
         } else if (FFMpegConfig.class.equals(baseType)) {
             candidates.add(SonyCameraConfig.class);

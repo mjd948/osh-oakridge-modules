@@ -7,7 +7,7 @@ OpenSensorHub sensor, lane, adjudication, retained-media, and daily-journal modu
 
 ## OSCAR operator documentation
 
-The complete OSCAR 4.5.21 administration and operations manual (`OSCAR 4.5.21 (Gelato)`) is available in every supported language:
+The complete OSCAR 4.5.24 administration and operations manual (`OSCAR 4.5.24 (Gelato)`) is available in every supported language:
 
 - [English](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README.md)
 - [Español](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_es.md)
@@ -21,7 +21,7 @@ The complete OSCAR 4.5.21 administration and operations manual (`OSCAR 4.5.21 (G
 - [Русский](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_ru.md)
 - [اردو](services/sensorhub-service-oscar/src/main/resources/com/botts/impl/service/oscar/i18n/README_ur.md)
 
-The administration UI selects the matching manual in the OSCAR Service Module's README tab. Training screenshots used by all eleven manuals are maintained under [`docs/oscar-operator-manual/images`](docs/oscar-operator-manual/images), and all 40 bundled offline `1080p` `30 fps` workflow screen-recording guides with localized subtitle tracks are published in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
+The administration UI selects the matching manual in the OSCAR Service Module's README tab. Training screenshots used by all eleven manuals are maintained under [`docs/oscar-operator-manual/images`](docs/oscar-operator-manual/images), and all 44 bundled offline `1080p` `30 fps` workflow screen-recording guides with localized subtitle tracks are published in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
 
 The versioned five-JPEG retention contract, crash-safety rules, and Viewer API are documented in
 [`docs/retained-media-v1.md`](docs/retained-media-v1.md).
@@ -31,14 +31,14 @@ and operator checks are documented in
 [`docs/daily-file-journal-v1.md`](docs/daily-file-journal-v1.md).
 
 Predictive Subsystem Health ("Long-Term Status of Health"), driver telemetry contracts, all 20 built-in maintenance indicators (continuously verified by a multi-seed Monte Carlo Poisson ground-truth benchmark with `100%` planted-fault recall and `0` clean-lane false positives), Runtime Extension Domain #8 (`diagnostics`) plus the browser Visual 20-Rule Threshold Editor (`/extensions?tab=diagnostics`), and the Layer 1/Layer 2 `ServiceLoader` SPIs are documented in
-[`docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md`](docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md). That guide also covers **OSCAR 4.5.21 (Gelato)** Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking (`POST /sensorhub/oscar/diagnostics/fleet-benchmark/aggregate`), and the Zero-SSH Detached Host-Admin Bridge (`HostAdminServlet` at `/sensorhub/oscar/host-admin/*`).
+[`docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md`](docs/SUBSYSTEM_HEALTH_DEVELOPER_GUIDE.md). That guide also covers **OSCAR 4.5.24 (Gelato)** Operator Assessment & Oversight (`OPERATOR_ASSESSMENT`), Instant Multi-Year Operational Analytics (`OPERATIONAL_ANALYTICS`), Automated Post-Maintenance Before/After Verification, Cross-Site Equipment & Firmware Reliability Benchmarking (`POST /sensorhub/oscar/diagnostics/fleet-benchmark/aggregate`), and the Zero-SSH Detached Host-Admin Bridge (`HostAdminServlet` at `/sensorhub/oscar/host-admin/*`).
 
-OSCAR 4.5.21 (Gelato) uses the tiered PostgreSQL/Parquet database, required direct daily-file journal,
+OSCAR 4.5.24 (Gelato) uses the tiered PostgreSQL/Parquet database, required direct daily-file journal,
 exact-five JPEG retained-media implementation, and ephemeral Training Sandbox / Multi-Tenant OSCAR Academy
 (`TrainingSandboxManager` in-memory session presence and `SandboxAuthConfigSeeder`) in this repository. Deployment-level archive,
 retention-hold, portable-export, coordinated-backup, restore, deletion, host-health telemetry, optional Multi-Tenant OSCAR Academy (`oscar-academy.sh`), and optional side-by-side
 CAS Rapiscan RPM Edge Proxy (`oscar-rpm-proxy`) commands are documented
-in the matching 4.5.20 [ORNL/oscar](https://github.com/ORNL/oscar) release under `documentation/`; operators must use
+in the matching 4.5.24 [ORNL/oscar](https://github.com/ORNL/oscar) release under `documentation/`; operators must use
 those supported launchers instead of deleting cataloged files or database rows directly.
 
 ## Tests
@@ -56,7 +56,7 @@ Use only an authorized test RPM or emulator. The optional settings are `OSCAR_WE
 
 ### External hardware tests
 
-The default Gradle suite also skips only the driver and lane integration tests that require an external RPM or Axis/Sony camera. Self-contained Rapiscan, Aspect, RS-350, Kromek D3S, Kromek D5, lane, FFmpeg file, lifecycle, reconnect, HLS, timestamp, and transcoding tests remain enabled. Run the RPM tests against an authorized test device or emulator with:
+The default Gradle suite also skips only the driver and lane integration tests that require an external RPM or Axis/Sony camera. Self-contained Rapiscan, Aspect, RS-350, OSCAR-MIKE Phone, lane, FFmpeg file, lifecycle, reconnect, HLS, timestamp, and transcoding tests remain enabled. Run the RPM tests against an authorized test device or emulator with:
 
 ```sh
 OSCAR_RUN_RPM_HARDWARE_TESTS=true \

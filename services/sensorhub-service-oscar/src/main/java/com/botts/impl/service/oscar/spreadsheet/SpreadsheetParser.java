@@ -8,9 +8,16 @@ import com.botts.impl.system.lane.config.*;
 import org.sensorhub.api.sensor.PositionConfig;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class SpreadsheetParser {
+
+    public static final int MAX_CSV_BYTES = 16 * 1024 * 1024;
+    public static final int MAX_LANES = 500;
+    public static final int MAX_CAMERAS_PER_LANE = 32;
+    public static final int MAX_WEBRELAY_DIRECTIVES = 10_000;
+    public static final int MAX_LINE_LENGTH = 32_768;
 
     public static class RetentionPolicyConfig {
         public int timeToRetentionDays = 0;
@@ -270,6 +277,8 @@ public class SpreadsheetParser {
     public void validateHeader(String headerLine) throws IllegalArgumentException {
         if (headerLine == null)
             throw new IllegalArgumentException("Spreadsheet must include a header row");
+        if (headerLine.length() > MAX_LINE_LENGTH)
+            throw new IllegalArgumentException("CSV header line exceeds maximum permitted length (" + MAX_LINE_LENGTH + " chars)");
 
         String[] values = headerLine.split(DELIMITER, -1);
 
@@ -311,6 +320,10 @@ public class SpreadsheetParser {
 
         // Validate camera headers
         int numCameraGroups = cameraColumnCount / cameraGroupWidth;
+        if (numCameraGroups > MAX_CAMERAS_PER_LANE) {
+            throw new IllegalArgumentException(
+                    "CSV header exceeds maximum permitted camera groups per lane (" + MAX_CAMERAS_PER_LANE + ")");
+        }
         for (int camIndex = 0; camIndex < numCameraGroups; camIndex++) {
             int groupBase = mainHeaders.length + camIndex * cameraGroupWidth;
             for (int j = 0; j < SchemaV1.CAMERA_HEADERS.length; j++) {
@@ -364,29 +377,55 @@ public class SpreadsheetParser {
     }
 
     public List<LaneConfig> deserialize(String csv) throws IOException {
+        if (csv == null) {
+            throw new IllegalArgumentException("Spreadsheet CSV content is required");
+        }
+        if (csv.length() > MAX_CSV_BYTES || csv.getBytes(StandardCharsets.UTF_8).length > MAX_CSV_BYTES) {
+            throw new IllegalArgumentException("CSV file exceeds maximum allowed size of " + MAX_CSV_BYTES + " bytes");
+        }
         List<LaneConfig> lanes = new ArrayList<>();
+        Set<String> seenUniqueIds = new HashSet<>();
         Map<String, Map<String, String>> webRelayDirectivesByUid = new LinkedHashMap<>();
-        retentionPolicyConfig = new RetentionPolicyConfig();
+        int webRelayDirectiveCount = 0;
+        RetentionPolicyConfig parsedRetention = new RetentionPolicyConfig();
+        String[] previousHeaders = this.headers;
+        boolean succeeded = false;
         try (BufferedReader reader = new BufferedReader(new StringReader(csv))) {
             String headerLine = null;
             String line;
             while ((line = reader.readLine()) != null) {
+                if (line.length() > MAX_LINE_LENGTH) {
+                    throw new IllegalArgumentException(
+                            "CSV line exceeds maximum permitted length (" + MAX_LINE_LENGTH + " chars)");
+                }
                 String trimmed = line.trim();
                 if (trimmed.isEmpty())
                     continue;
                 if (trimmed.startsWith("#RETENTION,") || trimmed.startsWith("RetentionPolicy,")) {
                     String[] parts = trimmed.split(DELIMITER, 3);
-                    if (parts.length >= 3)
-                        retentionPolicyConfig.applyKeyValue(parts[1], parts[2]);
+                    if (parts.length >= 3) {
+                        rejectControlChars(parts[1], "retention directive key");
+                        rejectControlChars(parts[2], "retention directive value");
+                        parsedRetention.applyKeyValue(parts[1], parts[2]);
+                    }
                     continue;
                 }
                 if (trimmed.startsWith("#WEBRELAY,")) {
+                    if (++webRelayDirectiveCount > MAX_WEBRELAY_DIRECTIVES) {
+                        throw new IllegalArgumentException(
+                                "CSV exceeds maximum permitted #WEBRELAY directives (" + MAX_WEBRELAY_DIRECTIVES + ")");
+                    }
                     String[] parts = trimmed.split(DELIMITER, 4);
                     if (parts.length >= 4) {
                         String uidKey = parts[1].trim();
+                        String propKey = parts[2].trim();
+                        String propVal = parts[3].trim();
+                        rejectControlChars(uidKey, "WebRelay lane identifier");
+                        rejectControlChars(propKey, "WebRelay property key");
+                        rejectControlChars(propVal, "WebRelay property value");
                         webRelayDirectivesByUid
                                 .computeIfAbsent(uidKey, k -> new LinkedHashMap<>())
-                                .put(parts[2].trim(), parts[3].trim());
+                                .put(propKey, propVal);
                     }
                     continue;
                 }
@@ -398,26 +437,42 @@ public class SpreadsheetParser {
                     continue;
                 }
 
+                if (lanes.size() >= MAX_LANES) {
+                    throw new IllegalArgumentException(
+                            "CSV exceeds maximum permitted lane count (" + MAX_LANES + ")");
+                }
                 Map<String, String> row = toMap(line);
-                retentionPolicyConfig.applyRow(row);
+                parsedRetention.applyRow(row);
                 LaneConfig laneConfig = deserializeLane(row);
+                if (!seenUniqueIds.add(laneConfig.uniqueID)) {
+                    throw new IllegalArgumentException("Duplicate lane UniqueID in CSV: " + laneConfig.uniqueID);
+                }
                 lanes.add(laneConfig);
             }
             if (headerLine == null)
                 validateHeader(null);
-        }
-        if (!webRelayDirectivesByUid.isEmpty()) {
-            for (LaneConfig lane : lanes) {
-                Map<String, String> props = webRelayDirectivesByUid.get(lane.uniqueID);
-                if (props == null && lane.name != null) {
-                    props = webRelayDirectivesByUid.get(lane.name);
-                }
-                if (props != null) {
-                    applyWebRelayDirectives(lane, props);
+
+            if (!webRelayDirectivesByUid.isEmpty()) {
+                for (LaneConfig lane : lanes) {
+                    Map<String, String> props = webRelayDirectivesByUid.get(lane.uniqueID);
+                    if (props == null && lane.name != null) {
+                        props = webRelayDirectivesByUid.get(lane.name);
+                    }
+                    if (props != null) {
+                        applyWebRelayDirectives(lane, props);
+                    }
                 }
             }
+
+            // Commit parsed retention policy only after the entire CSV validates cleanly
+            this.retentionPolicyConfig = parsedRetention;
+            succeeded = true;
+            return lanes;
+        } finally {
+            if (!succeeded) {
+                this.headers = previousHeaders;
+            }
         }
-        return lanes;
     }
 
     private static void applyWebRelayDirectives(LaneConfig lane, Map<String, String> props) {
@@ -429,6 +484,7 @@ public class SpreadsheetParser {
             String k = entry.getKey();
             String v = entry.getValue();
             if (v == null) continue;
+            rejectControlChars(v, "WebRelay " + k);
             switch (k) {
                 case "enabled" -> wr.enabled = Boolean.parseBoolean(v);
                 case "mode" -> {
@@ -436,24 +492,64 @@ public class SpreadsheetParser {
                         wr.mode = WebRelayOperatingMode.valueOf(v.toUpperCase(Locale.ROOT));
                     }
                 }
-                case "primaryHost" -> wr.primaryHost = v;
+                case "primaryHost" -> {
+                    if (!v.isEmpty()) {
+                        validateHostToken(v, "WebRelay primaryHost");
+                    }
+                    wr.primaryHost = v;
+                }
                 case "primaryPort" -> {
-                    if (!v.isEmpty()) wr.primaryPort = WebRelayConfig.normalizePort(Integer.parseInt(v));
+                    if (!v.isEmpty()) {
+                        int port = Integer.parseInt(v);
+                        if (port < 1 || port > 65535) {
+                            throw new IllegalArgumentException("WebRelay primaryPort must be between 1 and 65535: " + port);
+                        }
+                        wr.primaryPort = port;
+                    }
                 }
                 case "ancillaryEnabled" -> wr.ancillaryEnabled = Boolean.parseBoolean(v);
-                case "ancillaryHost" -> wr.ancillaryHost = v;
+                case "ancillaryHost" -> {
+                    if (!v.isEmpty()) {
+                        validateHostToken(v, "WebRelay ancillaryHost");
+                    }
+                    wr.ancillaryHost = v;
+                }
                 case "ancillaryPort" -> {
-                    if (!v.isEmpty()) wr.ancillaryPort = WebRelayConfig.normalizePort(Integer.parseInt(v));
+                    if (!v.isEmpty()) {
+                        int port = Integer.parseInt(v);
+                        if (port < 1 || port > 65535) {
+                            throw new IllegalArgumentException("WebRelay ancillaryPort must be between 1 and 65535: " + port);
+                        }
+                        wr.ancillaryPort = port;
+                    }
                 }
                 case "username" -> wr.username = v;
                 case "password" -> wr.password = v;
                 case "alarmPulseSeconds" -> {
-                    if (!v.isEmpty()) wr.alarmPulseSeconds = Integer.parseInt(v);
+                    if (!v.isEmpty()) {
+                        int pulse = Integer.parseInt(v);
+                        if (pulse < WebRelayConfig.MIN_ALARM_PULSE_SECONDS
+                                || pulse > WebRelayConfig.MAX_ALARM_PULSE_SECONDS) {
+                            throw new IllegalArgumentException("WebRelay alarmPulseSeconds must be between "
+                                    + WebRelayConfig.MIN_ALARM_PULSE_SECONDS + " and "
+                                    + WebRelayConfig.MAX_ALARM_PULSE_SECONDS + ": " + pulse);
+                        }
+                        wr.alarmPulseSeconds = pulse;
+                    }
                 }
                 case "suppressExtendedOccupancyGamma" -> wr.suppressExtendedOccupancyGamma = Boolean.parseBoolean(v);
                 case "soundOnNeutronAlarm" -> wr.soundOnNeutronAlarm = Boolean.parseBoolean(v);
                 case "pollIntervalSeconds" -> {
-                    if (!v.isEmpty()) wr.pollIntervalSeconds = Integer.parseInt(v);
+                    if (!v.isEmpty()) {
+                        int poll = Integer.parseInt(v);
+                        if (poll < WebRelayConfig.MIN_POLL_INTERVAL_SECONDS
+                                || poll > WebRelayConfig.MAX_POLL_INTERVAL_SECONDS) {
+                            throw new IllegalArgumentException("WebRelay pollIntervalSeconds must be between "
+                                    + WebRelayConfig.MIN_POLL_INTERVAL_SECONDS + " and "
+                                    + WebRelayConfig.MAX_POLL_INTERVAL_SECONDS + ": " + poll);
+                        }
+                        wr.pollIntervalSeconds = poll;
+                    }
                 }
                 default -> {
                     // Ignore unknown future keys
@@ -467,8 +563,18 @@ public class SpreadsheetParser {
         LaneConfig laneConfig = new LaneConfig();
         laneConfig.moduleClass = LaneSystem.class.getCanonicalName();
         laneConfig.id = UUID.randomUUID().toString();
-        laneConfig.name = row.get(SchemaV1.NAME);
-        laneConfig.uniqueID = row.get(SchemaV1.UID);
+        String name = row.get(SchemaV1.NAME);
+        String uniqueID = row.get(SchemaV1.UID);
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Lane Name must not be blank");
+        }
+        if (uniqueID == null || uniqueID.isBlank()) {
+            throw new IllegalArgumentException("Lane UniqueID must not be blank");
+        }
+        rejectControlChars(name, "Lane Name");
+        rejectControlChars(uniqueID, "Lane UniqueID");
+        laneConfig.name = name;
+        laneConfig.uniqueID = uniqueID;
         laneConfig.autoStart = Boolean.parseBoolean(row.get(SchemaV1.AUTO_START));
 
         String autoDelete = row.get(SchemaV1.AUTO_DELETE);
@@ -477,6 +583,7 @@ public class SpreadsheetParser {
 
         String operationalViews = row.get(SchemaV1.OPERATIONAL_VIEWS);
         if (operationalViews != null && !operationalViews.isBlank()) {
+            rejectControlChars(operationalViews, "OperationalViews");
             laneConfig.operationalViewKeys = Arrays.stream(operationalViews.split(";"))
                     .map(String::trim)
                     .filter(value -> !value.isBlank())
@@ -484,10 +591,25 @@ public class SpreadsheetParser {
                     .toList();
         }
 
-        if (!row.get(SchemaV1.LATITUDE).isBlank() && !row.get(SchemaV1.LONGITUDE).isBlank()) {
+        String latStr = row.get(SchemaV1.LATITUDE);
+        String lonStr = row.get(SchemaV1.LONGITUDE);
+        boolean hasLat = latStr != null && !latStr.isBlank();
+        boolean hasLon = lonStr != null && !lonStr.isBlank();
+        if (hasLat != hasLon) {
+            throw new IllegalArgumentException("Both Latitude and Longitude must be provided together");
+        }
+        if (hasLat) {
+            double lat = Double.parseDouble(latStr);
+            double lon = Double.parseDouble(lonStr);
+            if (!Double.isFinite(lat) || lat < -90.0 || lat > 90.0) {
+                throw new IllegalArgumentException("Latitude must be finite and within [-90, 90]: " + latStr);
+            }
+            if (!Double.isFinite(lon) || lon < -180.0 || lon > 180.0) {
+                throw new IllegalArgumentException("Longitude must be finite and within [-180, 180]: " + lonStr);
+            }
             PositionConfig.LLALocation location = new PositionConfig.LLALocation();
-            location.lat = Double.parseDouble(row.get(SchemaV1.LATITUDE));
-            location.lon = Double.parseDouble(row.get(SchemaV1.LONGITUDE));
+            location.lat = lat;
+            location.lon = lon;
             laneConfig.location = location;
         }
 
@@ -495,14 +617,18 @@ public class SpreadsheetParser {
 
         var rpmType = row.get(SchemaV1.RPM_TYPE);
         RPMConfig rpmConfig = null;
-        if (!rpmType.isBlank())
+        if (rpmType != null && !rpmType.isBlank())
             rpmConfig = deserializeRPM(row);
 
         int camIndex = 0;
         ArrayList<FFMpegConfig> ffMpegConfigs = new ArrayList<>();
         while (row.containsKey("CameraType" + camIndex)) {
+            if (camIndex >= MAX_CAMERAS_PER_LANE) {
+                throw new IllegalArgumentException(
+                        "Lane exceeds maximum permitted cameras (" + MAX_CAMERAS_PER_LANE + ")");
+            }
             String cameraType = row.get("CameraType" + camIndex);
-            if (cameraType.isBlank()) {
+            if (cameraType == null || cameraType.isBlank()) {
                 camIndex++;
                 continue;
             }
@@ -524,24 +650,40 @@ public class SpreadsheetParser {
         RPMConfig rpmConfig = null;
 
         var rpmType = row.get(SchemaV1.RPM_TYPE);
+        if (rpmType == null || rpmType.isBlank()) {
+            return null;
+        }
         if (rpmType.equalsIgnoreCase("Aspect")) {
             rpmConfig = new AspectRPMConfig();
-            rpmConfig.remoteHost = row.get(SchemaV1.RPM_HOST);
-            rpmConfig.remotePort = Integer.parseInt(row.get(SchemaV1.RPM_PORT));
-            ((AspectRPMConfig) rpmConfig).addressRange.from = Integer.parseInt(row.get(SchemaV1.ASPECT_ADDRESS_START));
-            ((AspectRPMConfig) rpmConfig).addressRange.to = Integer.parseInt(row.get(SchemaV1.ASPECT_ADDRESS_END));
+            rpmConfig.remoteHost = requireValidHost(row.get(SchemaV1.RPM_HOST), "RPM remoteHost");
+            rpmConfig.remotePort = parseValidPort(row.get(SchemaV1.RPM_PORT), "RPM remotePort");
+            int from = Integer.parseInt(row.get(SchemaV1.ASPECT_ADDRESS_START));
+            int to = Integer.parseInt(row.get(SchemaV1.ASPECT_ADDRESS_END));
+            if (from < 0 || from > to) {
+                throw new IllegalArgumentException(
+                        "Invalid Aspect addressRange (must satisfy 0 <= from <= to): from=" + from + ", to=" + to);
+            }
+            ((AspectRPMConfig) rpmConfig).addressRange.from = from;
+            ((AspectRPMConfig) rpmConfig).addressRange.to = to;
         } else if (rpmType.equalsIgnoreCase("Rapiscan")) {
-            rpmConfig  = new RapiscanRPMConfig();
-            rpmConfig.remoteHost = row.get(SchemaV1.RPM_HOST);
-            rpmConfig.remotePort = Integer.parseInt(row.get(SchemaV1.RPM_PORT));
+            rpmConfig = new RapiscanRPMConfig();
+            rpmConfig.remoteHost = requireValidHost(row.get(SchemaV1.RPM_HOST), "RPM remoteHost");
+            rpmConfig.remotePort = parseValidPort(row.get(SchemaV1.RPM_PORT), "RPM remotePort");
             var eml = ((RapiscanRPMConfig) rpmConfig).emlConfig = new RapiscanRPMConfig.EMLConfig();
             eml.emlEnabled = Boolean.parseBoolean(row.get(SchemaV1.EML_ENABLED));
             eml.isCollimated = row.get(SchemaV1.EML_COLLIMATED) != null && Boolean.parseBoolean(row.get(SchemaV1.EML_COLLIMATED));
-            eml.laneWidth = row.get(SchemaV1.LANE_WIDTH) == null ? 0.0f : Double.parseDouble(row.get(SchemaV1.LANE_WIDTH));
+            String laneWidthRaw = row.get(SchemaV1.LANE_WIDTH);
+            double laneWidth = (laneWidthRaw == null || laneWidthRaw.isBlank()) ? 0.0 : Double.parseDouble(laneWidthRaw);
+            if (!Double.isFinite(laneWidth) || laneWidth < 0.0) {
+                throw new IllegalArgumentException("Rapiscan laneWidth must be finite and non-negative: " + laneWidthRaw);
+            }
+            eml.laneWidth = laneWidth;
         } else if (rpmType.equalsIgnoreCase("RS350")) {
             rpmConfig = new RS350RPMConfig();
-            rpmConfig.remoteHost = row.get(SchemaV1.RPM_HOST);
-            rpmConfig.remotePort = Integer.parseInt(row.get(SchemaV1.RPM_PORT));
+            rpmConfig.remoteHost = requireValidHost(row.get(SchemaV1.RPM_HOST), "RPM remoteHost");
+            rpmConfig.remotePort = parseValidPort(row.get(SchemaV1.RPM_PORT), "RPM remotePort");
+        } else {
+            throw new IllegalArgumentException("Unsupported RPMConfigType: " + rpmType);
         }
 
         return rpmConfig;
@@ -557,11 +699,13 @@ public class SpreadsheetParser {
         if (cameraType.equalsIgnoreCase("Custom")) {
             ffMpegConfig = new CustomCameraConfig();
             ffMpegConfig.password = row.get(SchemaV1.CAMERA_PASSWORD + camIndex) == null ? "" : row.get(SchemaV1.CAMERA_PASSWORD + camIndex);
-            ffMpegConfig.username = row.get(SchemaV1.CAMERA_USERNAME + camIndex) == null ? "" :row.get(SchemaV1.CAMERA_USERNAME + camIndex);
-            ((CustomCameraConfig)ffMpegConfig).streamPath = row.get(SchemaV1.CAMERA_PATH + camIndex);
+            ffMpegConfig.username = row.get(SchemaV1.CAMERA_USERNAME + camIndex) == null ? "" : row.get(SchemaV1.CAMERA_USERNAME + camIndex);
+            String streamPath = row.get(SchemaV1.CAMERA_PATH + camIndex);
+            rejectControlChars(streamPath, "camera streamPath");
+            ((CustomCameraConfig) ffMpegConfig).streamPath = streamPath;
         } else if (cameraType.equalsIgnoreCase("Axis")) {
             ffMpegConfig = new AxisCameraConfig();
-            ffMpegConfig.username = row.get(SchemaV1.CAMERA_USERNAME + camIndex) == null ? "" :row.get(SchemaV1.CAMERA_USERNAME + camIndex);
+            ffMpegConfig.username = row.get(SchemaV1.CAMERA_USERNAME + camIndex) == null ? "" : row.get(SchemaV1.CAMERA_USERNAME + camIndex);
             ffMpegConfig.password = row.get(SchemaV1.CAMERA_PASSWORD + camIndex) == null ? "" : row.get(SchemaV1.CAMERA_PASSWORD + camIndex);
             var codec = row.get(SchemaV1.CODEC + camIndex);
             if (codec == null || (codec.equalsIgnoreCase("h264") || codec.equalsIgnoreCase("h.264")))
@@ -578,17 +722,56 @@ public class SpreadsheetParser {
             return null;
 
         String host = row.get(SchemaV1.CAMERA_HOST + camIndex);
-        if (host != null)
-            ffMpegConfig.remoteHost = host;
-        else
-            throw new IllegalArgumentException("Must specify camera host address");
+        ffMpegConfig.remoteHost = requireValidHost(host, "camera host address");
 
         String lowBitratePath = findCameraSubstreamPath(row, camIndex);
         if (lowBitratePath != null && !lowBitratePath.isBlank()) {
+            rejectControlChars(lowBitratePath, "camera lowBitrateStreamPath");
             ffMpegConfig.lowBitrateStreamPath = lowBitratePath.trim();
         }
 
         return ffMpegConfig;
+    }
+
+    private static void rejectControlChars(String value, String fieldName) {
+        if (value == null) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                throw new IllegalArgumentException("Control character rejected in " + fieldName);
+            }
+        }
+    }
+
+    private static String requireValidHost(String rawHost, String fieldName) {
+        if (rawHost == null || rawHost.isBlank()) {
+            throw new IllegalArgumentException("Must specify " + fieldName);
+        }
+        String trimmed = rawHost.trim();
+        validateHostToken(trimmed, fieldName);
+        return trimmed;
+    }
+
+    private static void validateHostToken(String host, String fieldName) {
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (c < 0x20 || c == 0x7F || Character.isWhitespace(c)) {
+                throw new IllegalArgumentException("Invalid whitespace or control character in " + fieldName);
+            }
+        }
+    }
+
+    private static int parseValidPort(String rawPort, String fieldName) {
+        if (rawPort == null || rawPort.isBlank()) {
+            throw new IllegalArgumentException("Must specify " + fieldName);
+        }
+        int port = Integer.parseInt(rawPort.trim());
+        if (port < 1 || port > 65535) {
+            throw new IllegalArgumentException(fieldName + " must be between 1 and 65535: " + port);
+        }
+        return port;
     }
 
     private static String findCameraSubstreamPath(Map<String, String> row, int camIndex) {

@@ -23,6 +23,7 @@ import com.hierynomus.mserref.NtStatus;
 import com.hierynomus.mssmb2.SMBApiException;
 import com.hierynomus.protocol.transport.TransportException;
 import com.hierynomus.smbj.common.SMBRuntimeException;
+import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.eml.EmlArchiveExtractor;
 import org.slf4j.Logger;
 
@@ -1098,10 +1099,10 @@ public final class CargoUffManager {
             throw new IllegalStateException("OSCAR BucketStore is unavailable");
         }
         UffCaseMetadata meta = getCaseMetadata(rawUffUuid, null);
-        String bucket = Constants.ADJUDICATION_BUCKET;
-        if (!store.bucketExists(bucket)) {
-            store.createBucket(bucket);
+        if (!WcoUffParser.isSafeUffId(meta.uffUuid())) {
+            throw new IllegalArgumentException("Unsafe UFF identifier rejected during adjudication staging");
         }
+        String bucket = Constants.ADJUDICATION_BUCKET;
 
         String refKey = "uff-link-" + meta.uffUuid() + ".uffref.json";
         Map<String, Object> refPayload = new LinkedHashMap<>();
@@ -1124,6 +1125,42 @@ public final class CargoUffManager {
         byte[] refBytes = GSON.toJson(refPayload).getBytes(StandardCharsets.UTF_8);
         Map<String, String> jsonMeta = Map.of("Content-Type", "application/json");
         UploadPolicy.validateUpload(refKey, jsonMeta);
+
+        byte[] pdfBytes = null;
+        String pdfKey = null;
+        Map<String, String> pdfMeta = Map.of("Content-Type", "application/pdf");
+
+        byte[] n42Bytes = null;
+        String n42FileName = "";
+        String n42ContentBase64 = "";
+        Map<String, String> xmlMeta = Map.of("Content-Type", "application/xml");
+
+        // Validate-before-persist: extract and strictly validate manifest PDF magic header and N42 XML
+        // BEFORE calling bucketStore.putObject(...) for any staged artifact.
+        try (UffSeekableSource src = openArchiveSource(meta.uffUuid(), null)) {
+            UffZipReader zip = UffZipReader.open(src);
+
+            if (!meta.manifestEntryPath().isEmpty()) {
+                pdfBytes = zip.readEntryBytesBounded(meta.manifestEntryPath(), MAX_EXTRACT_MANIFEST_BYTES);
+                validatePdfMagicHeader(pdfBytes, meta.manifestEntryPath());
+                pdfKey = "uff-manifest-" + meta.uffUuid() + ".pdf";
+                UploadPolicy.validateUpload(pdfKey, pdfMeta);
+            }
+
+            if (!meta.radiationFiles().isEmpty()) {
+                var rad = meta.radiationFiles().get(0);
+                n42Bytes = zip.readEntryBytesBounded(rad.entryPath(), MAX_EXTRACT_N42_BYTES);
+                RADHelper.validateN42Xml(n42Bytes);
+                n42FileName = "uff-spectrum-" + meta.uffUuid() + ".n42";
+                UploadPolicy.validateUpload(n42FileName, xmlMeta);
+                n42ContentBase64 = Base64.getEncoder().encodeToString(n42Bytes);
+            }
+        }
+
+        if (!store.bucketExists(bucket)) {
+            store.createBucket(bucket);
+        }
+
         store.putObject(bucket, refKey, new ByteArrayInputStream(refBytes), jsonMeta);
         String refUri = store.getRelativeResourceURI(bucket, refKey);
 
@@ -1131,33 +1168,16 @@ public final class CargoUffManager {
         allStagedUris.add(refUri);
 
         String manifestUri = "";
+        if (pdfBytes != null && pdfKey != null) {
+            store.putObject(bucket, pdfKey, new ByteArrayInputStream(pdfBytes), pdfMeta);
+            manifestUri = store.getRelativeResourceURI(bucket, pdfKey);
+            allStagedUris.add(manifestUri);
+        }
+
         String n42Uri = "";
-        String n42FileName = "";
-        String n42ContentBase64 = "";
-
-        try (UffSeekableSource src = openArchiveSource(meta.uffUuid(), null)) {
-            UffZipReader zip = UffZipReader.open(src);
-
-            if (!meta.manifestEntryPath().isEmpty()) {
-                byte[] pdfBytes = zip.readEntryBytesBounded(meta.manifestEntryPath(), MAX_EXTRACT_MANIFEST_BYTES);
-                String pdfKey = "uff-manifest-" + meta.uffUuid() + ".pdf";
-                Map<String, String> pdfMeta = Map.of("Content-Type", "application/pdf");
-                UploadPolicy.validateUpload(pdfKey, pdfMeta);
-                store.putObject(bucket, pdfKey, new ByteArrayInputStream(pdfBytes), pdfMeta);
-                manifestUri = store.getRelativeResourceURI(bucket, pdfKey);
-                allStagedUris.add(manifestUri);
-            }
-
-            if (!meta.radiationFiles().isEmpty()) {
-                var rad = meta.radiationFiles().get(0);
-                byte[] n42Bytes = zip.readEntryBytesBounded(rad.entryPath(), MAX_EXTRACT_N42_BYTES);
-                n42FileName = "uff-spectrum-" + meta.uffUuid() + ".n42";
-                n42ContentBase64 = Base64.getEncoder().encodeToString(n42Bytes);
-                Map<String, String> xmlMeta = Map.of("Content-Type", "application/xml");
-                UploadPolicy.validateUpload(n42FileName, xmlMeta);
-                store.putObject(bucket, n42FileName, new ByteArrayInputStream(n42Bytes), xmlMeta);
-                n42Uri = store.getRelativeResourceURI(bucket, n42FileName);
-            }
+        if (n42Bytes != null && !n42FileName.isEmpty()) {
+            store.putObject(bucket, n42FileName, new ByteArrayInputStream(n42Bytes), xmlMeta);
+            n42Uri = store.getRelativeResourceURI(bucket, n42FileName);
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -1172,6 +1192,19 @@ public final class CargoUffManager {
         out.put("stagedUris", allStagedUris);
         out.put("caseMetadata", meta);
         return out;
+    }
+
+    private static void validatePdfMagicHeader(byte[] pdfBytes, String entryPath) {
+        if (pdfBytes == null
+                || pdfBytes.length < 5
+                || pdfBytes[0] != '%'
+                || pdfBytes[1] != 'P'
+                || pdfBytes[2] != 'D'
+                || pdfBytes[3] != 'F'
+                || pdfBytes[4] != '-') {
+            throw new IllegalArgumentException(
+                    "Invalid UFF manifest PDF payload (missing %PDF- magic header): " + entryPath);
+        }
     }
 
     private UffCaseMetadata inspectBucketUff(String rawBucketKey) throws IOException {

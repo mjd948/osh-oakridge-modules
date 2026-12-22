@@ -11,6 +11,7 @@ import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.impl.system.SystemDatabaseTransactionHandler;
+import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.cambio.CambioConverter;
 import org.sensorhub.impl.utils.rad.model.OccupancyExtended;
 import org.sensorhub.impl.utils.rad.model.WebIdAnalysis;
@@ -32,20 +33,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class WebIdAnalyzer {
     private static final Logger logger = LoggerFactory.getLogger(WebIdAnalyzer.class);
+
+    public static final int MAX_SPECTROSCOPY_INPUT_BYTES = 32 * 1024 * 1024;
+    public static final int MAX_SPE_LINES = 131_072;
+    public static final int MAX_VENDOR_NUCLIDES = 128;
+    public static final int MAX_SPE_METADATA_FIELD_LENGTH = 256;
+    private static final int MAX_SPE_SECTION_LINES = 1_024;
 
     private static final String RADDATA_PREFIX = "RADDATA://";
     private static final Set<String> SPECTROSCOPIC_EXTENSIONS = Set.of(
             ".n42", ".spe", ".spc", ".chn", ".pcf", ".cnf", ".tka", ".mca", ".phd", ".lzs", ".mps", ".aram"
     );
-    private static final Pattern RAD_SAMPLER_TAG_PATTERN = Pattern.compile("<([A-Za-z0-9_]+)>([\\s\\S]*?)</\\1>");
-    private static final Pattern RAD_SAMPLER_ISOTOPE_BLOCK = Pattern.compile("<IsotopeData>([\\s\\S]*?)</IsotopeData>");
-    private static final Pattern RAD_SAMPLER_CAL_BLOCK = Pattern.compile("<EnergyCalibrationCoefficients>([\\s\\S]*?)</EnergyCalibrationCoefficients>");
-    private static final Pattern RAD_MEASUREMENT_BLOCK = Pattern.compile("<RadMeasurement\\b[\\s\\S]*?</RadMeasurement>");
 
     ISensorHub hub;
     WebIdClient webIdClient;
@@ -619,11 +620,26 @@ public class WebIdAnalyzer {
         if (rawBytes == null || rawBytes.length == 0) {
             return null;
         }
+        if (rawBytes.length > MAX_SPECTROSCOPY_INPUT_BYTES) {
+            throw new IllegalArgumentException("Spectroscopy payload exceeds maximum allowed size of "
+                    + MAX_SPECTROSCOPY_INPUT_BYTES + " bytes");
+        }
+        boolean xmlValidated = false;
+        if (CambioConverter.looksLikeXml(rawBytes)) {
+            RADHelper.validateSpectroscopicXml(rawBytes);
+            xmlValidated = true;
+        }
         String rawText = new String(rawBytes, StandardCharsets.UTF_8);
         if (isN42_2012Text(rawText)) {
+            if (!xmlValidated) {
+                RADHelper.validateSpectroscopicXml(rawBytes);
+            }
             return N42Output.sanitizeN42Xml(rawText);
         }
         if (rawText.contains("<RadSamplerData")) {
+            if (!xmlValidated) {
+                RADHelper.validateSpectroscopicXml(rawBytes);
+            }
             String converted = convertRadSamplerDataToN42(rawText);
             if (converted != null) {
                 return N42Output.sanitizeN42Xml(converted);
@@ -689,16 +705,51 @@ public class WebIdAnalyzer {
     );
 
     /**
+     * Validates an uploaded {@code .spe} payload prior to persistence: enforces size cap,
+     * XML-smuggling rejection, line-count cap ({@value #MAX_SPE_LINES}), and when IAEA ASCII
+     * {@code .spe} markers are present, validates channel count ({@code <= 65,536}) and numeric finiteness.
+     */
+    public static void validateIaeaSpeBytes(byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            throw new IllegalArgumentException("SPE payload is empty");
+        }
+        if (rawBytes.length > MAX_SPECTROSCOPY_INPUT_BYTES) {
+            throw new IllegalArgumentException("SPE payload exceeds maximum allowed size of "
+                    + MAX_SPECTROSCOPY_INPUT_BYTES + " bytes");
+        }
+        if (CambioConverter.looksLikeXml(rawBytes)) {
+            RADHelper.validateSpectroscopicXml(rawBytes);
+            return;
+        }
+        int lineCount = 1;
+        for (byte b : rawBytes) {
+            if (b == '\n' && ++lineCount > MAX_SPE_LINES) {
+                throw new IllegalArgumentException("SPE payload exceeds maximum allowed line count (" + MAX_SPE_LINES + ")");
+            }
+        }
+        String text = new String(rawBytes, StandardCharsets.UTF_8);
+        if (isIaeaSpeText(text)) {
+            convertIaeaSpeToN42(text, "upload.spe");
+        }
+    }
+
+    /**
      * Pure-Java converter for IAEA ASCII {@code .spe} spectra (Kromek GR1, FLIR identiFINDER R300,
      * Ortec/ Detective / SNIPER-GN gamma & neutron {@code .spe}, etc.) so Linux/Docker deployments
      * work seamlessly even when the platform-specific SpecUtils JNI library is absent.
      */
-    static String convertIaeaSpeToN42(String speText, String fileName) {
+    public static String convertIaeaSpeToN42(String speText, String fileName) {
         if (!isIaeaSpeText(speText)) {
             return null;
         }
+        if (speText.length() > MAX_SPECTROSCOPY_INPUT_BYTES) {
+            throw new IllegalArgumentException("IAEA .spe payload exceeds maximum allowed size");
+        }
         String normalizedText = speText.charAt(0) == '\uFEFF' ? speText.substring(1) : speText;
-        String[] lines = normalizedText.split("\\r?\\n");
+        String[] lines = normalizedText.split("\\r?\\n", MAX_SPE_LINES + 2);
+        if (lines.length > MAX_SPE_LINES) {
+            throw new IllegalArgumentException("IAEA .spe file exceeds maximum allowed line count (" + MAX_SPE_LINES + ")");
+        }
 
         String manufacturer = "RIID";
         String model = "Spectrometer";
@@ -747,9 +798,12 @@ public class WebIdAnalyzer {
                         detKind = "CsI";
                     }
                     for (String s : sec) {
-                        String st = s.trim();
+                        String st = sanitizeSpeField(s);
                         if (st.startsWith("SN#")) {
-                            serial = st.substring(3).trim();
+                            String candidate = sanitizeSpeField(st.substring(3));
+                            if (!candidate.isEmpty()) {
+                                serial = candidate;
+                            }
                         } else if ("$SPEC_ID:".equals(upperTag) && !st.isEmpty()) {
                             serial = st;
                         }
@@ -794,7 +848,11 @@ public class WebIdAnalyzer {
                     for (String s : sec) {
                         for (String tok : s.trim().split("\\s+")) {
                             try {
-                                nums.add(Double.parseDouble(tok));
+                                double val = Double.parseDouble(tok);
+                                if (!Double.isFinite(val)) {
+                                    throw new IllegalArgumentException("Non-finite energy calibration value in IAEA .spe data");
+                                }
+                                nums.add(val);
                             } catch (NumberFormatException ignored) {
                             }
                         }
@@ -807,7 +865,7 @@ public class WebIdAnalyzer {
                         double c0 = nums.get(0);
                         double c1 = nums.get(1);
                         double c2 = nums.size() >= 3 ? nums.get(2) : 0.0;
-                        if (Math.abs(c1) > 1e-9) {
+                        if (Double.isFinite(c0) && Double.isFinite(c1) && Double.isFinite(c2) && Math.abs(c1) > 1e-9) {
                             coeffValues = c0 + " " + c1 + " " + c2;
                         }
                     }
@@ -816,7 +874,11 @@ public class WebIdAnalyzer {
                     List<String> sec = readSpeSectionLines(lines, i + 1);
                     if (sec.size() >= 2) {
                         try {
-                            flirNeutronCounts = Double.parseDouble(sec.get(1).trim());
+                            double parsed = Double.parseDouble(sec.get(1).trim());
+                            if (!Double.isFinite(parsed) || parsed < 0.0) {
+                                throw new IllegalArgumentException("Invalid non-finite or negative FLIR neutron count");
+                            }
+                            flirNeutronCounts = parsed;
                         } catch (NumberFormatException ignored) {
                         }
                     }
@@ -827,8 +889,15 @@ public class WebIdAnalyzer {
                         try {
                             double samples = Double.parseDouble(sec.get(0).trim());
                             double sumDose = Double.parseDouble(sec.get(1).trim());
+                            if (!Double.isFinite(samples) || !Double.isFinite(sumDose) || samples < 0.0 || sumDose < 0.0) {
+                                throw new IllegalArgumentException("Invalid non-finite or negative FLIR dose rate");
+                            }
                             if (samples > 0.0) {
-                                flirMeanDoseUsvh = sumDose / samples;
+                                double mean = sumDose / samples;
+                                if (!Double.isFinite(mean) || mean < 0.0) {
+                                    throw new IllegalArgumentException("Invalid non-finite FLIR mean dose rate");
+                                }
+                                flirMeanDoseUsvh = mean;
                             }
                         } catch (NumberFormatException ignored) {
                         }
@@ -846,7 +915,16 @@ public class WebIdAnalyzer {
                             if (!dl.isEmpty()) {
                                 for (String tok : dl.split("\\s+")) {
                                     try {
-                                        channels.add(Double.parseDouble(tok));
+                                        double v = Double.parseDouble(tok);
+                                        if (!Double.isFinite(v) || v < 0.0) {
+                                            throw new IllegalArgumentException(
+                                                    "Invalid non-finite or negative channel count in IAEA .spe data: " + tok);
+                                        }
+                                        if (channels.size() >= N42Output.MAX_EXPANDED_CHANNELS) {
+                                            throw new IllegalArgumentException(
+                                                    "IAEA .spe channel count exceeds maximum of " + N42Output.MAX_EXPANDED_CHANNELS);
+                                        }
+                                        channels.add(v);
                                     } catch (NumberFormatException ignored) {
                                     }
                                 }
@@ -879,6 +957,11 @@ public class WebIdAnalyzer {
             detKind = "CZT";
         }
 
+        manufacturer = sanitizeSpeField(manufacturer);
+        model = sanitizeSpeField(model);
+        serial = sanitizeSpeField(serial);
+        detKind = sanitizeSpeField(detKind);
+
         if (coeffValues == null) {
             coeffValues = channels.size() >= 4000 ? "0.0 0.7324219 0.0" : "0.0 3.0 0.0";
         }
@@ -891,7 +974,10 @@ public class WebIdAnalyzer {
             }
             double v = channels.get(idx);
             channelSum += v;
-            if (v == Math.rint(v)) {
+            if (!Double.isFinite(channelSum)) {
+                throw new IllegalArgumentException("Channel count sum overflowed finite double range in IAEA .spe data");
+            }
+            if (v == Math.rint(v) && v <= Long.MAX_VALUE) {
                 chSb.append((long) v);
             } else {
                 chSb.append(v);
@@ -946,7 +1032,7 @@ public class WebIdAnalyzer {
         sb.append("      <LiveTimeDuration>").append(liveDurIso).append("</LiveTimeDuration>\n");
         sb.append("      <CountData>").append(String.format(Locale.US, "%.1f", neutronCounts)).append("</CountData>\n");
         sb.append("    </GrossCounts>\n");
-        if (!Double.isNaN(flirMeanDoseUsvh) && flirMeanDoseUsvh >= 0.0) {
+        if (Double.isFinite(flirMeanDoseUsvh) && flirMeanDoseUsvh >= 0.0) {
             sb.append("    <DoseRate id=\"DoseRate-1\" radDetectorInformationReference=\"GammaDet-1\">\n");
             sb.append("      <DoseRateValue>").append(String.format(Locale.US, "%.4f", flirMeanDoseUsvh)).append("</DoseRateValue>\n");
             sb.append("    </DoseRate>\n");
@@ -956,9 +1042,23 @@ public class WebIdAnalyzer {
         return sb.toString();
     }
 
+    private static String sanitizeSpeField(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), MAX_SPE_METADATA_FIELD_LENGTH));
+        for (int i = 0; i < raw.length() && sb.length() < MAX_SPE_METADATA_FIELD_LENGTH; i++) {
+            char c = raw.charAt(i);
+            if (c >= 0x20 && c != 0x7F) {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
+    }
+
     private static List<String> readSpeSectionLines(String[] lines, int startIdx) {
         List<String> out = new ArrayList<>();
-        for (int idx = startIdx; idx < lines.length; idx++) {
+        for (int idx = startIdx; idx < lines.length && out.size() < MAX_SPE_SECTION_LINES; idx++) {
             String trimmed = lines[idx].trim();
             if (trimmed.startsWith("$")) {
                 break;
@@ -973,7 +1073,7 @@ public class WebIdAnalyzer {
     private static double parsePositiveDouble(String raw, double fallback) {
         try {
             double v = Double.parseDouble(raw);
-            return v > 0.0 ? v : fallback;
+            return (Double.isFinite(v) && v > 0.0) ? v : fallback;
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -1013,10 +1113,11 @@ public class WebIdAnalyzer {
         if (speText == null || !speText.contains("$FLIR_ANALYSIS_RESULTS:")) {
             return nuclides;
         }
-        String[] lines = speText.split("\\r?\\n");
-        for (int i = 0; i < lines.length; i++) {
+        String[] lines = speText.split("\\r?\\n", MAX_SPE_LINES + 2);
+        int limit = Math.min(lines.length, MAX_SPE_LINES);
+        for (int i = 0; i < limit; i++) {
             if ("$FLIR_ANALYSIS_RESULTS:".equalsIgnoreCase(lines[i].trim())) {
-                if (i + 1 >= lines.length) {
+                if (i + 1 >= limit) {
                     break;
                 }
                 int count;
@@ -1025,15 +1126,19 @@ public class WebIdAnalyzer {
                 } catch (NumberFormatException e) {
                     break;
                 }
+                if (count <= 0) {
+                    break;
+                }
+                int cappedCount = Math.min(count, MAX_VENDOR_NUCLIDES);
                 int cursor = i + 2;
-                for (int n = 0; n < count && cursor < lines.length; n++) {
-                    String name = lines[cursor++].trim();
+                for (int n = 0; n < cappedCount && cursor < limit && nuclides.size() < MAX_VENDOR_NUCLIDES; n++) {
+                    String name = sanitizeSpeField(lines[cursor++]);
                     if (name.startsWith("$")) {
                         break;
                     }
-                    String cat = cursor < lines.length && !lines[cursor].trim().startsWith("$") ? lines[cursor++].trim() : "";
-                    String sev = cursor < lines.length && !lines[cursor].trim().startsWith("$") ? lines[cursor++].trim() : "";
-                    String conf = cursor < lines.length && !lines[cursor].trim().startsWith("$") ? lines[cursor++].trim() : "";
+                    String cat = cursor < limit && !lines[cursor].trim().startsWith("$") ? sanitizeSpeField(lines[cursor++]) : "";
+                    String sev = cursor < limit && !lines[cursor].trim().startsWith("$") ? sanitizeSpeField(lines[cursor++]) : "";
+                    String conf = cursor < limit && !lines[cursor].trim().startsWith("$") ? sanitizeSpeField(lines[cursor++]) : "";
                     if (!name.isEmpty() && !"none".equalsIgnoreCase(name)) {
                         String mergedCat = !cat.isEmpty() ? cat : sev;
                         nuclides.add(new VendorNuclide(name, mergedCat, conf));
@@ -1056,22 +1161,34 @@ public class WebIdAnalyzer {
         StringBuilder block = new StringBuilder();
         block.append("  <AnalysisResults id=\"VendorEmbeddedAnalysis\">\n");
         block.append("    <NuclideAnalysisResults>\n");
+        int emitted = 0;
         for (VendorNuclide vn : nuclides) {
+            if (emitted >= MAX_VENDOR_NUCLIDES) {
+                break;
+            }
             block.append("      <Nuclide>\n");
             block.append("        <NuclideIdentifiedIndicator>true</NuclideIdentifiedIndicator>\n");
             block.append("        <NuclideName>").append(escapeXml(vn.name())).append("</NuclideName>\n");
             if (vn.confidence() != null && !vn.confidence().isBlank()) {
+                String confTrim = vn.confidence().trim();
+                boolean emittedNumeric = false;
                 try {
-                    double numeric = Double.parseDouble(vn.confidence().trim());
-                    block.append("        <NuclideIDConfidenceValue>").append(numeric).append("</NuclideIDConfidenceValue>\n");
-                } catch (NumberFormatException e) {
-                    block.append("        <NuclideIDConfidenceDescription>").append(escapeXml(vn.confidence().trim())).append("</NuclideIDConfidenceDescription>\n");
+                    double numeric = Double.parseDouble(confTrim);
+                    if (Double.isFinite(numeric)) {
+                        block.append("        <NuclideIDConfidenceValue>").append(numeric).append("</NuclideIDConfidenceValue>\n");
+                        emittedNumeric = true;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+                if (!emittedNumeric) {
+                    block.append("        <NuclideIDConfidenceDescription>").append(escapeXml(confTrim)).append("</NuclideIDConfidenceDescription>\n");
                 }
             }
             if (vn.category() != null && !vn.category().isBlank()) {
                 block.append("        <NuclideCategoryDescription>").append(escapeXml(vn.category().trim())).append("</NuclideCategoryDescription>\n");
             }
             block.append("      </Nuclide>\n");
+            emitted++;
         }
         block.append("    </NuclideAnalysisResults>\n");
         block.append("  </AnalysisResults>\n");
@@ -1082,19 +1199,36 @@ public class WebIdAnalyzer {
      * Converts RadComm Syclone {@code <RadSamplerData>} XML into valid ANSI N42.42-2012 XML
      * preserving channel spectrum, quadratic energy calibration, neutron counts, duration, and isotope IDs.
      */
-    static String convertRadSamplerDataToN42(String xml) {
+    public static String convertRadSamplerDataToN42(String xml) {
         if (xml == null || !xml.contains("<RadSamplerData")) {
             return null;
         }
+        if (xml.length() > MAX_SPECTROSCOPY_INPUT_BYTES) {
+            throw new IllegalArgumentException("RadSamplerData XML exceeds maximum allowed size");
+        }
+        RADHelper.validateSpectroscopicXml(xml.getBytes(StandardCharsets.UTF_8));
+
         String channelData = extractSimpleXmlTag(xml, "ChannelDataString");
         if (channelData == null || channelData.isBlank()) {
             return null;
         }
-        String[] tokens = channelData.trim().split("\\s+");
+        String trimmedChannelData = channelData.trim();
+        String[] tokens = trimmedChannelData.split("\\s+");
+        if (tokens.length > N42Output.MAX_EXPANDED_CHANNELS) {
+            throw new IllegalArgumentException("RadSamplerData channel count (" + tokens.length
+                    + ") exceeds maximum of " + N42Output.MAX_EXPANDED_CHANNELS);
+        }
         double gammaSum = 0.0;
         for (String tok : tokens) {
             try {
-                gammaSum += Double.parseDouble(tok);
+                double v = Double.parseDouble(tok);
+                if (!Double.isFinite(v) || v < 0.0) {
+                    throw new IllegalArgumentException("Invalid non-finite or negative channel count in RadSamplerData: " + tok);
+                }
+                gammaSum += v;
+                if (!Double.isFinite(gammaSum)) {
+                    throw new IllegalArgumentException("Channel count sum overflowed finite range in RadSamplerData");
+                }
             } catch (NumberFormatException ignored) {
             }
         }
@@ -1102,68 +1236,88 @@ public class WebIdAnalyzer {
         String rawDateTime = extractSimpleXmlTag(xml, "DateTime");
         String startIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now());
         if (rawDateTime != null && !rawDateTime.isBlank()) {
-            String dt = rawDateTime.trim();
-            startIso = (dt.endsWith("Z") || dt.matches(".*[+-]\\d\\d:\\d\\d$")) ? dt : (dt + "Z");
+            String dt = sanitizeSpeField(rawDateTime);
+            if (!dt.isEmpty()) {
+                startIso = (dt.endsWith("Z") || hasIsoOffsetSuffix(dt)) ? dt : (dt + "Z");
+            }
         }
 
         double acqSec = 60.0;
         String rawAcq = extractSimpleXmlTag(xml, "AcquisitionTime");
         if (rawAcq != null && !rawAcq.isBlank()) {
-            try {
-                double parsed = Double.parseDouble(rawAcq.trim());
-                if (parsed > 0.0) {
-                    acqSec = parsed;
-                }
-            } catch (NumberFormatException ignored) {
-            }
+            acqSec = parsePositiveDouble(rawAcq.trim(), acqSec);
         }
 
         double neutrons = 0.0;
         String rawNeutrons = extractSimpleXmlTag(xml, "Neutrons");
         if (rawNeutrons != null && !rawNeutrons.isBlank()) {
             try {
-                neutrons = Double.parseDouble(rawNeutrons.trim());
+                double parsed = Double.parseDouble(rawNeutrons.trim());
+                if (!Double.isFinite(parsed) || parsed < 0.0) {
+                    throw new IllegalArgumentException("Invalid non-finite or negative neutron count in RadSamplerData");
+                }
+                neutrons = parsed;
             } catch (NumberFormatException ignored) {
             }
         }
 
-        String serial = extractSimpleXmlTag(xml, "SerialNumber");
-        if (serial == null || serial.isBlank()) {
+        String serial = sanitizeSpeField(extractSimpleXmlTag(xml, "SerialNumber"));
+        if (serial.isEmpty()) {
             serial = "Syclone";
         }
 
         // Syclone EnergyCalibrationCoefficients: E(ch) = C + B*ch + A*ch^2 -> N42 CoefficientValues: C B A
         String coeffValues = "0.0 3.0 0.0";
-        Matcher calMatcher = RAD_SAMPLER_CAL_BLOCK.matcher(xml);
-        if (calMatcher.find()) {
-            String calBlock = calMatcher.group(1);
+        String calBlock = extractSimpleXmlTag(xml, "EnergyCalibrationCoefficients");
+        if (calBlock != null) {
             String aStr = extractSimpleXmlTag(calBlock, "A");
             String bStr = extractSimpleXmlTag(calBlock, "B");
             String cStr = extractSimpleXmlTag(calBlock, "C");
             if (bStr != null && cStr != null) {
-                coeffValues = cStr.trim() + " " + bStr.trim() + " " + (aStr != null ? aStr.trim() : "0.0");
+                try {
+                    double bVal = Double.parseDouble(bStr.trim());
+                    double cVal = Double.parseDouble(cStr.trim());
+                    double aVal = (aStr != null && !aStr.isBlank()) ? Double.parseDouble(aStr.trim()) : 0.0;
+                    if (!Double.isFinite(aVal) || !Double.isFinite(bVal) || !Double.isFinite(cVal)) {
+                        throw new IllegalArgumentException("Non-finite calibration coefficients in RadSamplerData");
+                    }
+                    coeffValues = cVal + " " + bVal + " " + aVal;
+                } catch (NumberFormatException ignored) {
+                }
             }
         }
 
         List<VendorNuclide> nuclides = new ArrayList<>();
-        Matcher isoMatcher = RAD_SAMPLER_ISOTOPE_BLOCK.matcher(xml);
-        while (isoMatcher.find()) {
-            String block = isoMatcher.group(1);
-            String isoName = extractSimpleXmlTag(block, "IsotopeName");
-            String snr = extractSimpleXmlTag(block, "SNR");
-            String type = extractSimpleXmlTag(block, "TYPE");
-            if (isoName != null && !isoName.isBlank()) {
-                nuclides.add(new VendorNuclide(isoName.trim(), type != null ? type.trim() : "", snr != null ? snr.trim() : ""));
+        String openIsoTag = "<IsotopeData>";
+        String closeIsoTag = "</IsotopeData>";
+        int isoPos = 0;
+        while (nuclides.size() < MAX_VENDOR_NUCLIDES) {
+            int start = xml.indexOf(openIsoTag, isoPos);
+            if (start < 0) {
+                break;
             }
+            int bodyStart = start + openIsoTag.length();
+            int end = xml.indexOf(closeIsoTag, bodyStart);
+            if (end < 0) {
+                break;
+            }
+            String block = xml.substring(bodyStart, end);
+            String isoName = sanitizeSpeField(extractSimpleXmlTag(block, "IsotopeName"));
+            String snr = sanitizeSpeField(extractSimpleXmlTag(block, "SNR"));
+            String type = sanitizeSpeField(extractSimpleXmlTag(block, "TYPE"));
+            if (!isoName.isEmpty()) {
+                nuclides.add(new VendorNuclide(isoName, type, snr));
+            }
+            isoPos = end + closeIsoTag.length();
         }
 
         String durationIso = String.format(Locale.US, "PT%.3fS", acqSec);
-        StringBuilder sb = new StringBuilder(channelData.length() + 2048);
+        StringBuilder sb = new StringBuilder(trimmedChannelData.length() + 2048);
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<RadInstrumentData xmlns=\"http://physics.nist.gov/N42/2011/N42\">\n");
         sb.append("  <RadInstrumentInformation id=\"RadInst-1\">\n");
         sb.append("    <RadInstrumentManufacturerName>RadComm</RadInstrumentManufacturerName>\n");
-        sb.append("    <RadInstrumentIdentifier>").append(escapeXml(serial.trim())).append("</RadInstrumentIdentifier>\n");
+        sb.append("    <RadInstrumentIdentifier>").append(escapeXml(serial)).append("</RadInstrumentIdentifier>\n");
         sb.append("    <RadInstrumentModelName>Syclone</RadInstrumentModelName>\n");
         sb.append("    <RadInstrumentClassCode>Radionuclide Identifier</RadInstrumentClassCode>\n");
         sb.append("    <RadInstrumentVersion>\n");
@@ -1188,7 +1342,7 @@ public class WebIdAnalyzer {
         sb.append("    <RealTimeDuration>").append(durationIso).append("</RealTimeDuration>\n");
         sb.append("    <Spectrum id=\"Spec-1\" radDetectorInformationReference=\"GammaDet-1\" energyCalibrationReference=\"EnergyCal-1\">\n");
         sb.append("      <LiveTimeDuration>").append(durationIso).append("</LiveTimeDuration>\n");
-        sb.append("      <ChannelData>").append(escapeXml(channelData.trim())).append("</ChannelData>\n");
+        sb.append("      <ChannelData>").append(escapeXml(trimmedChannelData)).append("</ChannelData>\n");
         sb.append("    </Spectrum>\n");
         sb.append("    <GrossCounts id=\"GrossGamma-1\" radDetectorInformationReference=\"GammaDet-1\">\n");
         sb.append("      <LiveTimeDuration>").append(durationIso).append("</LiveTimeDuration>\n");
@@ -1209,45 +1363,225 @@ public class WebIdAnalyzer {
     }
 
     private static String extractSimpleXmlTag(String xml, String tagName) {
-        Matcher m = Pattern.compile("<" + Pattern.quote(tagName) + ">([\\s\\S]*?)</" + Pattern.quote(tagName) + ">").matcher(xml);
-        return m.find() ? m.group(1) : null;
+        if (xml == null || tagName == null || tagName.isEmpty()) {
+            return null;
+        }
+        String open = "<" + tagName + ">";
+        int start = xml.indexOf(open);
+        if (start < 0) {
+            return null;
+        }
+        int bodyStart = start + open.length();
+        String close = "</" + tagName + ">";
+        int end = xml.indexOf(close, bodyStart);
+        return end >= 0 ? xml.substring(bodyStart, end) : null;
+    }
+
+    private static boolean hasIsoOffsetSuffix(String s) {
+        int len = s.length();
+        if (len < 6) {
+            return false;
+        }
+        char sign = s.charAt(len - 6);
+        return (sign == '+' || sign == '-')
+                && Character.isDigit(s.charAt(len - 5))
+                && Character.isDigit(s.charAt(len - 4))
+                && s.charAt(len - 3) == ':'
+                && Character.isDigit(s.charAt(len - 2))
+                && Character.isDigit(s.charAt(len - 1));
+    }
+
+    private static boolean isXmlNameChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.' || c == ':';
     }
 
     private static int countRadMeasurements(String n42Xml) {
-        if (n42Xml == null) {
+        if (n42Xml == null || n42Xml.isEmpty()) {
             return 0;
         }
+        String openPrefix = "<RadMeasurement";
+        String closeTag = "</RadMeasurement>";
+        int len = n42Xml.length();
+        int pos = 0;
+        int nextGt = -1;
         int count = 0;
-        Matcher m = RAD_MEASUREMENT_BLOCK.matcher(n42Xml);
-        while (m.find()) {
+        while (pos < len) {
+            int start = n42Xml.indexOf(openPrefix, pos);
+            if (start < 0) {
+                break;
+            }
+            int afterName = start + openPrefix.length();
+            if (afterName < len && isXmlNameChar(n42Xml.charAt(afterName))) {
+                pos = afterName;
+                continue;
+            }
+            if (nextGt < afterName) {
+                nextGt = n42Xml.indexOf('>', afterName);
+                if (nextGt < 0) {
+                    break;
+                }
+            }
+            int nextLt = n42Xml.indexOf('<', afterName);
+            if (nextLt >= 0 && nextLt < nextGt) {
+                pos = nextLt;
+                continue;
+            }
+            if (n42Xml.charAt(nextGt - 1) == '/') {
+                pos = nextGt + 1;
+                continue;
+            }
+            int closeIdx = n42Xml.indexOf(closeTag, nextGt + 1);
+            if (closeIdx < 0) {
+                break;
+            }
             count++;
+            pos = closeIdx + closeTag.length();
         }
         return count;
+    }
+
+    private static String filterForegroundAndBackgroundMeasurements(String n42Xml) {
+        String openPrefix = "<RadMeasurement";
+        String closeTag = "</RadMeasurement>";
+        int len = n42Xml.length();
+        StringBuilder out = new StringBuilder(len);
+        int pos = 0;
+        int nextGt = -1;
+        while (pos < len) {
+            int start = n42Xml.indexOf(openPrefix, pos);
+            if (start < 0) {
+                out.append(n42Xml, pos, len);
+                break;
+            }
+            int afterName = start + openPrefix.length();
+            if (afterName < len && isXmlNameChar(n42Xml.charAt(afterName))) {
+                out.append(n42Xml, pos, afterName);
+                pos = afterName;
+                continue;
+            }
+            if (nextGt < afterName) {
+                nextGt = n42Xml.indexOf('>', afterName);
+                if (nextGt < 0) {
+                    out.append(n42Xml, pos, len);
+                    break;
+                }
+            }
+            int nextLt = n42Xml.indexOf('<', afterName);
+            if (nextLt >= 0 && nextLt < nextGt) {
+                out.append(n42Xml, pos, nextLt);
+                pos = nextLt;
+                continue;
+            }
+            if (n42Xml.charAt(nextGt - 1) == '/') {
+                out.append(n42Xml, pos, nextGt + 1);
+                pos = nextGt + 1;
+                continue;
+            }
+            int closeIdx = n42Xml.indexOf(closeTag, nextGt + 1);
+            if (closeIdx < 0) {
+                out.append(n42Xml, pos, len);
+                break;
+            }
+            int blockEnd = closeIdx + closeTag.length();
+            out.append(n42Xml, pos, start);
+            String block = n42Xml.substring(start, blockEnd);
+            if (block.contains("<MeasurementClassCode>Foreground</MeasurementClassCode>")
+                    || block.contains("<MeasurementClassCode>Background</MeasurementClassCode>")) {
+                out.append(block);
+            }
+            pos = blockEnd;
+        }
+        return out.toString();
+    }
+
+    private static String stripXmlElementBlocks(String xml, String tagName) {
+        String openPrefix = "<" + tagName;
+        String closeTag = "</" + tagName + ">";
+        int len = xml.length();
+        StringBuilder out = new StringBuilder(len);
+        int pos = 0;
+        int nextGt = -1;
+        while (pos < len) {
+            int start = xml.indexOf(openPrefix, pos);
+            if (start < 0) {
+                out.append(xml, pos, len);
+                break;
+            }
+            int afterName = start + openPrefix.length();
+            if (afterName < len && isXmlNameChar(xml.charAt(afterName))) {
+                out.append(xml, pos, afterName);
+                pos = afterName;
+                continue;
+            }
+            if (nextGt < afterName) {
+                nextGt = xml.indexOf('>', afterName);
+                if (nextGt < 0) {
+                    out.append(xml, pos, len);
+                    break;
+                }
+            }
+            int nextLt = xml.indexOf('<', afterName);
+            if (nextLt >= 0 && nextLt < nextGt) {
+                out.append(xml, pos, nextLt);
+                pos = nextLt;
+                continue;
+            }
+            if (xml.charAt(nextGt - 1) == '/') {
+                out.append(xml, pos, start);
+                pos = nextGt + 1;
+                continue;
+            }
+            int closeIdx = xml.indexOf(closeTag, nextGt + 1);
+            if (closeIdx < 0) {
+                out.append(xml, pos, len);
+                break;
+            }
+            out.append(xml, pos, start);
+            pos = closeIdx + closeTag.length();
+        }
+        return out.toString();
+    }
+
+    private static String stripXmlAttribute(String xml, String attrName) {
+        String needle = attrName + "=\"";
+        int len = xml.length();
+        StringBuilder out = new StringBuilder(len);
+        int pos = 0;
+        while (pos < len) {
+            int idx = xml.indexOf(needle, pos);
+            if (idx < 0) {
+                out.append(xml, pos, len);
+                break;
+            }
+            int wsStart = idx;
+            while (wsStart > pos && Character.isWhitespace(xml.charAt(wsStart - 1))) {
+                wsStart--;
+            }
+            if (wsStart == idx) {
+                out.append(xml, pos, idx + needle.length());
+                pos = idx + needle.length();
+                continue;
+            }
+            int endQuote = xml.indexOf('"', idx + needle.length());
+            if (endQuote < 0) {
+                out.append(xml, pos, len);
+                break;
+            }
+            out.append(xml, pos, wsStart);
+            pos = endQuote + 1;
+        }
+        return out.toString();
     }
 
     public static String trimMultiSampleN42(String n42Xml) {
         if (n42Xml == null || n42Xml.isBlank()) {
             return n42Xml;
         }
-        Matcher m = RAD_MEASUREMENT_BLOCK.matcher(n42Xml);
-        StringBuilder sb = new StringBuilder(n42Xml.length());
-        while (m.find()) {
-            String block = m.group(0);
-            if (block.contains("<MeasurementClassCode>Foreground</MeasurementClassCode>")
-                    || block.contains("<MeasurementClassCode>Background</MeasurementClassCode>")) {
-                m.appendReplacement(sb, Matcher.quoteReplacement(block));
-            } else {
-                m.appendReplacement(sb, "");
-            }
-        }
-        m.appendTail(sb);
-        String cleaned = sb.toString();
-        cleaned = cleaned.replaceAll("(?s)<RadMeasurementGroup\\b[^>]*/>", "");
-        cleaned = cleaned.replaceAll("(?s)<RadMeasurementGroup\\b.*?</RadMeasurementGroup>", "");
-        cleaned = cleaned.replaceAll("\\s+radMeasurementGroupReferences=\"[^\"]*\"", "");
-        cleaned = cleaned.replaceAll("\\s+derivedDataReferences=\"[^\"]*\"", "");
-        cleaned = cleaned.replaceAll("(?s)<DerivedData\\b[^>]*/>", "");
-        cleaned = cleaned.replaceAll("(?s)<DerivedData\\b.*?</DerivedData>", "");
+        String cleaned = filterForegroundAndBackgroundMeasurements(n42Xml);
+        cleaned = stripXmlElementBlocks(cleaned, "RadMeasurementGroup");
+        cleaned = stripXmlAttribute(cleaned, "radMeasurementGroupReferences");
+        cleaned = stripXmlAttribute(cleaned, "derivedDataReferences");
+        cleaned = stripXmlElementBlocks(cleaned, "DerivedData");
         return cleaned;
     }
 

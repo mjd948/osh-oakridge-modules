@@ -4,30 +4,18 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.admin;
 
-import com.botts.impl.process.d5.occupancy.D5OccupancyProcessConfig;
 import com.botts.impl.process.rs350.occupancy.Rs350OccupancyProcessConfig;
 import com.botts.impl.sensor.aspect.AspectConfig;
-import com.botts.impl.sensor.ds100.DS100Config;
-import com.botts.impl.sensor.kromek.d3s.D3sConfig;
-import com.botts.impl.sensor.kromek.d5.D5Config;
-import com.botts.impl.sensor.proximity.ProximityConfig;
 import com.botts.impl.sensor.rapiscan.RapiscanConfig;
 import com.botts.impl.sensor.rs350.RS350Config;
-import com.botts.impl.sensor.wadwaz1.WADWAZ1Config;
-import com.botts.impl.sensor.wapirz1.WAPIRZ1Config;
-import com.botts.impl.sensor.zse18.ZSE18Config;
-import com.botts.impl.sensor.zw100.ZW100Config;
 import com.botts.impl.service.bucket.BucketServiceConfig;
 import com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
-import com.botts.sensorhub.impl.zwave.comms.ZwaveCommServiceConfig;
-import org.sensorhub.impl.sensor.tstar.TSTARConfig;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
 import com.botts.impl.system.lane.config.AxisCameraConfig;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
 import com.botts.impl.sensor.phone.PhonePushConfig;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.PhoneRPMConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.RS350RPMConfig;
@@ -99,20 +87,9 @@ public class AdminSchemaContractTest {
             RapiscanConfig.class,
             AspectConfig.class,
             RS350Config.class,
-            D5Config.class,
             PhonePushConfig.class,
-            D3sConfig.class,
             FFMPEGConfig.class,
-            ProximityConfig.class,
-            TSTARConfig.class,
-            DS100Config.class,
-            WADWAZ1Config.class,
-            WAPIRZ1Config.class,
-            ZSE18Config.class,
-            ZW100Config.class,
             Rs350OccupancyProcessConfig.class,
-            D5OccupancyProcessConfig.class,
-            ZwaveCommServiceConfig.class,
             BucketServiceConfig.class,
             DailyFileJournalServiceConfig.class,
             BasicSecurityRealmConfig.class,
@@ -123,7 +100,6 @@ public class AdminSchemaContractTest {
             RapiscanRPMConfig.class,
             AspectRPMConfig.class,
             RS350RPMConfig.class,
-            D5RPMConfig.class,
             PhoneRPMConfig.class,
             SonyCameraConfig.class,
             AxisCameraConfig.class,

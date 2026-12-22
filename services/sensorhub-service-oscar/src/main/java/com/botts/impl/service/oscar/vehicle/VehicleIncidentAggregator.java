@@ -17,7 +17,6 @@ package com.botts.impl.service.oscar.vehicle;
 
 import com.botts.impl.service.oscar.AdjudicationCodeConfig;
 import com.botts.impl.service.oscar.OSCARServiceModule;
-import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator.AdjudicationDetailRecord;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator.DispositionCodeSpec;
@@ -30,10 +29,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonWriter;
-import net.opengis.swe.v20.DataArray;
 import net.opengis.swe.v20.DataBlock;
 import net.opengis.swe.v20.DataComponent;
-import net.opengis.swe.v20.SimpleComponent;
 import org.sensorhub.api.command.ICommandData;
 import org.sensorhub.api.command.ICommandStatus;
 import org.sensorhub.api.common.BigId;
@@ -41,20 +38,16 @@ import org.sensorhub.api.common.IdEncoder;
 import org.sensorhub.api.data.IDataStreamInfo;
 import org.sensorhub.api.data.IObsData;
 import org.sensorhub.api.database.IDatabaseRegistry;
-import org.sensorhub.api.database.IFederatedDatabase;
 import org.sensorhub.api.database.IObsSystemDatabase;
 import org.sensorhub.api.datastore.command.CommandFilter;
 import org.sensorhub.api.datastore.command.CommandStatusFilter;
 import org.sensorhub.api.datastore.command.CommandStreamFilter;
-import org.sensorhub.api.datastore.command.ICommandStatusStore;
 import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.datastore.obs.IObsStore;
 import org.sensorhub.api.datastore.obs.ObsFilter;
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.system.ISystemDriver;
-import org.sensorhub.impl.database.registry.FederatedDatabase;
-import org.sensorhub.impl.datastore.mem.InMemoryCommandStatusStore;
 import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.model.Adjudication;
 import org.sensorhub.impl.utils.rad.model.IsotopeAnalysis;
@@ -64,34 +57,23 @@ import org.sensorhub.impl.utils.rad.model.VehicleOcrResult;
 import org.sensorhub.impl.utils.rad.model.WebIdAnalysis;
 
 import java.io.IOException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import java.util.Spliterator;
-import java.util.Spliterators;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 
 /**
  * Node-wide vehicle-pass correlation and aggregation engine shared by
@@ -104,6 +86,11 @@ import java.util.stream.StreamSupport;
  * correlated {@link Occupancy} / {@link OccupancyExtended} and {@link WebIdAnalysis}
  * observations, and merges optional federated remote-node pass bundles without introducing
  * any auxiliary PostgreSQL tables.</p>
+ *
+ * <p>Hot-window stream caching, cold CQL2 / reflective pushdown scans, radiation profile
+ * extraction, and JSON/federated serialization are delegated to package-private collaborators
+ * ({@link VehicleStreamCacheManager}, {@link VehicleColdCqlMergeHelper},
+ * {@link VehicleRadiationProfileExtractor}, and {@link VehicleIncidentJsonCodec}).</p>
  */
 public final class VehicleIncidentAggregator {
 
@@ -125,16 +112,10 @@ public final class VehicleIncidentAggregator {
     private static final String WEBID_OUTPUT_NAME = "webIdAnalysis";
     private static final String DEF_WEBID_ANALYSIS = RADHelper.getRadUri("WebIDAnalysis");
     private static final int PROFILE_LOAD_PARALLELISM = 2;
-    private static final java.util.concurrent.atomic.AtomicInteger PROFILE_WORKER_SEQ =
-            new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.ExecutorService PROFILE_LOAD_EXECUTOR =
-            java.util.concurrent.Executors.newFixedThreadPool(PROFILE_LOAD_PARALLELISM, runnable -> {
-                Thread t = new Thread(
-                        runnable,
-                        "oscar-vehicle-profile-" + PROFILE_WORKER_SEQ.incrementAndGet());
-                t.setDaemon(true);
-                return t;
-            });
+
+    static int getProfileLoadParallelism() {
+        return PROFILE_LOAD_PARALLELISM;
+    }
 
     private VehicleIncidentAggregator() {}
 
@@ -464,11 +445,12 @@ public final class VehicleIncidentAggregator {
                 throw new IllegalArgumentException("Vehicle incident JSON specification must be an object");
             }
             JsonObject obj = rootEl.getAsJsonObject();
-            String rawVehicleId = getJsonString(obj, "vehicleId");
+            String rawVehicleId = VehicleIncidentJsonCodec.getJsonString(obj, "vehicleId");
             String normVehicleId = normalizeVehicleId(rawVehicleId);
             MatchMode defaultMode = normVehicleId.isEmpty() ? MatchMode.IS_NOT_EMPTY : MatchMode.EQUALS;
-            MatchMode matchMode = MatchMode.parse(getJsonString(obj, "matchMode"), defaultMode);
-            String laneUIDs = extractLaneUidSpec(obj);
+            MatchMode matchMode = MatchMode.parse(
+                    VehicleIncidentJsonCodec.getJsonString(obj, "matchMode"), defaultMode);
+            String laneUIDs = VehicleIncidentJsonCodec.extractLaneUidSpec(obj);
             boolean includeProfiles = !obj.has("includeProfiles")
                     || obj.get("includeProfiles").isJsonNull()
                     || obj.get("includeProfiles").getAsBoolean();
@@ -668,7 +650,7 @@ public final class VehicleIncidentAggregator {
         );
     }
 
-    private record LaneStreamMetadata(
+    record LaneStreamMetadata(
             String laneUid,
             String laneName,
             BigId occStreamBigId,
@@ -819,7 +801,7 @@ public final class VehicleIncidentAggregator {
             // (< 50 ms) before running any pre-hot multi-year PostgreSQL or cold Parquet DuckDB scan.
             Instant sharedNowWall = Instant.now();
             Map<String, Instant> matchedRecencyByObsId = new HashMap<>();
-            AdjudicationHotContext adjHotCtx = scanAdjudicationsHotCache(
+            AdjudicationHotContext adjHotCtx = VehicleStreamCacheManager.scanAdjudicationsHotCache(
                     db,
                     candidateLanes,
                     laneTopology,
@@ -834,7 +816,7 @@ public final class VehicleIncidentAggregator {
                     matchedRecencyByObsId
             );
 
-            OcrHotContext ocrHotCtx = scanVehicleOcrHotCache(
+            OcrHotContext ocrHotCtx = VehicleStreamCacheManager.scanVehicleOcrHotCache(
                     db,
                     obsStore,
                     explicitLanes,
@@ -853,7 +835,7 @@ public final class VehicleIncidentAggregator {
             // 2b. Coordinate pre-hot / fallback scans across adjudications and vehicleOcr using
             // combined hot-window coverage (short-circuiting both stores when > cappedLimit hot
             // matches exist, probing with limit=1 on exact ties, and chunking active prefixes).
-            executePreHotOrFallbackScans(
+            VehicleColdCqlMergeHelper.executePreHotOrFallbackScans(
                     db,
                     module.getParentHub().getDatabaseRegistry(),
                     obsStore,
@@ -1000,7 +982,7 @@ public final class VehicleIncidentAggregator {
         // Enrich missing OCR records strictly across the lanes + narrow occupancy time span of
         // adjudicated passes that lacked an OCR hit during step 3.
         if (!profileOnlyFastPath) {
-            enrichMissingOcrForMatchedOccupancies(
+            VehicleStreamCacheManager.enrichMissingOcrForMatchedOccupancies(
                     db,
                     obsStore,
                     explicitLanes,
@@ -1092,9 +1074,6 @@ public final class VehicleIncidentAggregator {
                     fallbackLaneByObsId
             );
         }
-
-        Map<String, Map<String, DetectorStreamSpec>> detectorStreamsByLane =
-                new java.util.concurrent.ConcurrentHashMap<>();
 
         // 6. Assemble VehiclePassRecord for every matched occupancy (or fallback adjudication/OCR record)
         List<VehiclePassRecord> results = new ArrayList<>(targetObsIds.size());
@@ -1330,58 +1309,7 @@ public final class VehicleIncidentAggregator {
         }
 
         if (spec.includeProfiles() && !results.isEmpty()) {
-            results.sort(Comparator.comparing(VehiclePassRecord::sortInstant)
-                    .thenComparing(p -> nonNull(p.laneUid()))
-                    .thenComparingInt(VehiclePassRecord::occupancyCount));
-            int firstProfileIdx = Math.max(0, results.size() - MAX_PROFILED_PASSES);
-            record ProfileTaskSpec(int index, VehiclePassRecord rec, Instant pStart, Instant pEnd) {}
-            List<ProfileTaskSpec> tasks = new ArrayList<>();
-            for (int i = firstProfileIdx; i < results.size(); i++) {
-                VehiclePassRecord rec = results.get(i);
-                if (rec.laneUid() == null || rec.laneUid().isBlank()
-                        || rec.startTimeIso().isBlank() || rec.endTimeIso().isBlank()) {
-                    continue;
-                }
-                Instant pStart;
-                Instant pEnd;
-                try {
-                    pStart = Instant.parse(rec.startTimeIso());
-                    pEnd = Instant.parse(rec.endTimeIso());
-                } catch (Exception ignored) {
-                    continue;
-                }
-                detectorStreamsByLane.computeIfAbsent(
-                        rec.laneUid(), k -> resolveDetectorStreamsForLane(db, k));
-                tasks.add(new ProfileTaskSpec(i, rec, pStart, pEnd));
-            }
-            if (tasks.size() == 1) {
-                ProfileTaskSpec task = tasks.get(0);
-                List<ProfileSample> profile = loadRadiationProfileSamples(
-                        db, obsStore, task.rec().laneUid(), task.pStart(), task.pEnd(),
-                        detectorStreamsByLane);
-                if (!profile.isEmpty()) {
-                    results.set(task.index(), withRadiationProfile(task.rec(), profile));
-                }
-            } else if (tasks.size() > 1) {
-                List<java.util.concurrent.CompletableFuture<List<ProfileSample>>> futures = new ArrayList<>(tasks.size());
-                for (ProfileTaskSpec task : tasks) {
-                    futures.add(java.util.concurrent.CompletableFuture.supplyAsync(
-                            () -> loadRadiationProfileSamples(
-                                    db, obsStore, task.rec().laneUid(), task.pStart(), task.pEnd(),
-                                    detectorStreamsByLane),
-                            PROFILE_LOAD_EXECUTOR));
-                }
-                for (int t = 0; t < tasks.size(); t++) {
-                    try {
-                        List<ProfileSample> profile = futures.get(t).get(15, java.util.concurrent.TimeUnit.SECONDS);
-                        if (profile != null && !profile.isEmpty()) {
-                            ProfileTaskSpec task = tasks.get(t);
-                            results.set(task.index(), withRadiationProfile(task.rec(), profile));
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
+            VehicleRadiationProfileExtractor.populateRadiationProfiles(db, obsStore, results);
         }
 
         if ((adjHitCap.get() || ocrPreHotTruncated.get())
@@ -1435,15 +1363,15 @@ public final class VehicleIncidentAggregator {
     }
 
     static final java.time.Duration HOT_CACHE_WINDOW = java.time.Duration.ofDays(30);
-    private static final java.time.Duration HOT_CACHE_BOUNDARY_SLACK = java.time.Duration.ofHours(2);
-    private static final Instant MAX_SAFE_SQL_INSTANT = Instant.parse("2999-12-31T23:59:59Z");
-    private static final int MAX_CACHED_ADJ_ENTRIES = 250_000;
-    private static final int MAX_CACHED_OCR_ENTRIES = 500_000;
-    private static final int DIRECT_CMD_STATUS_CHUNK_SIZE = 256;
-    private static final int MAX_DB_CACHE_SLOTS = 16;
-    private static final long ACTIVE_WATERMARK_COALESCE_SECONDS = 21_600L; // 6 hours
+    static final java.time.Duration HOT_CACHE_BOUNDARY_SLACK = java.time.Duration.ofHours(2);
+    static final Instant MAX_SAFE_SQL_INSTANT = Instant.parse("2999-12-31T23:59:59Z");
+    static final int MAX_CACHED_ADJ_ENTRIES = 250_000;
+    static final int MAX_CACHED_OCR_ENTRIES = 500_000;
+    static final int DIRECT_CMD_STATUS_CHUNK_SIZE = 256;
+    static final int MAX_DB_CACHE_SLOTS = 16;
+    static final long ACTIVE_WATERMARK_COALESCE_SECONDS = 21_600L; // 6 hours
 
-    private static Instant clampSqlEnd(Instant instant) {
+    static Instant clampSqlEnd(Instant instant) {
         if (instant == null || instant.isAfter(MAX_SAFE_SQL_INSTANT)) {
             return MAX_SAFE_SQL_INSTANT;
         }
@@ -1453,14 +1381,14 @@ public final class VehicleIncidentAggregator {
         return instant;
     }
 
-    private static Instant subtractSecondsClamped(Instant base, long seconds) {
+    static Instant subtractSecondsClamped(Instant base, long seconds) {
         if (base == null || base.isBefore(Instant.EPOCH.plusSeconds(seconds))) {
             return Instant.EPOCH;
         }
         return base.minusSeconds(seconds);
     }
 
-    private static Instant addSecondsClamped(Instant base, long seconds) {
+    static Instant addSecondsClamped(Instant base, long seconds) {
         if (base == null) {
             return MAX_SAFE_SQL_INSTANT;
         }
@@ -1555,245 +1483,7 @@ public final class VehicleIncidentAggregator {
     static final java.util.concurrent.ConcurrentHashMap<String, OcrSearchCacheSlot> OCR_CACHE_BY_KEY =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    private static RawAdjudicationEntry parseRawAdjudicationStatus(
-            ICommandStatus entry,
-            String statusKey,
-            int seq,
-            String cmdStreamKey
-    ) {
-        if (entry == null || entry.getResult() == null || entry.getResult().getInlineRecords() == null) {
-            return null;
-        }
-        List<DataBlock> blocks = entry.getResult().getInlineRecords().stream().toList();
-        if (blocks.isEmpty() || blocks.get(0) == null) {
-            return null;
-        }
-        DataBlock block = blocks.get(0);
-        try {
-            int isotopeCount = Math.max(0, block.getIntValue(3));
-            int fileCountIdx = 5 + isotopeCount;
-            int fileCount = Math.max(0, block.getIntValue(fileCountIdx));
-            int occIdx = fileCountIdx + 1 + fileCount;
-            String occupancyObsId = nonNull(block.getStringValue(occIdx));
-            String vehicleId = nonNull(block.getStringValue(occIdx + 1));
-            if (occupancyObsId.isBlank()) {
-                occupancyObsId = "adj-cmd-" + (entry.getCommandID() != null ? entry.getCommandID().toString() : seq);
-            }
-            return new RawAdjudicationEntry(
-                    nonNull(statusKey),
-                    seq,
-                    entry.getCommandID(),
-                    nonNull(cmdStreamKey),
-                    entry.getReportTime(),
-                    block,
-                    occupancyObsId,
-                    vehicleId
-            );
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private static void resolveCommandStreamKeysIntoMap(
-            IObsSystemDatabase db,
-            Set<BigId> missingCommandIds,
-            Map<String, String> targetMap
-    ) {
-        if (missingCommandIds == null || missingCommandIds.isEmpty() || db.getCommandStore() == null) {
-            return;
-        }
-        if (missingCommandIds.size() == 1) {
-            BigId singleId = missingCommandIds.iterator().next();
-            try {
-                ICommandData cmd = db.getCommandStore().get(singleId);
-                if (cmd != null && cmd.getCommandStreamID() != null) {
-                    targetMap.put(bigIdLookupKey(singleId), bigIdLookupKey(cmd.getCommandStreamID()));
-                }
-            } catch (Exception ignored) {
-            }
-            return;
-        }
-        List<BigId> allIds = new ArrayList<>(missingCommandIds);
-        for (int offset = 0; offset < allIds.size(); offset += DIRECT_CMD_STATUS_CHUNK_SIZE) {
-            List<BigId> chunk = allIds.subList(offset, Math.min(allIds.size(), offset + DIRECT_CMD_STATUS_CHUNK_SIZE));
-            try (var cmdEntries = db.getCommandStore().selectEntries(
-                    new CommandFilter.Builder().withInternalIDs(chunk).build())) {
-                cmdEntries.forEach(kv -> {
-                    if (kv != null && kv.getKey() != null && kv.getValue() != null
-                            && kv.getValue().getCommandStreamID() != null) {
-                        targetMap.put(
-                                bigIdLookupKey(kv.getKey()),
-                                bigIdLookupKey(kv.getValue().getCommandStreamID()));
-                    }
-                });
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private static void pruneAdjudicationEntriesBefore(AdjudicationSearchCacheSlot slot, Instant cutoffFloor) {
-        if (cutoffFloor == null || slot.allEntries.isEmpty()) {
-            return;
-        }
-        boolean anyExpired = false;
-        for (RawAdjudicationEntry e : slot.allEntries) {
-            if (e.effectiveTime().isBefore(cutoffFloor)) {
-                anyExpired = true;
-                break;
-            }
-        }
-        if (!anyExpired) {
-            return;
-        }
-        List<RawAdjudicationEntry> surviving = new ArrayList<>(slot.allEntries.size());
-        for (RawAdjudicationEntry e : slot.allEntries) {
-            if (!e.effectiveTime().isBefore(cutoffFloor)) {
-                surviving.add(e);
-            }
-        }
-        rebuildAdjudicationSlotIndexes(slot, surviving);
-    }
-
-    private static void evictOldestAdjudicationEntries(AdjudicationSearchCacheSlot slot) {
-        int currentSize = slot.allEntries.size();
-        if (currentSize <= slot.maxCachedEntries) {
-            return;
-        }
-        slot.allEntries.sort(Comparator.comparing(RawAdjudicationEntry::effectiveTime)
-                .thenComparingInt(RawAdjudicationEntry::sequence));
-        int targetSize = Math.max(1, slot.maxCachedEntries - Math.max(1, slot.maxCachedEntries / 8));
-        if (targetSize >= currentSize) {
-            targetSize = slot.maxCachedEntries;
-        }
-        int evictCount = currentSize - targetSize;
-        List<RawAdjudicationEntry> surviving = new ArrayList<>(slot.allEntries.subList(evictCount, currentSize));
-        Instant newFloor = surviving.get(0).effectiveTime();
-        if (slot.hotWindowStart == null || newFloor.isAfter(slot.hotWindowStart)) {
-            slot.hotWindowStart = newFloor;
-        }
-        rebuildAdjudicationSlotIndexes(slot, surviving);
-    }
-
-    private static void rebuildAdjudicationSlotIndexes(
-            AdjudicationSearchCacheSlot slot,
-            List<RawAdjudicationEntry> surviving
-    ) {
-        slot.allEntries.clear();
-        slot.allEntries.addAll(surviving);
-        slot.seenStatusIds.clear();
-        slot.cmdIdToStreamKey.clear();
-        for (RawAdjudicationEntry e : surviving) {
-            if (!e.statusKey().isEmpty()) {
-                slot.seenStatusIds.add(e.statusKey());
-            }
-            if (e.commandId() != null && !e.cmdStreamKey().isEmpty()) {
-                slot.cmdIdToStreamKey.putIfAbsent(bigIdLookupKey(e.commandId()), e.cmdStreamKey());
-            }
-        }
-    }
-
-    private static void ingestAdjudicationBatch(
-            IObsSystemDatabase db,
-            AdjudicationSearchCacheSlot slot,
-            List<Map.Entry<BigId, ICommandStatus>> rawBatch,
-            String knownSingleStreamKey
-    ) {
-        if (rawBatch == null || rawBatch.isEmpty()) {
-            return;
-        }
-        Map<String, String> batchCmdToStreamKey = Map.of();
-        if (knownSingleStreamKey == null || knownSingleStreamKey.isEmpty()) {
-            Set<BigId> missingCmdIds = new LinkedHashSet<>();
-            for (var kv : rawBatch) {
-                if (kv != null && kv.getValue() != null && kv.getValue().getCommandID() != null) {
-                    String cmdKey = bigIdLookupKey(kv.getValue().getCommandID());
-                    if (!slot.cmdIdToStreamKey.containsKey(cmdKey)) {
-                        missingCmdIds.add(kv.getValue().getCommandID());
-                    }
-                }
-            }
-            if (!missingCmdIds.isEmpty()) {
-                Map<String, String> resolved = new HashMap<>(missingCmdIds.size() * 2);
-                resolveCommandStreamKeysIntoMap(db, missingCmdIds, resolved);
-                batchCmdToStreamKey = resolved;
-            }
-        }
-        for (var kv : rawBatch) {
-            if (kv == null || kv.getValue() == null) {
-                continue;
-            }
-            ICommandStatus status = kv.getValue();
-            String cmdKey = status.getCommandID() != null ? bigIdLookupKey(status.getCommandID()) : "";
-            String csKey;
-            if (knownSingleStreamKey != null && !knownSingleStreamKey.isEmpty()) {
-                csKey = knownSingleStreamKey;
-            } else if (!cmdKey.isEmpty()) {
-                csKey = slot.cmdIdToStreamKey.getOrDefault(cmdKey, batchCmdToStreamKey.getOrDefault(cmdKey, ""));
-            } else {
-                csKey = "";
-            }
-            if (!csKey.isEmpty()) {
-                Instant rt = status.getReportTime();
-                if (rt != null) {
-                    slot.watermarkByStreamKey.merge(csKey, rt, (prev, curr) -> curr.isAfter(prev) ? curr : prev);
-                }
-            }
-            String statusKey = kv.getKey() != null ? bigIdLookupKey(kv.getKey()) : ("seq-" + slot.nextSeq);
-            if (slot.seenStatusIds.contains(statusKey)) {
-                continue;
-            }
-            RawAdjudicationEntry parsed = parseRawAdjudicationStatus(status, statusKey, slot.nextSeq, csKey);
-            if (parsed == null || normalizeVehicleId(parsed.vehicleId()).isEmpty()) {
-                // Automated Code 9999 (EML Non-Threat), Code 9998 (Extended Occupancy), and other
-                // blank-vehicleId dispositions never match vehicle-ID queries; skip caching them
-                // while keeping watermarkByStreamKey advanced so delta scans never re-read them.
-                continue;
-            }
-            slot.nextSeq++;
-            slot.seenStatusIds.add(statusKey);
-            if (!cmdKey.isEmpty() && !csKey.isEmpty()) {
-                slot.cmdIdToStreamKey.putIfAbsent(cmdKey, csKey);
-            }
-            slot.allEntries.add(parsed);
-            if (slot.allEntries.size() > slot.maxCachedEntries) {
-                evictOldestAdjudicationEntries(slot);
-            }
-        }
-    }
-
-    private static void scanCommandStatusFilterIntoSlot(
-            IObsSystemDatabase db,
-            AdjudicationSearchCacheSlot slot,
-            CommandStatusFilter filter,
-            String knownSingleStreamKey
-    ) {
-        List<Map.Entry<BigId, ICommandStatus>> batch = new ArrayList<>();
-        try (var stream = db.getCommandStatusStore().selectEntries(filter)) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
-                var kv = it.next();
-                if (kv == null || kv.getValue() == null) {
-                    continue;
-                }
-                String statusKey = kv.getKey() != null ? bigIdLookupKey(kv.getKey()) : null;
-                if (statusKey != null && slot.seenStatusIds.contains(statusKey)) {
-                    continue;
-                }
-                batch.add(kv);
-                if (batch.size() >= 1_024) {
-                    ingestAdjudicationBatch(db, slot, batch, knownSingleStreamKey);
-                    batch.clear();
-                }
-            }
-        }
-        if (!batch.isEmpty()) {
-            ingestAdjudicationBatch(db, slot, batch, knownSingleStreamKey);
-        }
-    }
-
-    private static final long[] BOUNDED_ADJ_CHUNK_DAYS = {90L, 365L, 1095L};
-
-    private record AdjudicationHotContext(
+    record AdjudicationHotContext(
             Set<BigId> cmdStreamBigIds,
             Instant widenedEnd,
             boolean cacheReady,
@@ -1808,7 +1498,7 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private record OcrHotContext(
+    record OcrHotContext(
             Map<BigId, String> ocrStreamToLane,
             Map<String, String> ocrStreamToLaneByKey,
             Instant widenedStart,
@@ -1825,7 +1515,7 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private static Instant maxInstant(Instant a, Instant b) {
+    static Instant maxInstant(Instant a, Instant b) {
         if (a == null) {
             return b;
         }
@@ -1834,991 +1524,6 @@ public final class VehicleIncidentAggregator {
         }
         return a.isAfter(b) ? a : b;
     }
-
-    private static int countMatchesAtOrAfter(Map<String, Instant> matchedRecencyByObsId, Instant floor) {
-        if (matchedRecencyByObsId == null || matchedRecencyByObsId.isEmpty()) {
-            return 0;
-        }
-        if (floor == null) {
-            return matchedRecencyByObsId.size();
-        }
-        int count = 0;
-        for (Instant ts : matchedRecencyByObsId.values()) {
-            if (ts != null && !ts.isBefore(floor)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private static Instant kthNewestInstant(Map<String, Instant> matchedRecencyByObsId, int k) {
-        if (matchedRecencyByObsId == null || k <= 0 || matchedRecencyByObsId.size() < k) {
-            return null;
-        }
-        List<Instant> times = new ArrayList<>(matchedRecencyByObsId.size());
-        for (Instant ts : matchedRecencyByObsId.values()) {
-            times.add(ts != null ? ts : Instant.EPOCH);
-        }
-        times.sort(Comparator.reverseOrder());
-        return times.get(k - 1);
-    }
-
-    private static Instant computeBoundedPreHotEnd(Instant widenedEnd, Instant slotHotStart) {
-        if (widenedEnd != null && widenedEnd.isBefore(slotHotStart)) {
-            return widenedEnd;
-        }
-        return slotHotStart.isAfter(Instant.EPOCH) ? slotHotStart.minusMillis(1L) : slotHotStart;
-    }
-
-    private static CommandStatusFilter buildAdjudicationRangeFilter(
-            Set<BigId> cmdStreamBigIds,
-            Instant effectiveStart,
-            Instant effectiveEnd
-    ) {
-        Instant preIssueStart = subtractSecondsClamped(effectiveStart, 86_400L);
-        Instant preIssueEnd = addSecondsClamped(effectiveEnd, 3_600L);
-        return new CommandStatusFilter.Builder()
-                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                .withReportTimeDuring(effectiveStart, clampSqlEnd(effectiveEnd))
-                .withCommands(new CommandFilter.Builder()
-                        .withCommandStreams(cmdStreamBigIds)
-                        .withIssueTimeDuring(preIssueStart, preIssueEnd)
-                        .build())
-                .build();
-    }
-
-    private static AdjudicationHotContext scanAdjudicationsHotCache(
-            IObsSystemDatabase db,
-            Set<String> candidateLanes,
-            LaneTopology laneTopology,
-            Instant start,
-            Instant end,
-            VehicleIncidentSpec spec,
-            Instant nowWall,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Map<String, String> cmdStreamToLaneByKey,
-            Map<String, Set<BigId>> cmdStreamIdsByLaneUid,
-            Set<String> adjMatchedObsIds,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        if (db.getCommandStatusStore() == null || db.getCommandStore() == null || candidateLanes.isEmpty()) {
-            return AdjudicationHotContext.EMPTY;
-        }
-        Set<BigId> cmdStreamBigIds = new LinkedHashSet<>();
-        try (var csEntries = db.getCommandStore().getCommandStreams().selectEntries(
-                new CommandStreamFilter.Builder()
-                        .withSystems().withUniqueIDs(candidateLanes).includeMembers(true).done()
-                        .build())) {
-            csEntries.forEach(entry -> {
-                if (entry.getKey() != null
-                        && isAdjudicationCommandStream(entry.getValue())
-                        && entry.getValue().getSystemID() != null) {
-                    BigId csId = entry.getKey().getInternalID();
-                    if (csId != null) {
-                        cmdStreamBigIds.add(csId);
-                        String sysUid = entry.getValue().getSystemID().getUniqueID();
-                        String resolvedLaneUid = resolveOwningLaneUid(sysUid, laneTopology);
-                        String effectiveLaneUid = !resolvedLaneUid.isBlank() ? resolvedLaneUid : sysUid;
-                        String k = bigIdLookupKey(csId);
-                        cmdStreamToLaneByKey.put(k, effectiveLaneUid);
-                        if (effectiveLaneUid != null && !effectiveLaneUid.isBlank()) {
-                            cmdStreamIdsByLaneUid.computeIfAbsent(effectiveLaneUid, ignored -> new LinkedHashSet<>()).add(csId);
-                        }
-                        if (sysUid != null && !sysUid.isBlank()) {
-                            cmdStreamIdsByLaneUid.computeIfAbsent(sysUid, ignored -> new LinkedHashSet<>()).add(csId);
-                        }
-                    }
-                }
-            });
-        } catch (Exception ignored) {
-        }
-        if (cmdStreamBigIds.isEmpty()) {
-            return AdjudicationHotContext.EMPTY;
-        }
-
-        Instant widenedEnd = end != null ? addSecondsClamped(end, 86_400L * 30L) : null;
-
-        String cacheKey = String.valueOf(System.identityHashCode(db));
-        if (ADJ_CACHE_BY_KEY.size() > MAX_DB_CACHE_SLOTS) {
-            ADJ_CACHE_BY_KEY.entrySet().removeIf(e -> e.getValue().dbRef.get() == null);
-            if (ADJ_CACHE_BY_KEY.size() > MAX_DB_CACHE_SLOTS) {
-                ADJ_CACHE_BY_KEY.clear();
-            }
-        }
-        AdjudicationSearchCacheSlot slot = ADJ_CACHE_BY_KEY.compute(cacheKey, (k, existing) ->
-                (existing == null || existing.dbRef.get() != db) ? new AdjudicationSearchCacheSlot(db) : existing);
-
-        Instant anchorEnd = (end != null && end.isBefore(MAX_SAFE_SQL_INSTANT) && end.isAfter(nowWall))
-                ? end
-                : nowWall;
-        Instant warmupReportEnd = addSecondsClamped(anchorEnd, 86_400L * 31L);
-        Instant rollingFloor = subtractSecondsClamped(
-                nowWall.minus(HOT_CACHE_WINDOW), HOT_CACHE_BOUNDARY_SLACK.getSeconds());
-
-        List<RawAdjudicationEntry> snapshotEntries = null;
-        Instant slotHotStart = null;
-        boolean cacheReady = false;
-        synchronized (slot) {
-            try {
-                if (slot.hotWindowStart == null) {
-                    slot.hotWindowStart = rollingFloor;
-                } else if (rollingFloor.isAfter(slot.hotWindowStart.plusSeconds(ACTIVE_WATERMARK_COALESCE_SECONDS))) {
-                    slot.hotWindowStart = rollingFloor;
-                    pruneAdjudicationEntriesBefore(slot, slot.hotWindowStart);
-                }
-
-                Set<BigId> unseenStreamIds = new LinkedHashSet<>();
-                Set<BigId> emptyWarmedStreamIds = new LinkedHashSet<>();
-                Map<BigId, Instant> activeWarmedStreams = new LinkedHashMap<>();
-                for (BigId csId : cmdStreamBigIds) {
-                    String csKey = bigIdLookupKey(csId);
-                    if (!slot.loadedStreamKeys.contains(csKey)) {
-                        unseenStreamIds.add(csId);
-                    } else {
-                        Instant wm = slot.watermarkByStreamKey.get(csKey);
-                        if (wm == null) {
-                            emptyWarmedStreamIds.add(csId);
-                        } else {
-                            activeWarmedStreams.put(csId, wm);
-                        }
-                    }
-                }
-
-                Instant warmupIssueStart = subtractSecondsClamped(slot.hotWindowStart, 3_600L);
-                if (!unseenStreamIds.isEmpty()) {
-                    String singleKey = unseenStreamIds.size() == 1
-                            ? bigIdLookupKey(unseenStreamIds.iterator().next())
-                            : null;
-                    CommandStatusFilter unseenFilter = new CommandStatusFilter.Builder()
-                            .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                            .withReportTimeDuring(slot.hotWindowStart, warmupReportEnd)
-                            .withCommands(new CommandFilter.Builder()
-                                    .withCommandStreams(unseenStreamIds)
-                                    .withIssueTimeDuring(warmupIssueStart, warmupReportEnd)
-                                    .build())
-                            .build();
-                    scanCommandStatusFilterIntoSlot(db, slot, unseenFilter, singleKey);
-                    for (BigId csId : unseenStreamIds) {
-                        slot.loadedStreamKeys.add(bigIdLookupKey(csId));
-                    }
-                }
-
-                if (!emptyWarmedStreamIds.isEmpty()) {
-                    String singleKey = emptyWarmedStreamIds.size() == 1
-                            ? bigIdLookupKey(emptyWarmedStreamIds.iterator().next())
-                            : null;
-                    CommandStatusFilter emptyFilter = new CommandStatusFilter.Builder()
-                            .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                            .withReportTimeDuring(slot.hotWindowStart, warmupReportEnd)
-                            .withCommands(new CommandFilter.Builder()
-                                    .withCommandStreams(emptyWarmedStreamIds)
-                                    .withIssueTimeDuring(warmupIssueStart, warmupReportEnd)
-                                    .build())
-                            .build();
-                    scanCommandStatusFilterIntoSlot(db, slot, emptyFilter, singleKey);
-                }
-
-                if (!activeWarmedStreams.isEmpty()) {
-                    Instant maxWm = Instant.EPOCH;
-                    for (Instant wm : activeWarmedStreams.values()) {
-                        if (wm.isAfter(maxWm)) {
-                            maxWm = wm;
-                        }
-                    }
-                    Instant baseEnd = maxWm.isAfter(anchorEnd) ? maxWm : anchorEnd;
-                    Instant deltaEnd = addSecondsClamped(baseEnd, 86_400L * 31L);
-                    Instant recentCutoff = subtractSecondsClamped(maxWm, ACTIVE_WATERMARK_COALESCE_SECONDS);
-
-                    Set<BigId> recentStreams = new LinkedHashSet<>();
-                    Instant minRecentWm = null;
-                    Map<BigId, Instant> idleStreams = new LinkedHashMap<>();
-                    for (Map.Entry<BigId, Instant> e : activeWarmedStreams.entrySet()) {
-                        Instant wm = e.getValue();
-                        if (!wm.isBefore(recentCutoff)) {
-                            recentStreams.add(e.getKey());
-                            if (minRecentWm == null || wm.isBefore(minRecentWm)) {
-                                minRecentWm = wm;
-                            }
-                        } else {
-                            idleStreams.put(e.getKey(), wm);
-                        }
-                    }
-
-                    if (!recentStreams.isEmpty() && minRecentWm != null) {
-                        Instant deltaStart = subtractSecondsClamped(minRecentWm, 120L);
-                        Instant deltaIssueStart = subtractSecondsClamped(deltaStart, 86_400L);
-                        String singleKey = recentStreams.size() == 1
-                                ? bigIdLookupKey(recentStreams.iterator().next())
-                                : null;
-                        CommandStatusFilter deltaFilter = new CommandStatusFilter.Builder()
-                                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                                .withCommands(new CommandFilter.Builder()
-                                        .withCommandStreams(recentStreams)
-                                        .withIssueTimeDuring(deltaIssueStart, deltaEnd)
-                                        .build())
-                                .withReportTimeDuring(deltaStart, deltaEnd)
-                                .build();
-                        scanCommandStatusFilterIntoSlot(db, slot, deltaFilter, singleKey);
-                    }
-
-                    for (Map.Entry<BigId, Instant> idle : idleStreams.entrySet()) {
-                        Instant idleStart = idle.getValue().plusMillis(1L);
-                        if (idleStart.isAfter(deltaEnd)) {
-                            continue;
-                        }
-                        Instant idleIssueStart = subtractSecondsClamped(idleStart, 86_400L);
-                        String singleKey = bigIdLookupKey(idle.getKey());
-                        CommandStatusFilter idleFilter = new CommandStatusFilter.Builder()
-                                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED)
-                                .withCommands(new CommandFilter.Builder()
-                                        .withCommandStreams(Set.of(idle.getKey()))
-                                        .withIssueTimeDuring(idleIssueStart, deltaEnd)
-                                        .build())
-                                .withReportTimeDuring(idleStart, deltaEnd)
-                                .build();
-                        scanCommandStatusFilterIntoSlot(db, slot, idleFilter, singleKey);
-                    }
-                }
-
-                snapshotEntries = new ArrayList<>(slot.allEntries);
-                slotHotStart = slot.hotWindowStart;
-                cacheReady = true;
-            } catch (Exception ignored) {
-                snapshotEntries = null;
-                cacheReady = false;
-            }
-        }
-
-        if (cacheReady && snapshotEntries != null && slotHotStart != null) {
-            Set<String> seenCmdKeys = new java.util.HashSet<>();
-            for (RawAdjudicationEntry parsed : snapshotEntries) {
-                if (!parsed.cmdStreamKey().isEmpty() && !cmdStreamToLaneByKey.containsKey(parsed.cmdStreamKey())) {
-                    continue;
-                }
-                Instant rt = parsed.reportTime();
-                if (start != null && rt != null && rt.isBefore(start)) {
-                    continue;
-                }
-                if (widenedEnd != null && rt != null && rt.isAfter(widenedEnd)) {
-                    continue;
-                }
-                if (parsed.commandId() != null) {
-                    seenCmdKeys.add(bigIdLookupKey(parsed.commandId()));
-                }
-                rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
-                        .add(parsed);
-                String normVehicle = normalizeVehicleId(parsed.vehicleId());
-                if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
-                    adjMatchedObsIds.add(parsed.occupancyObsId());
-                    if (matchedRecencyByObsId != null) {
-                        matchedRecencyByObsId.merge(
-                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
-                    }
-                }
-            }
-            return new AdjudicationHotContext(cmdStreamBigIds, widenedEnd, true, slotHotStart, seenCmdKeys);
-        }
-
-        return new AdjudicationHotContext(cmdStreamBigIds, widenedEnd, false, null, Set.of());
-    }
-
-    private static void executePreHotOrFallbackScans(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            IObsStore obsStore,
-            Instant start,
-            Instant end,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            AdjudicationHotContext adjHotCtx,
-            OcrHotContext ocrHotCtx,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            AtomicLong skippedPreHotOcrCount,
-            AtomicBoolean ocrPreHotTruncated,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        boolean isWarmupProbe = "__WARMUP__".equals(spec.rawVehicleId());
-        boolean adjNeedsFallback = adjHotCtx.hasStreams() && !adjHotCtx.cacheReady();
-        boolean ocrNeedsFallback = ocrHotCtx.hasStreams() && !ocrHotCtx.cacheReady();
-        boolean adjNeedsPreHot = adjHotCtx.hasStreams() && adjHotCtx.cacheReady() && !isWarmupProbe
-                && (start == null || start.equals(Instant.EPOCH) || start.isBefore(adjHotCtx.slotHotStart()));
-        boolean ocrNeedsPreHot = ocrHotCtx.hasStreams() && ocrHotCtx.cacheReady() && !isWarmupProbe
-                && (start == null || start.equals(Instant.EPOCH) || start.isBefore(ocrHotCtx.slotHotStart()));
-
-        // If either active store could not serve from its rolling hot cache, execute fallback scans
-        // independently without cross-store hot short-circuiting so uncached recent passes are never missed.
-        if (adjNeedsFallback || ocrNeedsFallback) {
-            if (adjNeedsFallback) {
-                scanAdjudicationsFallback(
-                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
-                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap);
-            } else if (adjNeedsPreHot) {
-                scanAdjudicationsPreHotSinglePass(
-                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
-                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
-            }
-            if (ocrNeedsFallback) {
-                scanVehicleOcrFallback(
-                        obsStore, ocrHotCtx, start, spec, cappedLimit,
-                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
-                        skippedPreHotOcrCount, ocrPreHotTruncated);
-            } else if (ocrNeedsPreHot) {
-                scanVehicleOcrPreHotStandard(
-                        obsStore, ocrHotCtx, start, spec, cappedLimit,
-                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
-                        skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
-            }
-            return;
-        }
-
-        if (!adjNeedsPreHot && !ocrNeedsPreHot) {
-            return;
-        }
-
-        // Case 4 (IS_NOT_EMPTY) and Case 5 (NOT_EQUALS / IS_EMPTY): preserve existing behavior,
-        // including IS_NOT_EMPTY non-empty JSON pushdown and metadata-counted OCR truncation.
-        boolean isPositiveFilterMode = spec.matchMode() == MatchMode.STARTS_WITH
-                || spec.matchMode() == MatchMode.CONTAINS
-                || spec.matchMode() == MatchMode.EQUALS;
-        if (!isPositiveFilterMode || cappedLimit <= 0) {
-            if (adjNeedsPreHot) {
-                scanAdjudicationsPreHotSinglePass(
-                        db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
-                        rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
-            }
-            if (ocrNeedsPreHot) {
-                scanVehicleOcrPreHotStandard(
-                        obsStore, ocrHotCtx, start, spec, cappedLimit,
-                        ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
-                        skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
-            }
-            return;
-        }
-
-        // Compute the effective hot-window floor covering all active stores so cross-store
-        // hot-first decisions only count matches strictly newer than every pre-hot scan range.
-        Instant effectiveHotFloor = null;
-        if (adjHotCtx.hasStreams()) {
-            effectiveHotFloor = maxInstant(effectiveHotFloor, adjHotCtx.slotHotStart());
-        }
-        if (ocrHotCtx.hasStreams()) {
-            effectiveHotFloor = maxInstant(effectiveHotFloor, ocrHotCtx.slotHotStart());
-        }
-        boolean endCoversHotWindow = effectiveHotFloor != null
-                && (end == null || !end.isBefore(effectiveHotFloor));
-
-        int combinedHotMatches = 0;
-        if (endCoversHotWindow) {
-            for (Instant ts : matchedRecencyByObsId.values()) {
-                if (ts != null && !ts.isBefore(effectiveHotFloor) && (end == null || !ts.isAfter(end))) {
-                    combinedHotMatches++;
-                }
-            }
-        }
-
-        // Case 1: combined hot matches > cappedLimit -> every pre-hot adjudication and pre-hot OCR
-        // read is strictly older than all combinedHotMatches hot passes, and truncated=true is
-        // already guaranteed. Skip BOTH pre-hot SQL and pre-hot cold Parquet scans completely!
-        if (combinedHotMatches > cappedLimit) {
-            return;
-        }
-
-        // Case 2: combined hot matches == cappedLimit -> top cappedLimit newest passes are already
-        // in RAM; run at most one cheap limit=1 truncation probe per active pre-hot store.
-        if (combinedHotMatches == cappedLimit) {
-            Set<String> alreadyMatched = matchedRecencyByObsId.keySet();
-            if (ocrNeedsPreHot) {
-                Instant ocrPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                Instant ocrPreEnd = computeBoundedPreHotEnd(ocrHotCtx.widenedEnd(), ocrHotCtx.slotHotStart());
-                if (!ocrPreEnd.isBefore(ocrPreStart)
-                        && hasMatchingOcrInRange(
-                                obsStore, ocrHotCtx.ocrStreamToLane().keySet(),
-                                ocrPreStart, ocrPreEnd, spec, alreadyMatched)) {
-                    ocrPreHotTruncated.set(true);
-                }
-            }
-            if (adjNeedsPreHot && !ocrPreHotTruncated.get()) {
-                Instant adjPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                Instant adjPreEnd = computeBoundedPreHotEnd(adjHotCtx.widenedEnd(), adjHotCtx.slotHotStart());
-                if (!adjPreEnd.isBefore(adjPreStart)
-                        && hasMatchingAdjudicationInRange(
-                                db, dbRegistry, adjHotCtx.cmdStreamBigIds(),
-                                adjPreStart, adjPreEnd, spec, adjHotCtx.seenCmdKeys(), alreadyMatched)) {
-                    adjHitCap.set(true);
-                }
-            }
-            return;
-        }
-
-        // Case 3: STARTS_WITH / CONTAINS with 0 < combinedHotMatches < cappedLimit -> hot cache
-        // already proved this prefix/substring is active in recent data. When the backing store
-        // supports field-scoped JSON pushdown (selectEntriesMatchingNormalizedJsonField), execute
-        // ONE single bounded Parallel Seq Scan across [adjPreStart, adjPreEnd] with
-        // sqlMaxRows = adjMaxRows + 1 (since commandstatus has no leading reportTime index, 4
-        // time-chunked Seq Scans would cost 4x as much). Otherwise fall back to walking pre-hot
-        // adjudications backward in expanding time chunks ({90d, 365d, 1095d}).
-        boolean isPrefixOrContains = spec.matchMode() == MatchMode.STARTS_WITH
-                || spec.matchMode() == MatchMode.CONTAINS;
-        if (isPrefixOrContains && combinedHotMatches > 0) {
-            Instant adjSatisfiedHorizon = null;
-            if (adjNeedsPreHot) {
-                Instant adjPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                Instant adjPreEnd = computeBoundedPreHotEnd(adjHotCtx.widenedEnd(), adjHotCtx.slotHotStart());
-                if (!adjPreEnd.isBefore(adjPreStart)) {
-                    CommandStatusFilter preFilter = buildAdjudicationRangeFilter(
-                            adjHotCtx.cmdStreamBigIds(), adjPreStart, adjPreEnd);
-                    if (supportsFieldScopedJsonPushdown(db, dbRegistry, preFilter)) {
-                        scanAdjudicationsPreHotSinglePassWithFilter(
-                                db,
-                                dbRegistry,
-                                adjHotCtx,
-                                preFilter,
-                                spec,
-                                cappedLimit,
-                                rawAdjudicationsByObsId,
-                                adjMatchedObsIds,
-                                adjHitCap,
-                                matchedRecencyByObsId
-                        );
-                        if (cappedLimit > 0 && matchedRecencyByObsId.size() >= cappedLimit) {
-                            adjSatisfiedHorizon = kthNewestInstant(matchedRecencyByObsId, cappedLimit);
-                        }
-                    } else {
-                        adjSatisfiedHorizon = scanBoundedFilteredAdjudicationsBackward(
-                                db,
-                                dbRegistry,
-                                adjHotCtx,
-                                adjPreStart,
-                                adjPreEnd,
-                                cappedLimit,
-                                spec,
-                                rawAdjudicationsByObsId,
-                                adjMatchedObsIds,
-                                adjHitCap,
-                                matchedRecencyByObsId
-                        );
-                    }
-                }
-            }
-            if (ocrNeedsPreHot) {
-                Instant ocrPreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-                Instant ocrPreEnd = computeBoundedPreHotEnd(ocrHotCtx.widenedEnd(), ocrHotCtx.slotHotStart());
-                if (!ocrPreEnd.isBefore(ocrPreStart)) {
-                    Instant tightenedOcrStart = ocrPreStart;
-                    boolean tightenedByAdj = false;
-                    if (adjSatisfiedHorizon != null) {
-                        Instant kthCutoff = kthNewestInstant(matchedRecencyByObsId, cappedLimit);
-                        Instant floorCandidate = kthCutoff != null
-                                ? subtractSecondsClamped(kthCutoff, 3_600L)
-                                : adjSatisfiedHorizon;
-                        if (floorCandidate.isAfter(ocrPreStart)) {
-                            tightenedOcrStart = floorCandidate;
-                            tightenedByAdj = true;
-                        }
-                    }
-                    if (!ocrPreEnd.isBefore(tightenedOcrStart)) {
-                        scanBoundedFilteredOcrRangeBackward(
-                                obsStore,
-                                ocrHotCtx.ocrStreamToLane().keySet(),
-                                tightenedOcrStart,
-                                ocrPreEnd,
-                                cappedLimit,
-                                spec,
-                                ocrHotCtx.ocrStreamToLaneByKey(),
-                                ocrByObsId,
-                                ocrLaneByObsId,
-                                ocrMatchedObsIds,
-                                ocrPreHotTruncated,
-                                matchedRecencyByObsId,
-                                adjHitCap
-                        );
-                    }
-                    if (tightenedByAdj
-                            && matchedRecencyByObsId.size() == cappedLimit
-                            && !adjHitCap.get()
-                            && !ocrPreHotTruncated.get()) {
-                        Instant probeEnd = tightenedOcrStart.minusMillis(1L);
-                        if (!probeEnd.isBefore(ocrPreStart)
-                                && hasMatchingOcrInRange(
-                                        obsStore, ocrHotCtx.ocrStreamToLane().keySet(),
-                                        ocrPreStart, probeEnd, spec, matchedRecencyByObsId.keySet())) {
-                            ocrPreHotTruncated.set(true);
-                        }
-                    }
-                }
-            }
-            return;
-        }
-
-        // combinedHotMatches == 0 (or EQUALS with < cappedLimit hot matches):
-        // Execute a single selectCommandStatusesForSpec pre-hot scan for adjudications
-        // (bounded at adjMaxRows + 1 for field-scoped STARTS_WITH/CONTAINS, or maxRows = 0 for
-        // EQUALS / legacy result-text pushdown) and standard bounded/CQL pre-hot scan for OCR.
-        if (adjNeedsPreHot) {
-            scanAdjudicationsPreHotSinglePass(
-                    db, dbRegistry, adjHotCtx, start, spec, cappedLimit,
-                    rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
-        }
-        if (ocrNeedsPreHot) {
-            scanVehicleOcrPreHotStandard(
-                    obsStore, ocrHotCtx, start, spec, cappedLimit,
-                    ocrByObsId, ocrLaneByObsId, ocrMatchedObsIds,
-                    skippedPreHotOcrCount, ocrPreHotTruncated, matchedRecencyByObsId, adjHitCap);
-        }
-    }
-
-    private static void scanAdjudicationsPreHotSinglePass(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            AdjudicationHotContext adjHotCtx,
-            Instant start,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        Instant effectiveStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-        Instant effectiveEnd = (adjHotCtx.widenedEnd() != null && adjHotCtx.widenedEnd().isBefore(adjHotCtx.slotHotStart()))
-                ? adjHotCtx.widenedEnd()
-                : adjHotCtx.slotHotStart();
-        if (effectiveEnd.isBefore(effectiveStart)) {
-            return;
-        }
-        CommandStatusFilter preFilter = buildAdjudicationRangeFilter(
-                adjHotCtx.cmdStreamBigIds(), effectiveStart, effectiveEnd);
-        scanAdjudicationsPreHotSinglePassWithFilter(
-                db, dbRegistry, adjHotCtx, preFilter, spec, cappedLimit,
-                rawAdjudicationsByObsId, adjMatchedObsIds, adjHitCap, matchedRecencyByObsId);
-    }
-
-    private static void scanAdjudicationsPreHotSinglePassWithFilter(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            AdjudicationHotContext adjHotCtx,
-            CommandStatusFilter preFilter,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
-                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
-                : "";
-        boolean boundRowCap = supportsNonEmptyJsonFieldPushdown(spec)
-                || supportsBoundedFieldScopedTokenScan(db, dbRegistry, preFilter, spec, cappedLimit);
-        int adjMaxRows = boundRowCap
-                ? computeNonEmptyAdjudicationRowCap(cappedLimit)
-                : 0;
-        int sqlMaxRows = adjMaxRows > 0 ? adjMaxRows + 1 : 0;
-        int preSeq = 1;
-        int returnedRows = 0;
-        CommandStatusSelection selection = selectCommandStatusesForSpec(
-                db, dbRegistry, preFilter, spec, sqlMaxRows);
-        try (var stream = selection.stream()) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
-                ICommandStatus st = it.next();
-                if (selection.isBoundedRowCapPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
-                    if (adjHitCap != null) {
-                        adjHitCap.set(true);
-                    }
-                    break;
-                }
-                returnedRows++;
-                RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
-                        st, "pre-" + preSeq, preSeq, singleStreamKey);
-                preSeq++;
-                if (parsed == null) {
-                    continue;
-                }
-                String normVehicle = normalizeVehicleId(parsed.vehicleId());
-                if (normVehicle.isEmpty()) {
-                    continue;
-                }
-                if (parsed.commandId() != null && !adjHotCtx.seenCmdKeys().add(bigIdLookupKey(parsed.commandId()))) {
-                    continue;
-                }
-                rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
-                        .add(parsed);
-                if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
-                    adjMatchedObsIds.add(parsed.occupancyObsId());
-                    if (matchedRecencyByObsId != null) {
-                        matchedRecencyByObsId.merge(
-                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Walks pre-hot adjudications backward in expanding time chunks ({@code 90d}, {@code 365d},
-     * {@code 1095d}, then remaining tail) for active {@code STARTS_WITH} / {@code CONTAINS}
-     * queries that already matched in the hot window ({@code 0 < combinedHotMatches < cappedLimit}),
-     * stopping as soon as {@code >= cappedLimit} matches at or after the chunk floor are collected.
-     *
-     * @return the chunk floor instant at which {@code >= cappedLimit} matches were proven, or
-     *         {@code null} if the entire pre-hot range was scanned without reaching {@code cappedLimit}
-     */
-    private static Instant scanBoundedFilteredAdjudicationsBackward(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            AdjudicationHotContext adjHotCtx,
-            Instant rangeStart,
-            Instant rangeEnd,
-            int cappedLimit,
-            VehicleIncidentSpec spec,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        if (rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
-            return null;
-        }
-        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
-                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
-                : "";
-        Instant chunkEnd = rangeEnd;
-        int chunkIndex = 0;
-        int preSeq = 1;
-        while (!chunkEnd.isBefore(rangeStart)) {
-            Instant chunkStart;
-            if (chunkIndex < BOUNDED_ADJ_CHUNK_DAYS.length) {
-                Instant proposedStart = subtractSecondsClamped(chunkEnd, BOUNDED_ADJ_CHUNK_DAYS[chunkIndex] * 86_400L);
-                chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
-                if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
-                    chunkStart = rangeStart;
-                }
-            } else {
-                chunkStart = rangeStart;
-            }
-
-            CommandStatusFilter chunkFilter = buildAdjudicationRangeFilter(
-                    adjHotCtx.cmdStreamBigIds(), chunkStart, chunkEnd);
-            CommandStatusSelection selection = selectCommandStatusesForSpec(
-                    db, dbRegistry, chunkFilter, spec, 0);
-            try (var stream = selection.stream()) {
-                var it = stream.iterator();
-                while (it.hasNext()) {
-                    ICommandStatus st = it.next();
-                    RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
-                            st, "pre-" + preSeq, preSeq, singleStreamKey);
-                    preSeq++;
-                    if (parsed == null) {
-                        continue;
-                    }
-                    String normVehicle = normalizeVehicleId(parsed.vehicleId());
-                    if (normVehicle.isEmpty()) {
-                        continue;
-                    }
-                    if (parsed.commandId() != null && !adjHotCtx.seenCmdKeys().add(bigIdLookupKey(parsed.commandId()))) {
-                        continue;
-                    }
-                    rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
-                            .add(parsed);
-                    if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
-                        adjMatchedObsIds.add(parsed.occupancyObsId());
-                        matchedRecencyByObsId.merge(
-                                parsed.occupancyObsId(), parsed.effectiveTime(), VehicleIncidentAggregator::maxInstant);
-                    }
-                }
-            }
-
-            if (!chunkStart.isAfter(rangeStart)) {
-                break;
-            }
-
-            Instant remainingEnd = chunkStart.minusMillis(1L);
-            if (remainingEnd.isBefore(rangeStart)) {
-                break;
-            }
-
-            int matchesAtOrAfterChunkStart = countMatchesAtOrAfter(matchedRecencyByObsId, chunkStart);
-            if (matchesAtOrAfterChunkStart > cappedLimit) {
-                return chunkStart;
-            }
-            if (matchesAtOrAfterChunkStart == cappedLimit) {
-                if (matchedRecencyByObsId.size() <= cappedLimit
-                        && hasMatchingAdjudicationInRange(
-                                db, dbRegistry, adjHotCtx.cmdStreamBigIds(),
-                                rangeStart, remainingEnd, spec, adjHotCtx.seenCmdKeys(),
-                                matchedRecencyByObsId.keySet())) {
-                    if (adjHitCap != null) {
-                        adjHitCap.set(true);
-                    }
-                }
-                return chunkStart;
-            }
-
-            chunkEnd = remainingEnd;
-            chunkIndex++;
-        }
-        return null;
-    }
-
-    private static boolean matchesAdjudicationStatusForSpec(
-            ICommandStatus status,
-            VehicleIncidentSpec spec,
-            Set<String> seenCmdKeys,
-            Set<String> alreadyMatchedObsIds
-    ) {
-        RawAdjudicationEntry parsed = parseRawAdjudicationStatus(status, "probe", 0, "");
-        if (parsed == null) {
-            return false;
-        }
-        if (parsed.commandId() != null && seenCmdKeys != null
-                && seenCmdKeys.contains(bigIdLookupKey(parsed.commandId()))) {
-            return false;
-        }
-        if (alreadyMatchedObsIds != null && alreadyMatchedObsIds.contains(parsed.occupancyObsId())) {
-            return false;
-        }
-        String normVehicle = normalizeVehicleId(parsed.vehicleId());
-        if (normVehicle.isEmpty()) {
-            return false;
-        }
-        return spec.matchMode().matches(normVehicle, spec.normalizedVehicleId());
-    }
-
-    /**
-     * Bounded existence probe ({@code sqlMaxRows = 1} pushdown) checking whether any pre-hot
-     * adjudication in {@code [rangeStart, rangeEnd]} matches {@code spec} for an occupancy not
-     * already in {@code alreadyMatchedObsIds}.
-     */
-    private static boolean hasMatchingAdjudicationInRange(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            Set<BigId> cmdStreamBigIds,
-            Instant rangeStart,
-            Instant rangeEnd,
-            VehicleIncidentSpec spec,
-            Set<String> seenCmdKeys,
-            Set<String> alreadyMatchedObsIds
-    ) {
-        if (db == null || db.getCommandStatusStore() == null || cmdStreamBigIds == null || cmdStreamBigIds.isEmpty()
-                || rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
-            return false;
-        }
-        CommandStatusFilter probeFilter = buildAdjudicationRangeFilter(cmdStreamBigIds, rangeStart, rangeEnd);
-        CommandStatusSelection selection = selectCommandStatusesForSpec(db, dbRegistry, probeFilter, spec, 1);
-        boolean sawFalsePositivePushdownRow = false;
-        try (var stream = selection.stream()) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
-                ICommandStatus st = it.next();
-                if (matchesAdjudicationStatusForSpec(st, spec, seenCmdKeys, alreadyMatchedObsIds)) {
-                    return true;
-                }
-                if (selection.isTokenPushdown()) {
-                    sawFalsePositivePushdownRow = true;
-                    break;
-                }
-            }
-        } catch (Exception ignored) {
-            return true;
-        }
-        if (!sawFalsePositivePushdownRow) {
-            return false;
-        }
-
-        // Rare fallback when the newest SQL superset row was a false positive (e.g., substring hit
-        // for STARTS_WITH/EQUALS or duplicate obsId). When field-scoped JSON pushdown is active,
-        // execute ONE single Parallel Seq Scan across [rangeStart, rangeEnd] (stopping immediately
-        // on the first genuine match) instead of multiple time-chunked Seq Scans.
-        if (selection.fieldScopedPushdown()) {
-            CommandStatusSelection fullSel = selectCommandStatusesForSpec(db, dbRegistry, probeFilter, spec, 0);
-            try (var stream = fullSel.stream()) {
-                var it = stream.iterator();
-                while (it.hasNext()) {
-                    if (matchesAdjudicationStatusForSpec(it.next(), spec, seenCmdKeys, alreadyMatchedObsIds)) {
-                        return true;
-                    }
-                }
-            } catch (Exception ignored) {
-                return true;
-            }
-            return false;
-        }
-
-        // Legacy result::text fallback without field-scoped JSON pushdown: walk backward in
-        // expanding chunks and stop immediately on the first genuine match.
-        Instant chunkEnd = rangeEnd;
-        int chunkIndex = 0;
-        while (!chunkEnd.isBefore(rangeStart)) {
-            Instant chunkStart;
-            if (chunkIndex < BOUNDED_ADJ_CHUNK_DAYS.length) {
-                Instant proposedStart = subtractSecondsClamped(chunkEnd, BOUNDED_ADJ_CHUNK_DAYS[chunkIndex] * 86_400L);
-                chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
-                if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
-                    chunkStart = rangeStart;
-                }
-            } else {
-                chunkStart = rangeStart;
-            }
-            CommandStatusFilter chunkFilter = buildAdjudicationRangeFilter(cmdStreamBigIds, chunkStart, chunkEnd);
-            CommandStatusSelection chunkSel = selectCommandStatusesForSpec(db, dbRegistry, chunkFilter, spec, 0);
-            try (var stream = chunkSel.stream()) {
-                var it = stream.iterator();
-                while (it.hasNext()) {
-                    if (matchesAdjudicationStatusForSpec(it.next(), spec, seenCmdKeys, alreadyMatchedObsIds)) {
-                        return true;
-                    }
-                }
-            } catch (Exception ignored) {
-                return true;
-            }
-            if (!chunkStart.isAfter(rangeStart)) {
-                break;
-            }
-            chunkEnd = chunkStart.minusMillis(1L);
-            chunkIndex++;
-        }
-        return false;
-    }
-
-    private static void scanAdjudicationsFallback(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            AdjudicationHotContext adjHotCtx,
-            Instant start,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            Map<String, List<RawAdjudicationEntry>> rawAdjudicationsByObsId,
-            Set<String> adjMatchedObsIds,
-            AtomicBoolean adjHitCap
-    ) {
-        CommandFilter.Builder fallbackCmdFilter = new CommandFilter.Builder()
-                .withCommandStreams(adjHotCtx.cmdStreamBigIds());
-        CommandStatusFilter.Builder statusFilter = new CommandStatusFilter.Builder()
-                .withStatus(ICommandStatus.CommandStatusCode.COMPLETED);
-        if (start != null && adjHotCtx.widenedEnd() != null) {
-            Instant safeEnd = clampSqlEnd(adjHotCtx.widenedEnd());
-            fallbackCmdFilter.withIssueTimeDuring(subtractSecondsClamped(start, 86_400L), addSecondsClamped(safeEnd, 3_600L));
-            statusFilter.withReportTimeDuring(start, safeEnd);
-        }
-        statusFilter.withCommands(fallbackCmdFilter.build());
-
-        CommandStatusFilter fallbackFilter = statusFilter.build();
-        String singleStreamKey = adjHotCtx.cmdStreamBigIds().size() == 1
-                ? bigIdLookupKey(adjHotCtx.cmdStreamBigIds().iterator().next())
-                : "";
-        boolean boundRowCap = supportsNonEmptyJsonFieldPushdown(spec)
-                || supportsBoundedFieldScopedTokenScan(db, dbRegistry, fallbackFilter, spec, cappedLimit);
-        int adjMaxRows = boundRowCap
-                ? computeNonEmptyAdjudicationRowCap(cappedLimit)
-                : 0;
-        int sqlMaxRows = adjMaxRows > 0 ? adjMaxRows + 1 : 0;
-        int seq = 1;
-        int returnedRows = 0;
-        CommandStatusSelection selection = selectCommandStatusesForSpec(
-                db, dbRegistry, fallbackFilter, spec, sqlMaxRows);
-        try (var stream = selection.stream()) {
-            var it = stream.iterator();
-            while (it.hasNext()) {
-                ICommandStatus st = it.next();
-                if (selection.isBoundedRowCapPushdown() && adjMaxRows > 0 && returnedRows >= adjMaxRows) {
-                    if (adjHitCap != null) {
-                        adjHitCap.set(true);
-                    }
-                    break;
-                }
-                returnedRows++;
-                RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
-                        st, "fb-" + seq, seq, singleStreamKey);
-                seq++;
-                if (parsed == null || normalizeVehicleId(parsed.vehicleId()).isEmpty()) {
-                    continue;
-                }
-                rawAdjudicationsByObsId.computeIfAbsent(parsed.occupancyObsId(), k -> new ArrayList<>())
-                        .add(parsed);
-                String normVehicle = normalizeVehicleId(parsed.vehicleId());
-                if (spec.matchMode().matches(normVehicle, spec.normalizedVehicleId())) {
-                    adjMatchedObsIds.add(parsed.occupancyObsId());
-                }
-            }
-        }
-    }
-
-    private static final String RESULT_TEXT_PUSHDOWN_METHOD_NAME = "selectEntriesMatchingResultText";
-    private static final String NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_NAME = "selectEntriesWithNonEmptyJsonField";
-    private static final String NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_NAME = "selectEntriesMatchingNormalizedJsonField";
-    private static final String ADJUDICATION_VEHICLE_ID_JSON_FIELD = "vehicleId";
-    private static final int MAX_NON_EMPTY_ADJUDICATION_ROWS = 5_000;
-
-    private static final ClassValue<Optional<Method>> RESULT_TEXT_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
-        @Override
-        protected Optional<Method> computeValue(Class<?> type) {
-            return lookupCommandStatusPushdownMethod(
-                    type,
-                    RESULT_TEXT_PUSHDOWN_METHOD_NAME,
-                    CommandStatusFilter.class,
-                    String.class,
-                    boolean.class,
-                    int.class);
-        }
-    };
-
-    private static final ClassValue<Optional<Method>> NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
-        @Override
-        protected Optional<Method> computeValue(Class<?> type) {
-            return lookupCommandStatusPushdownMethod(
-                    type,
-                    NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_NAME,
-                    CommandStatusFilter.class,
-                    String.class,
-                    boolean.class,
-                    int.class);
-        }
-    };
-
-    private static final ClassValue<Optional<Method>> NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_CACHE = new ClassValue<>() {
-        @Override
-        protected Optional<Method> computeValue(Class<?> type) {
-            return lookupCommandStatusPushdownMethod(
-                    type,
-                    NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_NAME,
-                    CommandStatusFilter.class,
-                    String.class,
-                    String.class,
-                    boolean.class,
-                    int.class);
-        }
-    };
-
-    private static Optional<Method> lookupCommandStatusPushdownMethod(
-            Class<?> type,
-            String methodName,
-            Class<?>... parameterTypes
-    ) {
-        try {
-            Method method = type.getMethod(methodName, parameterTypes);
-            if (!Stream.class.isAssignableFrom(method.getReturnType())) {
-                return Optional.empty();
-            }
-            if (!Modifier.isPublic(method.getDeclaringClass().getModifiers())) {
-                method.trySetAccessible();
-            }
-            return Optional.of(method);
-        } catch (NoSuchMethodException | SecurityException e) {
-            return Optional.empty();
-        }
-    }
-
-    private record ResultTextPushdownTarget(
-            ICommandStatusStore store,
-            Method method,
-            CommandStatusFilter filter
-    ) {}
 
     record CommandStatusSelection(
             Stream<ICommandStatus> stream,
@@ -2854,17 +1559,7 @@ public final class VehicleIncidentAggregator {
      * or normalized JSON-field pre-filter on {@code normalizedVehicleId}.
      */
     static boolean supportsResultTextPushdown(VehicleIncidentSpec spec) {
-        if (spec == null || spec.matchMode() == null) {
-            return false;
-        }
-        String token = normalizeVehicleId(spec.normalizedVehicleId());
-        if (token.isEmpty()) {
-            return false;
-        }
-        return switch (spec.matchMode()) {
-            case EQUALS, CONTAINS, STARTS_WITH -> true;
-            case NOT_EQUALS, IS_EMPTY, IS_NOT_EMPTY -> false;
-        };
+        return VehicleColdCqlMergeHelper.supportsResultTextPushdown(spec);
     }
 
     /**
@@ -2873,7 +1568,7 @@ public final class VehicleIncidentAggregator {
      * {@code selectEntriesWithNonEmptyJsonField} pushdown on {@code vehicleId}.
      */
     static boolean supportsNonEmptyJsonFieldPushdown(VehicleIncidentSpec spec) {
-        return spec != null && spec.matchMode() == MatchMode.IS_NOT_EMPTY;
+        return VehicleColdCqlMergeHelper.supportsNonEmptyJsonFieldPushdown(spec);
     }
 
     /**
@@ -2885,27 +1580,7 @@ public final class VehicleIncidentAggregator {
             IDatabaseRegistry dbRegistry,
             CommandStatusFilter filter
     ) {
-        if (db == null || db.getCommandStatusStore() == null) {
-            return false;
-        }
-        List<ResultTextPushdownTarget> targets = resolvePushdownTargets(
-                db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingNormalizedJsonFieldMethod);
-        return targets != null && !targets.isEmpty();
-    }
-
-    private static boolean supportsBoundedFieldScopedTokenScan(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            CommandStatusFilter filter,
-            VehicleIncidentSpec spec,
-            int cappedLimit
-    ) {
-        if (cappedLimit <= 0 || !supportsResultTextPushdown(spec)) {
-            return false;
-        }
-        boolean isPrefixOrContains = spec.matchMode() == MatchMode.STARTS_WITH
-                || spec.matchMode() == MatchMode.CONTAINS;
-        return isPrefixOrContains && supportsFieldScopedJsonPushdown(db, dbRegistry, filter);
+        return VehicleColdCqlMergeHelper.supportsFieldScopedJsonPushdown(db, dbRegistry, filter);
     }
 
     /**
@@ -2914,24 +1589,12 @@ public final class VehicleIncidentAggregator {
      * 10-year searches never stream hundreds of thousands of rows into JVM heap.
      */
     static int computeNonEmptyAdjudicationRowCap(int cappedLimit) {
-        if (cappedLimit <= 0) {
-            return 0;
-        }
-        return Math.min(Math.max(cappedLimit * 4, cappedLimit + 64), MAX_NON_EMPTY_ADJUDICATION_ROWS);
+        return VehicleColdCqlMergeHelper.computeNonEmptyAdjudicationRowCap(cappedLimit);
     }
 
     /**
      * Selects completed adjudication command statuses using PostgreSQL zero-index pushdown via
-     * reflection when available across all active backing command-status stores:
-     * <ol>
-     *   <li>For positive token queries ({@link MatchMode#EQUALS}, {@link MatchMode#CONTAINS},
-     *       {@link MatchMode#STARTS_WITH}), prefers field-scoped
-     *       {@code selectEntriesMatchingNormalizedJsonField(filter, "vehicleId", token, true, maxRows)},
-     *       falling back cleanly to {@code selectEntriesMatchingResultText(filter, token, true, maxRows)}.</li>
-     *   <li>For {@link MatchMode#IS_NOT_EMPTY}, uses
-     *       {@code selectEntriesWithNonEmptyJsonField(filter, "vehicleId", true, maxRows)}.</li>
-     *   <li>Otherwise falls back seamlessly to {@code db.getCommandStatusStore().select(filter)}.</li>
-     * </ol>
+     * reflection when available across all active backing command-status stores.
      */
     static Stream<ICommandStatus> selectCommandStatusesForSpec(
             IObsSystemDatabase db,
@@ -2939,7 +1602,7 @@ public final class VehicleIncidentAggregator {
             CommandStatusFilter filter,
             VehicleIncidentSpec spec
     ) {
-        return selectCommandStatusesForSpec(db, dbRegistry, filter, spec, 0).stream();
+        return VehicleColdCqlMergeHelper.selectCommandStatusesForSpec(db, dbRegistry, filter, spec);
     }
 
     static CommandStatusSelection selectCommandStatusesForSpec(
@@ -2949,339 +1612,7 @@ public final class VehicleIncidentAggregator {
             VehicleIncidentSpec spec,
             int maxRows
     ) {
-        ICommandStatusStore primaryStore = db != null ? db.getCommandStatusStore() : null;
-        if (primaryStore == null) {
-            return new CommandStatusSelection(Stream.empty(), false);
-        }
-        if (supportsResultTextPushdown(spec)) {
-            int effectiveMaxRows = Math.max(0, maxRows);
-            String normalizedAlnumToken = normalizeVehicleId(spec.normalizedVehicleId());
-            List<ResultTextPushdownTarget> fieldTargets = resolvePushdownTargets(
-                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingNormalizedJsonFieldMethod);
-            boolean attemptedFieldScoped = fieldTargets != null && !fieldTargets.isEmpty();
-            if (attemptedFieldScoped) {
-                Stream<ICommandStatus> pushed = invokeNormalizedJsonFieldPushdown(
-                        fieldTargets, ADJUDICATION_VEHICLE_ID_JSON_FIELD, normalizedAlnumToken, effectiveMaxRows);
-                if (pushed != null) {
-                    return new CommandStatusSelection(pushed, false, false, true, effectiveMaxRows > 0);
-                }
-            }
-            List<ResultTextPushdownTarget> resultTextTargets = resolvePushdownTargets(
-                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesMatchingResultTextMethod);
-            if (resultTextTargets != null && !resultTextTargets.isEmpty()) {
-                // If field-scoped pushdown was attempted with a row cap (adjMaxRows + 1) and failed
-                // at runtime, do not pass that cap to result::text pushdown (which can produce
-                // non-vehicleId false positives); keep maxRows = 1 for existence probes only.
-                int fallbackMaxRows = attemptedFieldScoped && effectiveMaxRows > 1 ? 0 : effectiveMaxRows;
-                Stream<ICommandStatus> pushed = invokeCommandStatusPushdown(
-                        resultTextTargets, normalizedAlnumToken, fallbackMaxRows);
-                if (pushed != null) {
-                    return new CommandStatusSelection(pushed, false, true);
-                }
-            }
-        } else if (supportsNonEmptyJsonFieldPushdown(spec)) {
-            int effectiveMaxRows = Math.max(0, maxRows);
-            List<ResultTextPushdownTarget> targets = resolvePushdownTargets(
-                    db, dbRegistry, filter, VehicleIncidentAggregator::findSelectEntriesWithNonEmptyJsonFieldMethod);
-            if (targets != null && !targets.isEmpty()) {
-                Stream<ICommandStatus> pushed = invokeCommandStatusPushdown(
-                        targets, ADJUDICATION_VEHICLE_ID_JSON_FIELD, effectiveMaxRows);
-                if (pushed != null) {
-                    return new CommandStatusSelection(pushed, effectiveMaxRows > 0);
-                }
-            }
-        }
-        return new CommandStatusSelection(primaryStore.select(filter), false);
-    }
-
-    private static List<ResultTextPushdownTarget> resolvePushdownTargets(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry,
-            CommandStatusFilter filter,
-            Function<Class<?>, Method> methodResolver
-    ) {
-        ICommandStatusStore directStore = db.getCommandStatusStore();
-        if (directStore != null) {
-            Method directMethod = methodResolver.apply(directStore.getClass());
-            if (directMethod != null) {
-                return List.of(new ResultTextPushdownTarget(directStore, directMethod, filter));
-            }
-        }
-
-        Collection<IObsSystemDatabase> obsDbs = extractUnderlyingObsDatabases(db, dbRegistry);
-        if (obsDbs == null || obsDbs.isEmpty()) {
-            return null;
-        }
-
-        List<ResultTextPushdownTarget> targets = new ArrayList<>();
-        for (IObsSystemDatabase subDb : obsDbs) {
-            if (subDb == null) {
-                continue;
-            }
-            ICommandStatusStore subStore = subDb.getCommandStatusStore();
-            if (isKnownEmptyCommandStatusStore(subStore)) {
-                continue;
-            }
-            CommandStatusFilter scopedFilter = scopeFilterForDatabase(filter, subDb);
-            if (scopedFilter == null) {
-                continue;
-            }
-            Method pushdownMethod = methodResolver.apply(subStore.getClass());
-            if (pushdownMethod == null) {
-                return null;
-            }
-            targets.add(new ResultTextPushdownTarget(subStore, pushdownMethod, scopedFilter));
-        }
-        return targets.isEmpty() ? null : targets;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Collection<IObsSystemDatabase> extractUnderlyingObsDatabases(
-            IObsSystemDatabase db,
-            IDatabaseRegistry dbRegistry
-    ) {
-        if (db instanceof IFederatedDatabase && dbRegistry != null && db == dbRegistry.getFederatedDatabase()) {
-            Collection<IObsSystemDatabase> registered = dbRegistry.getObsSystemDatabases();
-            if (registered != null) {
-                return registered;
-            }
-        }
-        if (db instanceof FederatedDatabase) {
-            try {
-                Method m = FederatedDatabase.class.getDeclaredMethod("getAllObsDatabases");
-                m.trySetAccessible();
-                Object res = m.invoke(db);
-                if (res instanceof Collection<?> col) {
-                    return (Collection<IObsSystemDatabase>) col;
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-            }
-        }
-        return null;
-    }
-
-    private static boolean isKnownEmptyCommandStatusStore(ICommandStatusStore store) {
-        // O(1) in-memory checks only: NEVER call isEmpty() or getNumRecords() on PostGIS stores,
-        // which execute SELECT COUNT(*) against the full historical command-status table.
-        // Use exact class checks for EmptyCommandStatusStore so concrete subclasses overriding
-        // selectEntries (e.g., store adapters or test doubles) are never misclassified as empty.
-        if (store == null
-                || store.getClass() == org.sensorhub.api.datastore.command.EmptyCommandStatusStore.class
-                || store.getClass() == org.sensorhub.impl.datastore.command.EmptyCommandStatusStore.class) {
-            return true;
-        }
-        return store instanceof InMemoryCommandStatusStore && store.isEmpty();
-    }
-
-    private static CommandStatusFilter scopeFilterForDatabase(CommandStatusFilter filter, IObsSystemDatabase subDb) {
-        if (filter == null || filter.getCommandFilter() == null) {
-            return filter;
-        }
-        CommandStreamFilter csFilter = filter.getCommandFilter().getCommandStreamFilter();
-        if (csFilter == null) {
-            return filter;
-        }
-        Collection<BigId> streamIds = csFilter.getInternalIDs();
-        if (streamIds == null || streamIds.isEmpty()) {
-            return filter;
-        }
-        Integer dbNum;
-        try {
-            dbNum = subDb.getDatabaseNum();
-        } catch (UnsupportedOperationException e) {
-            return filter;
-        }
-        if (dbNum == null) {
-            return filter;
-        }
-        int targetScope = dbNum;
-        List<BigId> matchingIds = new ArrayList<>(streamIds.size());
-        for (BigId id : streamIds) {
-            if (id != null && id.getScope() == targetScope) {
-                matchingIds.add(id);
-            }
-        }
-        if (matchingIds.isEmpty()) {
-            return null;
-        }
-        if (matchingIds.size() == streamIds.size()) {
-            return filter;
-        }
-        CommandFilter scopedCmdFilter = CommandFilter.Builder.from(filter.getCommandFilter())
-                .withCommandStreams(matchingIds)
-                .build();
-        return CommandStatusFilter.Builder.from(filter)
-                .withCommands(scopedCmdFilter)
-                .build();
-    }
-
-    private static Method findSelectEntriesMatchingResultTextMethod(Class<?> storeClass) {
-        return storeClass != null ? RESULT_TEXT_PUSHDOWN_METHOD_CACHE.get(storeClass).orElse(null) : null;
-    }
-
-    private static Method findSelectEntriesWithNonEmptyJsonFieldMethod(Class<?> storeClass) {
-        return storeClass != null ? NON_EMPTY_JSON_FIELD_PUSHDOWN_METHOD_CACHE.get(storeClass).orElse(null) : null;
-    }
-
-    private static Method findSelectEntriesMatchingNormalizedJsonFieldMethod(Class<?> storeClass) {
-        return storeClass != null ? NORMALIZED_JSON_FIELD_PUSHDOWN_METHOD_CACHE.get(storeClass).orElse(null) : null;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Stream<ICommandStatus> invokeCommandStatusPushdown(
-            List<ResultTextPushdownTarget> targets,
-            String filterArg,
-            int maxRows
-    ) {
-        int effectiveMaxRows = Math.max(0, maxRows);
-        List<Stream<Map.Entry<BigId, ICommandStatus>>> opened = new ArrayList<>(targets.size());
-        try {
-            for (ResultTextPushdownTarget target : targets) {
-                Object raw = target.method().invoke(
-                        target.store(),
-                        target.filter(),
-                        filterArg,
-                        true,
-                        effectiveMaxRows);
-                if (!(raw instanceof Stream<?> stream)) {
-                    closeAllQuietly(opened);
-                    return null;
-                }
-                opened.add((Stream<Map.Entry<BigId, ICommandStatus>>) stream);
-            }
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            closeAllQuietly(opened);
-            return null;
-        }
-        return mergePushdownStreams(opened, effectiveMaxRows);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Stream<ICommandStatus> invokeNormalizedJsonFieldPushdown(
-            List<ResultTextPushdownTarget> targets,
-            String jsonFieldName,
-            String normalizedAlnumToken,
-            int maxRows
-    ) {
-        int effectiveMaxRows = Math.max(0, maxRows);
-        List<Stream<Map.Entry<BigId, ICommandStatus>>> opened = new ArrayList<>(targets.size());
-        try {
-            for (ResultTextPushdownTarget target : targets) {
-                Object raw = target.method().invoke(
-                        target.store(),
-                        target.filter(),
-                        jsonFieldName,
-                        normalizedAlnumToken,
-                        true,
-                        effectiveMaxRows);
-                if (!(raw instanceof Stream<?> stream)) {
-                    closeAllQuietly(opened);
-                    return null;
-                }
-                opened.add((Stream<Map.Entry<BigId, ICommandStatus>>) stream);
-            }
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            closeAllQuietly(opened);
-            return null;
-        }
-        return mergePushdownStreams(opened, effectiveMaxRows);
-    }
-
-    private static Stream<ICommandStatus> mergePushdownStreams(
-            List<Stream<Map.Entry<BigId, ICommandStatus>>> opened,
-            int effectiveMaxRows
-    ) {
-        if (opened.size() == 1) {
-            Stream<ICommandStatus> single = opened.get(0)
-                    .filter(Objects::nonNull)
-                    .map(Map.Entry::getValue)
-                    .filter(Objects::nonNull);
-            return effectiveMaxRows > 0 ? single.limit(effectiveMaxRows) : single;
-        }
-
-        if (effectiveMaxRows <= 0) {
-            return opened.stream()
-                    .flatMap(s -> s.filter(Objects::nonNull).map(Map.Entry::getValue).filter(Objects::nonNull))
-                    .onClose(() -> closeAllQuietly(opened));
-        }
-
-        List<Iterator<ICommandStatus>> iterators = new ArrayList<>(opened.size());
-        ICommandStatus[] heads = new ICommandStatus[opened.size()];
-        try {
-            for (int i = 0; i < opened.size(); i++) {
-                Iterator<ICommandStatus> it = opened.get(i)
-                        .filter(Objects::nonNull)
-                        .map(Map.Entry::getValue)
-                        .filter(Objects::nonNull)
-                        .iterator();
-                iterators.add(it);
-                if (it.hasNext()) {
-                    heads[i] = it.next();
-                }
-            }
-        } catch (RuntimeException e) {
-            closeAllQuietly(opened);
-            return null;
-        }
-
-        Iterator<ICommandStatus> merged = new Iterator<>() {
-            int emitted = 0;
-
-            private int newestHeadIndex() {
-                int best = -1;
-                Instant bestTime = null;
-                for (int i = 0; i < heads.length; i++) {
-                    ICommandStatus cand = heads[i];
-                    if (cand == null) {
-                        continue;
-                    }
-                    Instant rt = cand.getReportTime();
-                    if (best == -1) {
-                        best = i;
-                        bestTime = rt;
-                    } else if (rt != null && (bestTime == null || rt.isAfter(bestTime))) {
-                        best = i;
-                        bestTime = rt;
-                    }
-                }
-                return best;
-            }
-
-            @Override
-            public boolean hasNext() {
-                return emitted < effectiveMaxRows && newestHeadIndex() >= 0;
-            }
-
-            @Override
-            public ICommandStatus next() {
-                int idx = newestHeadIndex();
-                if (emitted >= effectiveMaxRows || idx < 0) {
-                    throw new NoSuchElementException();
-                }
-                ICommandStatus out = heads[idx];
-                Iterator<ICommandStatus> it = iterators.get(idx);
-                heads[idx] = it.hasNext() ? it.next() : null;
-                emitted++;
-                return out;
-            }
-        };
-
-        return StreamSupport.stream(
-                        Spliterators.spliteratorUnknownSize(
-                                merged, Spliterator.ORDERED | Spliterator.NONNULL),
-                        false)
-                .onClose(() -> closeAllQuietly(opened));
-    }
-
-    private static void closeAllQuietly(List<Stream<Map.Entry<BigId, ICommandStatus>>> streams) {
-        for (Stream<Map.Entry<BigId, ICommandStatus>> s : streams) {
-            if (s != null) {
-                try {
-                    s.close();
-                } catch (Exception ignored) {
-                }
-            }
-        }
+        return VehicleColdCqlMergeHelper.selectCommandStatusesForSpec(db, dbRegistry, filter, spec, maxRows);
     }
 
     private static void enrichMissingAdjudicationsForMatchedOccupancies(
@@ -3374,7 +1705,8 @@ public final class VehicleIncidentAggregator {
                         }
                         ICommandStatus status = kv.getValue();
                         String statusKey = kv.getKey() != null ? bigIdLookupKey(kv.getKey()) : ("direct-" + seqBase);
-                        RawAdjudicationEntry parsed = parseRawAdjudicationStatus(status, statusKey, seqBase++, "");
+                        RawAdjudicationEntry parsed = VehicleStreamCacheManager.parseRawAdjudicationStatus(
+                                status, statusKey, seqBase++, "");
                         if (parsed == null || !targetObsIds.contains(parsed.occupancyObsId())) {
                             continue;
                         }
@@ -3466,7 +1798,7 @@ public final class VehicleIncidentAggregator {
             try (var stream = db.getCommandStatusStore().select(spanFilter)) {
                 var it = stream.iterator();
                 while (it.hasNext()) {
-                    RawAdjudicationEntry parsed = parseRawAdjudicationStatus(
+                    RawAdjudicationEntry parsed = VehicleStreamCacheManager.parseRawAdjudicationStatus(
                             it.next(), "span-" + fbSeq, fbSeq, singleCsKey);
                     fbSeq++;
                     if (parsed == null || !fallbackObsIds.contains(parsed.occupancyObsId())) {
@@ -3605,7 +1937,7 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private static boolean isAdjudicationCommandStream(org.sensorhub.api.command.ICommandStreamInfo cs) {
+    static boolean isAdjudicationCommandStream(org.sensorhub.api.command.ICommandStreamInfo cs) {
         if (cs == null) {
             return false;
         }
@@ -3621,1091 +1953,7 @@ public final class VehicleIncidentAggregator {
                 && RADHelper.DEF_ADJUDICATION.equals(cs.getRecordStructure().getDefinition());
     }
 
-    private static void pruneOcrRecordsBefore(OcrSearchCacheSlot slot, Instant cutoffFloor) {
-        if (cutoffFloor == null || slot.allRecords.isEmpty()) {
-            return;
-        }
-        boolean anyExpired = false;
-        for (CachedOcrObsRecord rec : slot.allRecords) {
-            if (rec.effectiveTime().isBefore(cutoffFloor)) {
-                anyExpired = true;
-                break;
-            }
-        }
-        if (!anyExpired) {
-            return;
-        }
-        List<CachedOcrObsRecord> surviving = new ArrayList<>(slot.allRecords.size());
-        for (CachedOcrObsRecord rec : slot.allRecords) {
-            if (!rec.effectiveTime().isBefore(cutoffFloor)) {
-                surviving.add(rec);
-            }
-        }
-        rebuildOcrSlotIndexes(slot, surviving);
-    }
-
-    private static void evictOldestOcrRecords(OcrSearchCacheSlot slot) {
-        int currentSize = slot.allRecords.size();
-        if (currentSize <= slot.maxCachedEntries) {
-            return;
-        }
-        slot.allRecords.sort(Comparator.comparing(CachedOcrObsRecord::effectiveTime));
-        int targetSize = Math.max(1, slot.maxCachedEntries - Math.max(1, slot.maxCachedEntries / 8));
-        if (targetSize >= currentSize) {
-            targetSize = slot.maxCachedEntries;
-        }
-        int evictCount = currentSize - targetSize;
-        List<CachedOcrObsRecord> surviving = new ArrayList<>(slot.allRecords.subList(evictCount, currentSize));
-        Instant newFloor = surviving.get(0).effectiveTime();
-        if (slot.hotWindowStart == null || newFloor.isAfter(slot.hotWindowStart)) {
-            slot.hotWindowStart = newFloor;
-        }
-        rebuildOcrSlotIndexes(slot, surviving);
-    }
-
-    private static void rebuildOcrSlotIndexes(OcrSearchCacheSlot slot, List<CachedOcrObsRecord> surviving) {
-        slot.allRecords.clear();
-        slot.allRecords.addAll(surviving);
-        slot.seenObsIds.clear();
-        slot.byNormValue.clear();
-        slot.bestByOccObsId.clear();
-        for (CachedOcrObsRecord rec : surviving) {
-            if (!rec.obsKeyStr().isEmpty()) {
-                slot.seenObsIds.add(rec.obsKeyStr());
-            }
-            slot.byNormValue.computeIfAbsent(rec.summary().normalizedValue(), k -> new ArrayList<>()).add(rec);
-            CachedOcrObsRecord prevBest = slot.bestByOccObsId.get(rec.occObsId());
-            if (prevBest == null || rec.summary().confidence() >= prevBest.summary().confidence()) {
-                slot.bestByOccObsId.put(rec.occObsId(), rec);
-            }
-        }
-    }
-
-    private static void ingestCachedOcrRecord(OcrSearchCacheSlot slot, BigId obsKey, IObsData obs) {
-        if (obs == null || obs.getResult() == null) {
-            return;
-        }
-        String dsKey = bigIdLookupKey(obs.getDataStreamID());
-        if (!dsKey.isEmpty()) {
-            Instant rt = obs.getResultTime() != null ? obs.getResultTime() : obs.getPhenomenonTime();
-            if (rt != null) {
-                slot.watermarkByStreamKey.merge(dsKey, rt, (prev, curr) -> curr.isAfter(prev) ? curr : prev);
-            }
-        }
-        String keyStr = obsKey != null ? bigIdLookupKey(obsKey) : null;
-        if (keyStr != null && slot.seenObsIds.contains(keyStr)) {
-            return;
-        }
-        try {
-            VehicleOcrResult ocr = VehicleOcrResult.toVehicleOcrResult(obs.getResult());
-            String occObsId = nonNull(ocr.getOccupancyObsId()).trim();
-            if (occObsId.isEmpty()) {
-                return;
-            }
-            if (keyStr != null) {
-                slot.seenObsIds.add(keyStr);
-            }
-            String candNorm = !ocr.getNormalizedValue().isBlank()
-                    ? normalizeVehicleId(ocr.getNormalizedValue())
-                    : normalizeVehicleId(ocr.getValue());
-            OcrMatchSummary summary = toOcrSummary(ocr, candNorm);
-            CachedOcrObsRecord rec = new CachedOcrObsRecord(
-                    keyStr != null ? keyStr : "",
-                    occObsId,
-                    summary,
-                    dsKey,
-                    obs.getPhenomenonTime(),
-                    obs.getResultTime()
-            );
-            slot.allRecords.add(rec);
-            slot.byNormValue.computeIfAbsent(candNorm, k -> new ArrayList<>()).add(rec);
-            CachedOcrObsRecord prevBest = slot.bestByOccObsId.get(occObsId);
-            if (prevBest == null || summary.confidence() >= prevBest.summary().confidence()) {
-                slot.bestByOccObsId.put(occObsId, rec);
-            }
-            if (slot.allRecords.size() > slot.maxCachedEntries) {
-                evictOldestOcrRecords(slot);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static void scanOcrFilterIntoSlot(IObsStore obsStore, OcrSearchCacheSlot slot, ObsFilter filter) {
-        try (var stream = obsStore.selectEntries(filter)) {
-            stream.forEach(kv -> {
-                if (kv != null) {
-                    ingestCachedOcrRecord(slot, kv.getKey(), kv.getValue());
-                }
-            });
-        }
-    }
-
-    private static void applyOcrCqlPushdown(ObsFilter.Builder filterBuilder, VehicleIncidentSpec spec) {
-        String normQuery = normalizeVehicleId(spec.normalizedVehicleId());
-        if (normQuery.isEmpty()) {
-            return;
-        }
-        switch (spec.matchMode()) {
-            case EQUALS -> filterBuilder.withCQLFilter("normalizedValue = '" + normQuery + "'");
-            case STARTS_WITH -> {
-                if (normQuery.length() >= 2) {
-                    filterBuilder.withCQLFilter("normalizedValue LIKE '" + normQuery + "%'");
-                }
-            }
-            case CONTAINS -> {
-                if (normQuery.length() >= 2) {
-                    filterBuilder.withCQLFilter("normalizedValue LIKE '%" + normQuery + "%'");
-                }
-            }
-            default -> {
-            }
-        }
-    }
-
-    private static void collectMatchingOcrFromStore(
-            IObsStore obsStore,
-            ObsFilter filter,
-            VehicleIncidentSpec spec,
-            Map<String, String> ocrStreamToLaneByKey,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        try (var stream = obsStore.select(filter)) {
-            stream.forEach(obs -> {
-                if (obs == null || obs.getResult() == null) {
-                    return;
-                }
-                try {
-                    VehicleOcrResult ocr = VehicleOcrResult.toVehicleOcrResult(obs.getResult());
-                    String occObsId = nonNull(ocr.getOccupancyObsId()).trim();
-                    if (occObsId.isEmpty()) {
-                        return;
-                    }
-                    String candNorm = !ocr.getNormalizedValue().isBlank()
-                            ? normalizeVehicleId(ocr.getNormalizedValue())
-                            : normalizeVehicleId(ocr.getValue());
-                    if (!spec.matchMode().matches(candNorm, spec.normalizedVehicleId())) {
-                        return;
-                    }
-                    OcrMatchSummary summary = toOcrSummary(ocr, candNorm);
-                    OcrMatchSummary prev = ocrByObsId.get(occObsId);
-                    if (prev == null || summary.confidence() >= prev.confidence()) {
-                        ocrByObsId.put(occObsId, summary);
-                    }
-                    String laneUid = ocrStreamToLaneByKey.getOrDefault(bigIdLookupKey(obs.getDataStreamID()), "");
-                    if (!laneUid.isBlank()) {
-                        ocrLaneByObsId.putIfAbsent(occObsId, laneUid);
-                    }
-                    ocrMatchedObsIds.add(occObsId);
-                    if (matchedRecencyByObsId != null) {
-                        Instant obsTime = obs.getResultTime() != null
-                                ? obs.getResultTime()
-                                : (obs.getPhenomenonTime() != null ? obs.getPhenomenonTime() : Instant.EPOCH);
-                        matchedRecencyByObsId.merge(occObsId, obsTime, VehicleIncidentAggregator::maxInstant);
-                    }
-                } catch (Exception ignored) {
-                }
-            });
-        }
-    }
-
-    private static final long[] BOUNDED_OCR_CHUNK_DAYS = {30L, 90L, 365L};
-    private static final long[] BOUNDED_FILTERED_OCR_CHUNK_DAYS = {30L, 90L, 365L, 1095L};
-    private static final int MAX_FALLBACK_OCR_CHUNKS_WHEN_COUNT_UNAVAILABLE = 12;
-
-    private static ObsFilter.Builder buildOcrTimeRangeFilterBuilder(
-            Set<BigId> ocrStreamIds,
-            Instant resultStart,
-            Instant resultEnd
-    ) {
-        Instant phenStart = subtractSecondsClamped(resultStart, 3_600L);
-        Instant phenEnd = addSecondsClamped(resultEnd, 120L);
-        return new ObsFilter.Builder()
-                .withDataStreams(ocrStreamIds)
-                .withPhenomenonTimeDuring(phenStart, phenEnd)
-                .withResultTimeDuring(resultStart, clampSqlEnd(resultEnd));
-    }
-
-    private static Long tryCountOcrObservationsInRange(
-            IObsStore obsStore,
-            Set<BigId> ocrStreamIds,
-            Instant resultStart,
-            Instant resultEnd
-    ) {
-        if (obsStore == null || ocrStreamIds == null || ocrStreamIds.isEmpty()
-                || resultStart == null || resultEnd == null || resultEnd.isBefore(resultStart)) {
-            return 0L;
-        }
-        ObsFilter countFilter = buildOcrTimeRangeFilterBuilder(ocrStreamIds, resultStart, resultEnd).build();
-        try {
-            long count = obsStore.countMatchingEntries(countFilter);
-            return Math.max(0L, count);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private static void countOcrObservationsInRange(
-            IObsStore obsStore,
-            Set<BigId> ocrStreamIds,
-            Instant resultStart,
-            Instant resultEnd,
-            AtomicLong skippedOcrCount,
-            AtomicBoolean ocrRangeTruncated
-    ) {
-        if (obsStore == null || ocrStreamIds == null || ocrStreamIds.isEmpty()
-                || resultStart == null || resultEnd == null || resultEnd.isBefore(resultStart)) {
-            return;
-        }
-        ObsFilter.Builder filterBuilder = buildOcrTimeRangeFilterBuilder(ocrStreamIds, resultStart, resultEnd);
-        try {
-            long count = obsStore.countMatchingEntries(filterBuilder.build());
-            if (count > 0L && skippedOcrCount != null) {
-                skippedOcrCount.addAndGet(count);
-            }
-            return;
-        } catch (Exception ignored) {
-            // Fall back to a bounded 1-row probe so a count failure never causes an unbounded
-            // scan or falsely reports truncated=false.
-        }
-        ObsFilter probeFilter = buildOcrTimeRangeFilterBuilder(ocrStreamIds, resultStart, resultEnd)
-                .withLimit(1L)
-                .build();
-        try (var probe = obsStore.select(probeFilter)) {
-            if (probe.findFirst().isPresent() && ocrRangeTruncated != null) {
-                ocrRangeTruncated.set(true);
-            }
-        } catch (Exception ignored) {
-            if (ocrRangeTruncated != null) {
-                ocrRangeTruncated.set(true);
-            }
-        }
-    }
-
-    private static void scanBoundedOcrRangeBackward(
-            IObsStore obsStore,
-            Set<BigId> ocrStreamIds,
-            Instant rangeStart,
-            Instant rangeEnd,
-            int cappedLimit,
-            VehicleIncidentSpec spec,
-            Map<String, String> ocrStreamToLaneByKey,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            AtomicLong skippedOcrCount,
-            AtomicBoolean ocrRangeTruncated
-    ) {
-        if (rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart) || ocrStreamIds.isEmpty()) {
-            return;
-        }
-        if (ocrMatchedObsIds.size() >= cappedLimit) {
-            countOcrObservationsInRange(
-                    obsStore, ocrStreamIds, rangeStart, rangeEnd, skippedOcrCount, ocrRangeTruncated);
-            return;
-        }
-
-        Instant chunkEnd = rangeEnd;
-        int chunkIndex = 0;
-        while (!chunkEnd.isBefore(rangeStart)) {
-            long chunkDays = chunkIndex < BOUNDED_OCR_CHUNK_DAYS.length
-                    ? BOUNDED_OCR_CHUNK_DAYS[chunkIndex]
-                    : 365L;
-            Instant proposedStart = subtractSecondsClamped(chunkEnd, chunkDays * 86_400L);
-            Instant chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
-            if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
-                chunkStart = rangeStart;
-            }
-
-            int matchedBefore = ocrMatchedObsIds.size();
-            ObsFilter chunkFilter = buildOcrTimeRangeFilterBuilder(ocrStreamIds, chunkStart, chunkEnd).build();
-            collectMatchingOcrFromStore(
-                    obsStore,
-                    chunkFilter,
-                    spec,
-                    ocrStreamToLaneByKey,
-                    ocrByObsId,
-                    ocrLaneByObsId,
-                    ocrMatchedObsIds,
-                    null
-            );
-
-            if (!chunkStart.isAfter(rangeStart)) {
-                break;
-            }
-
-            Instant remainingEnd = chunkStart.minusMillis(1L);
-            if (remainingEnd.isBefore(rangeStart)) {
-                break;
-            }
-
-            if (ocrMatchedObsIds.size() >= cappedLimit) {
-                countOcrObservationsInRange(
-                        obsStore, ocrStreamIds, rangeStart, remainingEnd, skippedOcrCount, ocrRangeTruncated);
-                break;
-            }
-
-            if (ocrMatchedObsIds.size() == matchedBefore) {
-                Long remainingCount = tryCountOcrObservationsInRange(
-                        obsStore, ocrStreamIds, rangeStart, remainingEnd);
-                if (remainingCount != null && remainingCount <= 0L) {
-                    break;
-                }
-                if (remainingCount == null && chunkIndex + 1 >= MAX_FALLBACK_OCR_CHUNKS_WHEN_COUNT_UNAVAILABLE) {
-                    ObsFilter tailFilter = buildOcrTimeRangeFilterBuilder(
-                            ocrStreamIds, rangeStart, remainingEnd).build();
-                    collectMatchingOcrFromStore(
-                            obsStore,
-                            tailFilter,
-                            spec,
-                            ocrStreamToLaneByKey,
-                            ocrByObsId,
-                            ocrLaneByObsId,
-                            ocrMatchedObsIds,
-                            null
-                    );
-                    break;
-                }
-            }
-
-            chunkEnd = remainingEnd;
-            chunkIndex++;
-        }
-    }
-
-    private static boolean matchesOcrObsForSpec(
-            IObsData obs,
-            VehicleIncidentSpec spec,
-            Set<String> alreadyMatchedObsIds
-    ) {
-        if (obs == null || obs.getResult() == null) {
-            return false;
-        }
-        try {
-            VehicleOcrResult ocr = VehicleOcrResult.toVehicleOcrResult(obs.getResult());
-            String occObsId = nonNull(ocr.getOccupancyObsId()).trim();
-            if (occObsId.isEmpty()) {
-                return false;
-            }
-            if (alreadyMatchedObsIds != null && alreadyMatchedObsIds.contains(occObsId)) {
-                return false;
-            }
-            String candNorm = !ocr.getNormalizedValue().isBlank()
-                    ? normalizeVehicleId(ocr.getNormalizedValue())
-                    : normalizeVehicleId(ocr.getValue());
-            return spec.matchMode().matches(candNorm, spec.normalizedVehicleId());
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    /**
-     * Bounded existence probe ({@code limit=1}) for a filtered OCR match in {@code [rangeStart, rangeEnd]}.
-     * Uses CQL2 pushdown without a Java {@code valuePredicate} first so tiered Parquet/PostGIS stores
-     * stay on their fast bounded-merge + OCR catalog-pruning path; only falls back to a {@code limit=1}
-     * value-predicate probe if CQL pushdown was inapplicable (e.g., 1-character prefix/substring) or the
-     * backing store ignored the CQL filter (e.g., H2 {@code MVObsStoreImpl}).
-     */
-    private static boolean hasMatchingOcrInRange(
-            IObsStore obsStore,
-            Set<BigId> ocrStreamIds,
-            Instant rangeStart,
-            Instant rangeEnd,
-            VehicleIncidentSpec spec,
-            Set<String> alreadyMatchedObsIds
-    ) {
-        if (obsStore == null || ocrStreamIds == null || ocrStreamIds.isEmpty()
-                || rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart)) {
-            return false;
-        }
-        ObsFilter.Builder probeBuilder = buildOcrTimeRangeFilterBuilder(ocrStreamIds, rangeStart, rangeEnd);
-        applyOcrCqlPushdown(probeBuilder, spec);
-        ObsFilter cqlProbeFilter = probeBuilder.withLimit(1L).build();
-        if (cqlProbeFilter.getCQLFilter() != null) {
-            try (var probe = obsStore.select(cqlProbeFilter)) {
-                var first = probe.findFirst();
-                if (first.isEmpty()) {
-                    return false;
-                }
-                if (matchesOcrObsForSpec(first.get(), spec, alreadyMatchedObsIds)) {
-                    return true;
-                }
-            } catch (Exception ignored) {
-                return true;
-            }
-        }
-        ObsFilter predicateProbeFilter = buildOcrTimeRangeFilterBuilder(ocrStreamIds, rangeStart, rangeEnd)
-                .withValuePredicate(obs -> matchesOcrObsForSpec(obs, spec, alreadyMatchedObsIds))
-                .withLimit(1L)
-                .build();
-        try (var probe = obsStore.select(predicateProbeFilter)) {
-            return probe.findFirst().isPresent();
-        } catch (Exception ignored) {
-            return true;
-        }
-    }
-
-    /**
-     * Bounded backward cold OCR scan for filtered match modes ({@code STARTS_WITH}, {@code CONTAINS},
-     * and hot-satisfied {@code EQUALS}) when {@code cappedLimit > 0}. Avoids streaming multi-year
-     * cold Parquet shards once {@code cappedLimit} newer matches at or after the current chunk
-     * floor are already collected, while running at most one {@code limit=1} CQL probe on
-     * exact-boundary ties so {@code truncated} remains exact.
-     */
-    private static void scanBoundedFilteredOcrRangeBackward(
-            IObsStore obsStore,
-            Set<BigId> ocrStreamIds,
-            Instant rangeStart,
-            Instant rangeEnd,
-            int cappedLimit,
-            VehicleIncidentSpec spec,
-            Map<String, String> ocrStreamToLaneByKey,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            AtomicBoolean ocrRangeTruncated,
-            Map<String, Instant> matchedRecencyByObsId,
-            AtomicBoolean adjHitCap
-    ) {
-        if (rangeStart == null || rangeEnd == null || rangeEnd.isBefore(rangeStart) || ocrStreamIds.isEmpty()) {
-            return;
-        }
-        Map<String, Instant> effectiveRecency = matchedRecencyByObsId != null
-                ? matchedRecencyByObsId
-                : new HashMap<>();
-        int matchesAtOrAfterRangeEnd = countMatchesAtOrAfter(effectiveRecency, rangeEnd);
-        if (matchesAtOrAfterRangeEnd > cappedLimit) {
-            return;
-        }
-        if (matchesAtOrAfterRangeEnd == cappedLimit) {
-            if (effectiveRecency.size() <= cappedLimit
-                    && (adjHitCap == null || !adjHitCap.get())
-                    && hasMatchingOcrInRange(
-                            obsStore, ocrStreamIds, rangeStart, rangeEnd, spec, effectiveRecency.keySet())
-                    && ocrRangeTruncated != null) {
-                ocrRangeTruncated.set(true);
-            }
-            return;
-        }
-
-        Instant chunkEnd = rangeEnd;
-        int chunkIndex = 0;
-        while (!chunkEnd.isBefore(rangeStart)) {
-            long chunkDays = chunkIndex < BOUNDED_FILTERED_OCR_CHUNK_DAYS.length
-                    ? BOUNDED_FILTERED_OCR_CHUNK_DAYS[chunkIndex]
-                    : 1095L;
-            Instant proposedStart = subtractSecondsClamped(chunkEnd, chunkDays * 86_400L);
-            Instant chunkStart = proposedStart.isBefore(rangeStart) ? rangeStart : proposedStart;
-            if (chunkStart.equals(chunkEnd) && chunkStart.isAfter(rangeStart)) {
-                chunkStart = rangeStart;
-            }
-
-            int matchedBefore = ocrMatchedObsIds.size();
-            ObsFilter.Builder chunkFilterBuilder = buildOcrTimeRangeFilterBuilder(ocrStreamIds, chunkStart, chunkEnd);
-            applyOcrCqlPushdown(chunkFilterBuilder, spec);
-            collectMatchingOcrFromStore(
-                    obsStore,
-                    chunkFilterBuilder.build(),
-                    spec,
-                    ocrStreamToLaneByKey,
-                    ocrByObsId,
-                    ocrLaneByObsId,
-                    ocrMatchedObsIds,
-                    effectiveRecency
-            );
-
-            if (!chunkStart.isAfter(rangeStart)) {
-                break;
-            }
-
-            Instant remainingEnd = chunkStart.minusMillis(1L);
-            if (remainingEnd.isBefore(rangeStart)) {
-                break;
-            }
-
-            int matchesAtOrAfterChunkStart = countMatchesAtOrAfter(effectiveRecency, chunkStart);
-            if (matchesAtOrAfterChunkStart > cappedLimit) {
-                break;
-            }
-            if (matchesAtOrAfterChunkStart == cappedLimit) {
-                if (effectiveRecency.size() <= cappedLimit
-                        && (adjHitCap == null || !adjHitCap.get())
-                        && hasMatchingOcrInRange(
-                                obsStore, ocrStreamIds, rangeStart, remainingEnd, spec, effectiveRecency.keySet())
-                        && ocrRangeTruncated != null) {
-                    ocrRangeTruncated.set(true);
-                }
-                break;
-            }
-
-            if (ocrMatchedObsIds.size() == matchedBefore) {
-                Long remainingCount = tryCountOcrObservationsInRange(
-                        obsStore, ocrStreamIds, rangeStart, remainingEnd);
-                if (remainingCount != null && remainingCount <= 0L) {
-                    break;
-                }
-                if (remainingCount == null && chunkIndex + 1 >= MAX_FALLBACK_OCR_CHUNKS_WHEN_COUNT_UNAVAILABLE) {
-                    ObsFilter.Builder tailFilterBuilder = buildOcrTimeRangeFilterBuilder(
-                            ocrStreamIds, rangeStart, remainingEnd);
-                    applyOcrCqlPushdown(tailFilterBuilder, spec);
-                    collectMatchingOcrFromStore(
-                            obsStore,
-                            tailFilterBuilder.build(),
-                            spec,
-                            ocrStreamToLaneByKey,
-                            ocrByObsId,
-                            ocrLaneByObsId,
-                            ocrMatchedObsIds,
-                            effectiveRecency
-                    );
-                    break;
-                }
-            }
-
-            chunkEnd = remainingEnd;
-            chunkIndex++;
-        }
-    }
-
-    private static OcrHotContext scanVehicleOcrHotCache(
-            IObsSystemDatabase db,
-            IObsStore obsStore,
-            String[] explicitLanes,
-            Set<String> allowedLaneFilter,
-            LaneTopology laneTopology,
-            Instant start,
-            Instant end,
-            VehicleIncidentSpec spec,
-            Instant nowWall,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            Map<String, Instant> matchedRecencyByObsId
-    ) {
-        Map<BigId, String> ocrStreamToLane = findVehicleOcrStreams(db, explicitLanes, allowedLaneFilter, laneTopology);
-        if (ocrStreamToLane.isEmpty()) {
-            return OcrHotContext.EMPTY;
-        }
-        Map<String, String> ocrStreamToLaneByKey = new HashMap<>(ocrStreamToLane.size() * 2);
-        for (Map.Entry<BigId, String> e : ocrStreamToLane.entrySet()) {
-            ocrStreamToLaneByKey.put(bigIdLookupKey(e.getKey()), e.getValue());
-        }
-
-        Instant widenedStart = start != null ? subtractSecondsClamped(start, 3_600L) : null;
-        Instant widenedEnd = end != null ? addSecondsClamped(end, 120L) : null;
-
-        // Per-database bounded rolling hot-window cache with per-stream watermarks so enabling OCR on
-        // a new lane, restarting after years of operation, or running 15m..30d searches never scans
-        // multi-year cold Parquet archives on warmup.
-        String cacheKey = String.valueOf(System.identityHashCode(db));
-        if (OCR_CACHE_BY_KEY.size() > MAX_DB_CACHE_SLOTS) {
-            OCR_CACHE_BY_KEY.entrySet().removeIf(e -> e.getValue().dbRef.get() == null);
-            if (OCR_CACHE_BY_KEY.size() > MAX_DB_CACHE_SLOTS) {
-                OCR_CACHE_BY_KEY.clear();
-            }
-        }
-        OcrSearchCacheSlot slot = OCR_CACHE_BY_KEY.compute(cacheKey, (k, existing) ->
-                (existing == null || existing.dbRef.get() != db) ? new OcrSearchCacheSlot(db) : existing);
-
-        Instant anchorEnd = (end != null && end.isBefore(MAX_SAFE_SQL_INSTANT) && end.isAfter(nowWall))
-                ? end
-                : nowWall;
-        Instant warmupEnd = addSecondsClamped(anchorEnd, 3_600L);
-        Instant rollingFloor = subtractSecondsClamped(
-                nowWall.minus(HOT_CACHE_WINDOW), HOT_CACHE_BOUNDARY_SLACK.getSeconds());
-
-        List<CachedOcrObsRecord> candidates = null;
-        Instant slotHotStart = null;
-        boolean cacheReady = false;
-        synchronized (slot) {
-            try {
-                if (slot.hotWindowStart == null) {
-                    slot.hotWindowStart = rollingFloor;
-                } else if (rollingFloor.isAfter(slot.hotWindowStart.plusSeconds(ACTIVE_WATERMARK_COALESCE_SECONDS))) {
-                    slot.hotWindowStart = rollingFloor;
-                    pruneOcrRecordsBefore(slot, slot.hotWindowStart);
-                }
-
-                Set<BigId> unseenStreamIds = new LinkedHashSet<>();
-                Set<BigId> emptyWarmedStreamIds = new LinkedHashSet<>();
-                Map<BigId, Instant> activeWarmedStreams = new LinkedHashMap<>();
-                for (BigId dsId : ocrStreamToLane.keySet()) {
-                    String dsKey = bigIdLookupKey(dsId);
-                    if (!slot.loadedStreamKeys.contains(dsKey)) {
-                        unseenStreamIds.add(dsId);
-                    } else {
-                        Instant wm = slot.watermarkByStreamKey.get(dsKey);
-                        if (wm == null) {
-                            emptyWarmedStreamIds.add(dsId);
-                        } else {
-                            activeWarmedStreams.put(dsId, wm);
-                        }
-                    }
-                }
-
-                Instant hotPhenStart = subtractSecondsClamped(slot.hotWindowStart, 3_600L);
-                if (!unseenStreamIds.isEmpty()) {
-                    ObsFilter unseenFilter = new ObsFilter.Builder()
-                            .withDataStreams(unseenStreamIds)
-                            .withPhenomenonTimeDuring(hotPhenStart, warmupEnd)
-                            .withResultTimeDuring(slot.hotWindowStart, warmupEnd)
-                            .build();
-                    scanOcrFilterIntoSlot(obsStore, slot, unseenFilter);
-                    for (BigId dsId : unseenStreamIds) {
-                        slot.loadedStreamKeys.add(bigIdLookupKey(dsId));
-                    }
-                }
-
-                if (!emptyWarmedStreamIds.isEmpty()) {
-                    ObsFilter emptyFilter = new ObsFilter.Builder()
-                            .withDataStreams(emptyWarmedStreamIds)
-                            .withPhenomenonTimeDuring(hotPhenStart, warmupEnd)
-                            .withResultTimeDuring(slot.hotWindowStart, warmupEnd)
-                            .build();
-                    scanOcrFilterIntoSlot(obsStore, slot, emptyFilter);
-                }
-
-                if (!activeWarmedStreams.isEmpty()) {
-                    Instant maxWm = Instant.EPOCH;
-                    for (Instant wm : activeWarmedStreams.values()) {
-                        if (wm.isAfter(maxWm)) {
-                            maxWm = wm;
-                        }
-                    }
-                    Instant baseEnd = maxWm.isAfter(anchorEnd) ? maxWm : anchorEnd;
-                    Instant deltaEnd = addSecondsClamped(baseEnd, 3_600L);
-                    Instant recentCutoff = subtractSecondsClamped(maxWm, ACTIVE_WATERMARK_COALESCE_SECONDS);
-
-                    Set<BigId> recentStreams = new LinkedHashSet<>();
-                    Instant minRecentWm = null;
-                    Map<BigId, Instant> idleStreams = new LinkedHashMap<>();
-                    for (Map.Entry<BigId, Instant> e : activeWarmedStreams.entrySet()) {
-                        Instant wm = e.getValue();
-                        if (!wm.isBefore(recentCutoff)) {
-                            recentStreams.add(e.getKey());
-                            if (minRecentWm == null || wm.isBefore(minRecentWm)) {
-                                minRecentWm = wm;
-                            }
-                        } else {
-                            idleStreams.put(e.getKey(), wm);
-                        }
-                    }
-
-                    if (!recentStreams.isEmpty() && minRecentWm != null) {
-                        Instant deltaStart = subtractSecondsClamped(minRecentWm, 120L);
-                        Instant deltaPhenStart = subtractSecondsClamped(deltaStart, 3_600L);
-                        ObsFilter deltaFilter = new ObsFilter.Builder()
-                                .withDataStreams(recentStreams)
-                                .withPhenomenonTimeDuring(deltaPhenStart, deltaEnd)
-                                .withResultTimeDuring(deltaStart, deltaEnd)
-                                .build();
-                        scanOcrFilterIntoSlot(obsStore, slot, deltaFilter);
-                    }
-
-                    for (Map.Entry<BigId, Instant> idle : idleStreams.entrySet()) {
-                        Instant idleStart = idle.getValue().plusMillis(1L);
-                        if (idleStart.isAfter(deltaEnd)) {
-                            continue;
-                        }
-                        Instant idlePhenStart = subtractSecondsClamped(idleStart, 3_600L);
-                        ObsFilter idleFilter = new ObsFilter.Builder()
-                                .withDataStreams(Set.of(idle.getKey()))
-                                .withPhenomenonTimeDuring(idlePhenStart, deltaEnd)
-                                .withResultTimeDuring(idleStart, deltaEnd)
-                                .build();
-                        scanOcrFilterIntoSlot(obsStore, slot, idleFilter);
-                    }
-                }
-
-                if (spec.matchMode() == MatchMode.EQUALS) {
-                    List<CachedOcrObsRecord> exact = slot.byNormValue.get(normalizeVehicleId(spec.normalizedVehicleId()));
-                    candidates = exact != null ? new ArrayList<>(exact) : List.of();
-                } else {
-                    candidates = new ArrayList<>(slot.allRecords);
-                }
-                slotHotStart = slot.hotWindowStart;
-                cacheReady = true;
-            } catch (Exception ignored) {
-                candidates = null;
-                cacheReady = false;
-            }
-        }
-
-        if (cacheReady && candidates != null && slotHotStart != null) {
-            if (widenedEnd == null || !widenedEnd.isBefore(slotHotStart)) {
-                for (CachedOcrObsRecord rec : candidates) {
-                    String laneUid = ocrStreamToLaneByKey.get(rec.dsKey());
-                    if (laneUid == null) {
-                        continue;
-                    }
-                    Instant pt = rec.phenomenonTime();
-                    Instant rt = rec.resultTime();
-                    if (widenedStart != null && pt != null && pt.isBefore(widenedStart)) {
-                        continue;
-                    }
-                    if (widenedEnd != null && pt != null && pt.isAfter(widenedEnd)) {
-                        continue;
-                    }
-                    if (start != null && rt != null && rt.isBefore(start)) {
-                        continue;
-                    }
-                    if (widenedEnd != null && rt != null && rt.isAfter(widenedEnd)) {
-                        continue;
-                    }
-                    String candNorm = rec.summary().normalizedValue();
-                    if (!spec.matchMode().matches(candNorm, spec.normalizedVehicleId())) {
-                        continue;
-                    }
-                    String occObsId = rec.occObsId();
-                    OcrMatchSummary prev = ocrByObsId.get(occObsId);
-                    if (prev == null || rec.summary().confidence() >= prev.confidence()) {
-                        ocrByObsId.put(occObsId, rec.summary());
-                    }
-                    if (!laneUid.isBlank()) {
-                        ocrLaneByObsId.putIfAbsent(occObsId, laneUid);
-                    }
-                    ocrMatchedObsIds.add(occObsId);
-                    if (matchedRecencyByObsId != null) {
-                        matchedRecencyByObsId.merge(
-                                occObsId, rec.effectiveTime(), VehicleIncidentAggregator::maxInstant);
-                    }
-                }
-            }
-            return new OcrHotContext(
-                    ocrStreamToLane, ocrStreamToLaneByKey, widenedStart, widenedEnd, warmupEnd, true, slotHotStart);
-        }
-
-        return new OcrHotContext(
-                ocrStreamToLane, ocrStreamToLaneByKey, widenedStart, widenedEnd, warmupEnd, false, null);
-    }
-
-    private static void scanVehicleOcrPreHotStandard(
-            IObsStore obsStore,
-            OcrHotContext ocrHotCtx,
-            Instant start,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            AtomicLong skippedPreHotOcrCount,
-            AtomicBoolean ocrPreHotTruncated,
-            Map<String, Instant> matchedRecencyByObsId,
-            AtomicBoolean adjHitCap
-    ) {
-        Instant slotHotStart = ocrHotCtx.slotHotStart();
-        Instant widenedEnd = ocrHotCtx.widenedEnd();
-        Instant effectivePreStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-        boolean boundedWildcard = spec.matchMode() == MatchMode.IS_NOT_EMPTY && cappedLimit > 0;
-        boolean boundedPrefixOrContains = (spec.matchMode() == MatchMode.STARTS_WITH
-                || spec.matchMode() == MatchMode.CONTAINS) && cappedLimit > 0;
-        boolean hotSatisfiedEquals = spec.matchMode() == MatchMode.EQUALS
-                && cappedLimit > 0
-                && ocrMatchedObsIds.size() >= cappedLimit;
-        boolean boundedFiltered = boundedPrefixOrContains || hotSatisfiedEquals;
-        Instant effectivePreEnd;
-        if (widenedEnd != null && widenedEnd.isBefore(slotHotStart)) {
-            effectivePreEnd = widenedEnd;
-        } else if ((boundedWildcard || boundedFiltered) && slotHotStart.isAfter(Instant.EPOCH)) {
-            effectivePreEnd = slotHotStart.minusMillis(1L);
-        } else {
-            effectivePreEnd = slotHotStart;
-        }
-        if (effectivePreEnd.isBefore(effectivePreStart)) {
-            return;
-        }
-        if (boundedWildcard) {
-            scanBoundedOcrRangeBackward(
-                    obsStore,
-                    ocrHotCtx.ocrStreamToLane().keySet(),
-                    effectivePreStart,
-                    effectivePreEnd,
-                    cappedLimit,
-                    spec,
-                    ocrHotCtx.ocrStreamToLaneByKey(),
-                    ocrByObsId,
-                    ocrLaneByObsId,
-                    ocrMatchedObsIds,
-                    skippedPreHotOcrCount,
-                    ocrPreHotTruncated
-            );
-        } else if (boundedFiltered) {
-            scanBoundedFilteredOcrRangeBackward(
-                    obsStore,
-                    ocrHotCtx.ocrStreamToLane().keySet(),
-                    effectivePreStart,
-                    effectivePreEnd,
-                    cappedLimit,
-                    spec,
-                    ocrHotCtx.ocrStreamToLaneByKey(),
-                    ocrByObsId,
-                    ocrLaneByObsId,
-                    ocrMatchedObsIds,
-                    ocrPreHotTruncated,
-                    matchedRecencyByObsId,
-                    adjHitCap
-            );
-        } else {
-            Instant prePhenStart = subtractSecondsClamped(effectivePreStart, 3_600L);
-            Instant prePhenEnd = addSecondsClamped(effectivePreEnd, 120L);
-            ObsFilter.Builder preFilterBuilder = new ObsFilter.Builder()
-                    .withDataStreams(ocrHotCtx.ocrStreamToLane().keySet())
-                    .withPhenomenonTimeDuring(prePhenStart, prePhenEnd)
-                    .withResultTimeDuring(effectivePreStart, clampSqlEnd(effectivePreEnd));
-            applyOcrCqlPushdown(preFilterBuilder, spec);
-            collectMatchingOcrFromStore(
-                    obsStore,
-                    preFilterBuilder.build(),
-                    spec,
-                    ocrHotCtx.ocrStreamToLaneByKey(),
-                    ocrByObsId,
-                    ocrLaneByObsId,
-                    ocrMatchedObsIds,
-                    matchedRecencyByObsId
-            );
-        }
-    }
-
-    private static void scanVehicleOcrFallback(
-            IObsStore obsStore,
-            OcrHotContext ocrHotCtx,
-            Instant start,
-            VehicleIncidentSpec spec,
-            int cappedLimit,
-            Map<String, OcrMatchSummary> ocrByObsId,
-            Map<String, String> ocrLaneByObsId,
-            Set<String> ocrMatchedObsIds,
-            AtomicLong skippedPreHotOcrCount,
-            AtomicBoolean ocrPreHotTruncated
-    ) {
-        Instant widenedStart = ocrHotCtx.widenedStart();
-        Instant widenedEnd = ocrHotCtx.widenedEnd();
-        Instant warmupEnd = ocrHotCtx.warmupEnd();
-        if (spec.matchMode() == MatchMode.IS_NOT_EMPTY && cappedLimit > 0) {
-            Instant fallbackStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-            Instant fallbackEnd = widenedEnd != null ? clampSqlEnd(widenedEnd) : warmupEnd;
-            if (!fallbackEnd.isBefore(fallbackStart)) {
-                scanBoundedOcrRangeBackward(
-                        obsStore,
-                        ocrHotCtx.ocrStreamToLane().keySet(),
-                        fallbackStart,
-                        fallbackEnd,
-                        cappedLimit,
-                        spec,
-                        ocrHotCtx.ocrStreamToLaneByKey(),
-                        ocrByObsId,
-                        ocrLaneByObsId,
-                        ocrMatchedObsIds,
-                        skippedPreHotOcrCount,
-                        ocrPreHotTruncated
-                );
-            }
-            return;
-        }
-
-        if ((spec.matchMode() == MatchMode.STARTS_WITH || spec.matchMode() == MatchMode.CONTAINS) && cappedLimit > 0) {
-            Instant fallbackStart = (start == null || start.isBefore(Instant.EPOCH)) ? Instant.EPOCH : start;
-            Instant fallbackEnd = widenedEnd != null ? clampSqlEnd(widenedEnd) : warmupEnd;
-            if (!fallbackEnd.isBefore(fallbackStart)) {
-                scanBoundedFilteredOcrRangeBackward(
-                        obsStore,
-                        ocrHotCtx.ocrStreamToLane().keySet(),
-                        fallbackStart,
-                        fallbackEnd,
-                        cappedLimit,
-                        spec,
-                        ocrHotCtx.ocrStreamToLaneByKey(),
-                        ocrByObsId,
-                        ocrLaneByObsId,
-                        ocrMatchedObsIds,
-                        ocrPreHotTruncated,
-                        null,
-                        null
-                );
-            }
-            return;
-        }
-
-        ObsFilter.Builder filterBuilder = new ObsFilter.Builder()
-                .withDataStreams(ocrHotCtx.ocrStreamToLane().keySet());
-        if (widenedStart != null && widenedEnd != null) {
-            filterBuilder.withPhenomenonTimeDuring(widenedStart, widenedEnd);
-            filterBuilder.withResultTimeDuring(start, clampSqlEnd(widenedEnd));
-        }
-        applyOcrCqlPushdown(filterBuilder, spec);
-        collectMatchingOcrFromStore(
-                obsStore,
-                filterBuilder.build(),
-                spec,
-                ocrHotCtx.ocrStreamToLaneByKey(),
-                ocrByObsId,
-                ocrLaneByObsId,
-                ocrMatchedObsIds,
-                null
-        );
-    }
-
-    private static void enrichMissingOcrForMatchedOccupancies(
-            IObsSystemDatabase db,
-            IObsStore obsStore,
-            String[] explicitLanes,
-            LaneTopology laneTopology,
-            Instant start,
-            Instant end,
-            Set<String> targetObsIds,
-            Map<String, IObsData> loadedOccupancies,
-            Map<String, Occupancy> parsedOccupancies,
-            Map<String, LaneStreamMetadata> occStreamByDsKey,
-            Map<String, OcrMatchSummary> ocrByObsId
-    ) {
-        Set<String> missingOcrObsIds = new LinkedHashSet<>(targetObsIds);
-        missingOcrObsIds.removeAll(ocrByObsId.keySet());
-        if (missingOcrObsIds.isEmpty() || missingOcrObsIds.size() > MAX_PROFILED_PASSES) {
-            return;
-        }
-
-        Set<String> scopedLanes = new LinkedHashSet<>();
-        Instant minOccStart = null;
-        Instant maxOccEnd = null;
-        boolean hasUnloadedObsId = false;
-
-        for (String obsId : missingOcrObsIds) {
-            IObsData occObs = loadedOccupancies.get(obsId);
-            Occupancy occ = parsedOccupancies.get(obsId);
-            if (occObs == null) {
-                hasUnloadedObsId = true;
-                continue;
-            }
-            LaneStreamMetadata meta = occStreamByDsKey.get(bigIdLookupKey(occObs.getDataStreamID()));
-            if (meta != null && meta.laneUid() != null && !meta.laneUid().isBlank()) {
-                scopedLanes.add(meta.laneUid());
-            } else {
-                hasUnloadedObsId = true;
-            }
-            Instant occStart = occ != null
-                    ? epochSecondsToInstant(occ.getStartTime(), occObs.getPhenomenonTime())
-                    : occObs.getPhenomenonTime();
-            Instant occEnd = occ != null
-                    ? epochSecondsToInstant(occ.getEndTime(), occObs.getResultTime())
-                    : occObs.getResultTime();
-            if (occStart != null && (minOccStart == null || occStart.isBefore(minOccStart))) {
-                minOccStart = occStart;
-            }
-            if (occEnd != null && (maxOccEnd == null || occEnd.isAfter(maxOccEnd))) {
-                maxOccEnd = occEnd;
-            }
-        }
-
-        String[] effectiveLanes = (!hasUnloadedObsId && !scopedLanes.isEmpty())
-                ? scopedLanes.toArray(String[]::new)
-                : explicitLanes;
-        Set<String> allowedLanes = (!hasUnloadedObsId && !scopedLanes.isEmpty()) ? scopedLanes : null;
-        Map<BigId, String> ocrStreamToLane = findVehicleOcrStreams(db, effectiveLanes, allowedLanes, laneTopology);
-        if (ocrStreamToLane.isEmpty()) {
-            return;
-        }
-
-        // Satisfy any missing OCR summaries from the warm node-wide OCR cache first.
-        OcrSearchCacheSlot warmSlot = OCR_CACHE_BY_KEY.get(String.valueOf(System.identityHashCode(db)));
-        if (warmSlot != null) {
-            Set<String> allowedDsKeys = new LinkedHashSet<>();
-            for (BigId dsId : ocrStreamToLane.keySet()) {
-                allowedDsKeys.add(bigIdLookupKey(dsId));
-            }
-            Instant warmHotFloor = null;
-            boolean allAllowedStreamsWarmed = false;
-            synchronized (warmSlot) {
-                warmHotFloor = warmSlot.hotWindowStart;
-                allAllowedStreamsWarmed = warmHotFloor != null
-                        && !allowedDsKeys.isEmpty()
-                        && warmSlot.loadedStreamKeys.containsAll(allowedDsKeys);
-                if (!warmSlot.bestByOccObsId.isEmpty()) {
-                    var iter = missingOcrObsIds.iterator();
-                    while (iter.hasNext()) {
-                        String obsId = iter.next();
-                        CachedOcrObsRecord cached = warmSlot.bestByOccObsId.get(obsId);
-                        if (cached != null && allowedDsKeys.contains(cached.dsKey())) {
-                            ocrByObsId.put(obsId, cached.summary());
-                            iter.remove();
-                        }
-                    }
-                }
-            }
-            // If every candidate OCR stream was already refreshed in the warm hot window and a
-            // missing occupancy occurred strictly inside that hot window, its absence from
-            // warmSlot.bestByOccObsId proves no OCR record exists — skip a redundant store query.
-            if (allAllowedStreamsWarmed && !missingOcrObsIds.isEmpty()) {
-                Instant hotCoveredFloor = addSecondsClamped(warmHotFloor, 60L);
-                var iter = missingOcrObsIds.iterator();
-                while (iter.hasNext()) {
-                    String obsId = iter.next();
-                    IObsData occObs = loadedOccupancies.get(obsId);
-                    if (occObs == null) {
-                        continue;
-                    }
-                    Occupancy occ = parsedOccupancies.get(obsId);
-                    Instant occStart = occ != null
-                            ? epochSecondsToInstant(occ.getStartTime(), occObs.getPhenomenonTime())
-                            : occObs.getPhenomenonTime();
-                    if (occStart != null && !occStart.isBefore(hotCoveredFloor)) {
-                        iter.remove();
-                    }
-                }
-            }
-            if (missingOcrObsIds.isEmpty()) {
-                return;
-            }
-        }
-
-        List<String> safeClauses = new ArrayList<>();
-        for (String obsId : missingOcrObsIds) {
-            if (obsId != null && obsId.matches("^[A-Za-z0-9_-]{3,64}$")) {
-                safeClauses.add("occupancyObsId = '" + obsId + "'");
-            }
-        }
-        if (safeClauses.isEmpty()) {
-            return;
-        }
-        ObsFilter.Builder fb = new ObsFilter.Builder()
-                .withDataStreams(ocrStreamToLane.keySet())
-                .withCQLFilter(String.join(" OR ", safeClauses));
-        Instant effStart = (!hasUnloadedObsId && minOccStart != null) ? minOccStart : start;
-        Instant effEnd = (!hasUnloadedObsId && maxOccEnd != null) ? maxOccEnd : end;
-        if (effStart != null && effEnd != null) {
-            Instant widenedStart = effStart.isBefore(Instant.MIN.plusSeconds(60L)) ? effStart : effStart.minusSeconds(60L);
-            Instant widenedEnd = effEnd.isAfter(Instant.MAX.minusSeconds(300L)) ? effEnd : effEnd.plusSeconds(300L);
-            fb.withPhenomenonTimeDuring(widenedStart, widenedEnd);
-            fb.withResultTimeDuring(widenedStart, widenedEnd);
-        }
-        try (var stream = obsStore.select(fb.build())) {
-            stream.forEach(obs -> {
-                if (obs == null || obs.getResult() == null) {
-                    return;
-                }
-                try {
-                    VehicleOcrResult ocr = VehicleOcrResult.toVehicleOcrResult(obs.getResult());
-                    String occObsId = nonNull(ocr.getOccupancyObsId()).trim();
-                    if (!missingOcrObsIds.contains(occObsId)) {
-                        return;
-                    }
-                    String candNorm = !ocr.getNormalizedValue().isBlank()
-                            ? normalizeVehicleId(ocr.getNormalizedValue())
-                            : normalizeVehicleId(ocr.getValue());
-                    OcrMatchSummary summary = toOcrSummary(ocr, candNorm);
-                    OcrMatchSummary prev = ocrByObsId.get(occObsId);
-                    if (prev == null || summary.confidence() >= prev.confidence()) {
-                        ocrByObsId.put(occObsId, summary);
-                    }
-                } catch (Exception ignored) {
-                }
-            });
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static Map<BigId, String> findVehicleOcrStreams(
+    static Map<BigId, String> findVehicleOcrStreams(
             IObsSystemDatabase db,
             String[] explicitLanes,
             Set<String> allowedLaneFilter,
@@ -4779,7 +2027,7 @@ public final class VehicleIncidentAggregator {
         return Set.copyOf(ids);
     }
 
-    private static VehiclePassRecord withRadiationProfile(VehiclePassRecord rec, List<ProfileSample> profile) {
+    static VehiclePassRecord withRadiationProfile(VehiclePassRecord rec, List<ProfileSample> profile) {
         return new VehiclePassRecord(
                 rec.nodeId(),
                 rec.nodeName(),
@@ -4819,7 +2067,7 @@ public final class VehicleIncidentAggregator {
         );
     }
 
-    private static OcrMatchSummary toOcrSummary(VehicleOcrResult ocr, String candNorm) {
+    static OcrMatchSummary toOcrSummary(VehicleOcrResult ocr, String candNorm) {
         Instant ft = ocr.getFrameTime() != null ? ocr.getFrameTime() : ocr.getSampleTime();
         return new OcrMatchSummary(
                 nonNull(ocr.getValue()),
@@ -4834,691 +2082,19 @@ public final class VehicleIncidentAggregator {
         );
     }
 
-    private record DetectorStreamSpec(
-            BigId streamId,
-            int fixedGammaAtomIdx,
-            int fixedNeutronAtomIdx,
-            int[] fallbackGammaPillarIdxs,
-            int[] fallbackGammaIntervalIdxs,
-            int[] fallbackNeutronPillarIdxs,
-            int trailingGammaOffsetFromEnd,
-            int trailingNeutronOffsetFromEnd
-    ) {
-        int extractGamma(DataBlock block) {
-            if (block == null) {
-                return 0;
-            }
-            int atomCount = block.getAtomCount();
-            if (fixedGammaAtomIdx >= 0 && fixedGammaAtomIdx < atomCount) {
-                int gross = safeNonNegativeCount(block, fixedGammaAtomIdx);
-                if (gross > 0) {
-                    return gross;
-                }
-                if (fallbackGammaPillarIdxs.length > 0) {
-                    int pillarSum = sumAtoms(block, fallbackGammaPillarIdxs, atomCount);
-                    if (pillarSum > 0) {
-                        return pillarSum;
-                    }
-                }
-                if (fallbackGammaIntervalIdxs.length > 0) {
-                    return sumAtoms(block, fallbackGammaIntervalIdxs, atomCount);
-                }
-                return 0;
-            }
-            if (trailingGammaOffsetFromEnd > 0 && atomCount > trailingGammaOffsetFromEnd) {
-                return safeNonNegativeCount(block, atomCount - trailingGammaOffsetFromEnd);
-            }
-            return 0;
-        }
-
-        int extractNeutron(DataBlock block) {
-            if (block == null) {
-                return 0;
-            }
-            int atomCount = block.getAtomCount();
-            if (fixedNeutronAtomIdx >= 0 && fixedNeutronAtomIdx < atomCount) {
-                int gross = safeNonNegativeCount(block, fixedNeutronAtomIdx);
-                if (gross > 0 || fallbackNeutronPillarIdxs.length == 0) {
-                    return gross;
-                }
-                return sumAtoms(block, fallbackNeutronPillarIdxs, atomCount);
-            }
-            if (trailingNeutronOffsetFromEnd > 0 && atomCount > trailingNeutronOffsetFromEnd) {
-                return safeNonNegativeCount(block, atomCount - trailingNeutronOffsetFromEnd);
-            }
-            return 0;
-        }
-    }
-
-    private static int safeNonNegativeCount(DataBlock block, int atomIdx) {
-        try {
-            double v = block.getDoubleValue(atomIdx);
-            if (Double.isFinite(v) && v >= 0.0 && v < 100_000_000.0) {
-                return (int) Math.round(v);
-            }
-        } catch (Exception ignored) {
-        }
-        return 0;
-    }
-
-    private static int sumAtoms(DataBlock block, int[] indices, int atomCount) {
-        int sum = 0;
-        for (int idx : indices) {
-            if (idx >= 0 && idx < atomCount) {
-                sum += safeNonNegativeCount(block, idx);
-            }
-        }
-        return sum;
-    }
-
-    private static List<ProfileSample> loadRadiationProfileSamples(
-            IObsSystemDatabase db,
-            IObsStore obsStore,
-            String laneUid,
-            Instant startInst,
-            Instant endInst,
-            Map<String, Map<String, DetectorStreamSpec>> detectorStreamsByLane
-    ) {
-        Instant qStart = startInst.minusMillis(1_000L);
-        Instant qEnd = endInst.plusMillis(2_000L);
-        if (qEnd.toEpochMilli() - qStart.toEpochMilli() > 600_000L) {
-            qEnd = qStart.plusSeconds(600L);
-        }
-        Instant rEnd = qEnd.isAfter(Instant.MAX.minusSeconds(60L)) ? qEnd : qEnd.plusSeconds(60L);
-        Map<String, DetectorStreamSpec> specsByDsKey = detectorStreamsByLane.computeIfAbsent(
-                laneUid, k -> resolveDetectorStreamsForLane(db, k));
-        if (specsByDsKey.isEmpty()) {
-            return List.of();
-        }
-
-        Set<BigId> streamIds = new LinkedHashSet<>(specsByDsKey.size());
-        for (DetectorStreamSpec spec : specsByDsKey.values()) {
-            streamIds.add(spec.streamId());
-        }
-
-        Map<Long, int[]> countsByBucketMs = new LinkedHashMap<>();
-        int combinedLimit = MAX_PROFILE_SAMPLES_PER_PASS * Math.max(1, streamIds.size());
-        try (var obsStream = obsStore.select(new ObsFilter.Builder()
-                .withDataStreams(streamIds)
-                .withPhenomenonTimeDuring(qStart, qEnd)
-                .withResultTimeDuring(qStart, rEnd)
-                .withLimit(combinedLimit)
-                .build())) {
-            obsStream.forEach(obs -> {
-                if (obs == null || obs.getPhenomenonTime() == null || obs.getResult() == null) {
-                    return;
-                }
-                DetectorStreamSpec spec = specsByDsKey.get(bigIdLookupKey(obs.getDataStreamID()));
-                if (spec == null) {
-                    return;
-                }
-                long ts = obs.getPhenomenonTime().toEpochMilli();
-                int[] bucket = countsByBucketMs.computeIfAbsent(ts, k -> new int[]{0, 0});
-                int g = spec.extractGamma(obs.getResult());
-                if (g > bucket[0]) {
-                    bucket[0] = g;
-                }
-                int n = spec.extractNeutron(obs.getResult());
-                if (n > bucket[1]) {
-                    bucket[1] = n;
-                }
-            });
-        } catch (Exception ignored) {
-        }
-
-        if (countsByBucketMs.isEmpty()) {
-            return List.of();
-        }
-        List<Long> sortedTs = new ArrayList<>(countsByBucketMs.keySet());
-        Collections.sort(sortedTs);
-        long baseMs = startInst.toEpochMilli();
-        List<ProfileSample> samples = new ArrayList<>(Math.min(sortedTs.size(), MAX_PROFILE_SAMPLES_PER_PASS));
-        for (int i = 0; i < sortedTs.size() && samples.size() < MAX_PROFILE_SAMPLES_PER_PASS; i++) {
-            long ts = sortedTs.get(i);
-            int[] pair = countsByBucketMs.get(ts);
-            double offsetSec = Math.round(((ts - baseMs) / 1000.0) * 1000.0) / 1000.0;
-            samples.add(new ProfileSample(ts, offsetSec, pair[0], pair[1]));
-        }
-        return List.copyOf(samples);
-    }
-
-    private static Map<String, DetectorStreamSpec> resolveDetectorStreamsForLane(
-            IObsSystemDatabase db,
-            String laneUid
-    ) {
-        if (db == null || db.getDataStreamStore() == null || laneUid == null || laneUid.isBlank()) {
-            return Map.of();
-        }
-        Map<String, DetectorStreamSpec> out = new LinkedHashMap<>();
-        try (var stream = db.getDataStreamStore().selectEntries(new DataStreamFilter.Builder()
-                .withSystems().withUniqueIDs(laneUid).includeMembers(true).done()
-                .withObservedProperties(RADHelper.DEF_GAMMA, RADHelper.DEF_NEUTRON)
-                .build())) {
-            stream.forEach(entry -> {
-                if (entry == null || entry.getKey() == null || entry.getKey().getInternalID() == null) {
-                    return;
-                }
-                BigId dsId = entry.getKey().getInternalID();
-                DetectorStreamSpec spec = inspectDetectorStream(dsId, entry.getValue());
-                if (spec != null) {
-                    out.put(bigIdLookupKey(dsId), spec);
-                }
-            });
-        } catch (Exception ignored) {
-        }
-        return Map.copyOf(out);
-    }
-
-    private static DetectorStreamSpec inspectDetectorStream(BigId streamId, IDataStreamInfo info) {
-        if (streamId == null || info == null) {
-            return null;
-        }
-        String outputName = nonNull(info.getOutputName()).trim().toLowerCase(Locale.ROOT);
-        if (outputName.contains("background")
-                || outputName.contains("n42")
-                || outputName.contains("setup")
-                || outputName.contains("occupancy")
-                || outputName.contains("alarm")
-                || outputName.contains("tamper")) {
-            return null;
-        }
-        DataComponent struct = info.getRecordStructure();
-        if (struct == null || struct.getComponentCount() <= 1) {
-            return null;
-        }
-        String structDef = nonNull(struct.getDefinition()).trim();
-        if (structDef.toLowerCase(Locale.ROOT).contains("background")
-                || structDef.toLowerCase(Locale.ROOT).contains("n42")
-                || structDef.toLowerCase(Locale.ROOT).contains("setup")) {
-            return null;
-        }
-
-        int count = struct.getComponentCount();
-        boolean hasVariableArray = false;
-        for (int i = 0; i < count; i++) {
-            DataComponent child = struct.getComponent(i);
-            if (child instanceof DataArray || !(child instanceof SimpleComponent)) {
-                hasVariableArray = true;
-                break;
-            }
-        }
-
-        if (!hasVariableArray) {
-            int fixedGammaIdx = -1;
-            int fixedNeutronIdx = -1;
-            List<Integer> gammaPillars = new ArrayList<>(4);
-            List<Integer> gammaIntervals = new ArrayList<>(4);
-            List<Integer> neutronPillars = new ArrayList<>(4);
-
-            for (int i = 0; i < count; i++) {
-                DataComponent child = struct.getComponent(i);
-                if (child == null) {
-                    continue;
-                }
-                String def = nonNull(child.getDefinition()).trim();
-                String name = nonNull(child.getName()).trim().toLowerCase(Locale.ROOT);
-                if (RADHelper.DEF_GAMMA.equals(def) || "gammagrosscount".equals(name)) {
-                    fixedGammaIdx = i;
-                } else if (RADHelper.DEF_NEUTRON.equals(def) || "neutrongrosscount".equals(name)) {
-                    fixedNeutronIdx = i;
-                } else if (name.startsWith("gammacountperinterval")) {
-                    gammaIntervals.add(i);
-                } else if (name.startsWith("gammacount") && name.length() <= "gammacount4".length()) {
-                    gammaPillars.add(i);
-                } else if (name.startsWith("neutroncount") && name.length() <= "neutroncount4".length()) {
-                    neutronPillars.add(i);
-                }
-            }
-
-            if (fixedGammaIdx < 0 && fixedNeutronIdx < 0 && count == 2) {
-                if (outputName.contains("gamma") || RADHelper.DEF_GAMMA.equals(structDef)) {
-                    fixedGammaIdx = 1;
-                } else if (outputName.contains("neutron") || RADHelper.DEF_NEUTRON.equals(structDef)) {
-                    fixedNeutronIdx = 1;
-                }
-            }
-            if (fixedGammaIdx < 0 && fixedNeutronIdx < 0) {
-                return null;
-            }
-            return new DetectorStreamSpec(
-                    streamId,
-                    fixedGammaIdx,
-                    fixedNeutronIdx,
-                    gammaPillars.stream().mapToInt(Integer::intValue).toArray(),
-                    gammaIntervals.stream().mapToInt(Integer::intValue).toArray(),
-                    neutronPillars.stream().mapToInt(Integer::intValue).toArray(),
-                    -1,
-                    -1
-            );
-        }
-
-        // Variable-length DataRecord with trailing scalar summary fields (e.g., RS350 ForegroundOutput)
-        int trailingGammaOffset = -1;
-        int trailingNeutronOffset = -1;
-        for (int i = count - 1; i >= 0; i--) {
-            DataComponent child = struct.getComponent(i);
-            if (!(child instanceof SimpleComponent) || child instanceof DataArray) {
-                break;
-            }
-            int offsetFromEnd = count - i;
-            String def = nonNull(child.getDefinition()).trim();
-            String name = nonNull(child.getName()).trim().toLowerCase(Locale.ROOT);
-            if (RADHelper.DEF_GAMMA.equals(def) || "gammagrosscount".equals(name)) {
-                trailingGammaOffset = offsetFromEnd;
-            } else if (RADHelper.DEF_NEUTRON.equals(def) || "neutrongrosscount".equals(name)) {
-                trailingNeutronOffset = offsetFromEnd;
-            }
-        }
-        if (trailingGammaOffset < 0 && trailingNeutronOffset < 0) {
-            return null;
-        }
-        return new DetectorStreamSpec(
-                streamId,
-                -1,
-                -1,
-                new int[0],
-                new int[0],
-                new int[0],
-                trailingGammaOffset,
-                trailingNeutronOffset
-        );
-    }
-
     public static void writeJsonPayload(JsonWriter jw, VehicleIncidentData data, boolean isReport) throws IOException {
-        jw.beginObject();
-        if (isReport) {
-            jw.name("reportType").value(ReportCmdType.VEHICLE_INCIDENT.name());
-            jw.name("reportTitle").value("Vehicle Incident Report");
-        } else {
-            jw.name("schemaVersion").value(1);
-        }
-        jw.name("nodeId").value(data.nodeId());
-        jw.name("vehicleId").value(data.formattedVehicleId());
-        jw.name("rawVehicleId").value(data.rawVehicleId());
-        jw.name("normalizedVehicleId").value(data.normalizedVehicleId());
-        jw.name("matchMode").value(data.matchMode().wireName());
-        jw.name("scope").value(data.scopeSummary());
-        jw.name("startDateTime").value(data.start() != null ? DateTimeFormatter.ISO_INSTANT.format(data.start()) : "");
-        jw.name("endDateTime").value(data.end() != null ? DateTimeFormatter.ISO_INSTANT.format(data.end()) : "");
-        jw.name("generatedAt").value(DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
-        jw.name("totalMatched").value(data.totalMatchedBeforeLimit());
-        jw.name("truncated").value(data.truncated());
-        jw.name("federatedTruncated").value(data.federatedTruncated());
-        jw.name("federatedOmittedCount").value(data.federatedOmittedCount());
-
-        jw.name("summary").beginObject();
-        jw.name("totalPasses").value(data.passes().size());
-        jw.name("alarmingPasses").value(data.alarmingPassCount());
-        jw.name("openAlarmPasses").value(data.openAlarmPassCount());
-        jw.name("emlAutoReleasePasses").value(data.emlAutoReleasePassCount());
-        jw.name("spectroscopicPasses").value(data.spectroscopicPassCount());
-        jw.name("distinctLanes").value(data.distinctLaneCount());
-        jw.name("distinctNodes").value(data.distinctNodeCount());
-        jw.name("latestDisposition").value(data.latestDispositionLabel());
-        jw.name("latestDispositionGroup").value(data.latestDispositionGroup());
-        jw.name("confirmedIsotopes").beginArray();
-        for (String iso : data.confirmedIsotopes()) {
-            jw.value(iso);
-        }
-        jw.endArray();
-        jw.endObject();
-
-        jw.name("passes").beginArray();
-        for (VehiclePassRecord pass : data.passes()) {
-            writePassJson(jw, pass);
-        }
-        jw.endArray();
-        jw.endObject();
-    }
-
-    private static void writePassJson(JsonWriter jw, VehiclePassRecord pass) throws IOException {
-        jw.beginObject();
-        jw.name("nodeId").value(pass.nodeId());
-        jw.name("nodeName").value(pass.nodeName());
-        jw.name("federatedRemote").value(pass.federatedRemote());
-        jw.name("laneUid").value(pass.laneUid());
-        jw.name("laneName").value(pass.laneName());
-        jw.name("datastreamId").value(pass.datastreamId());
-        jw.name("occupancyObsId").value(pass.occupancyObsId());
-        jw.name("occupancyCount").value(pass.occupancyCount());
-        jw.name("systemType").value(pass.systemType());
-        jw.name("startTime").value(pass.startTimeIso());
-        jw.name("endTime").value(pass.endTimeIso());
-        jw.name("samplingTime").value(pass.samplingTimeIso());
-        jw.name("durationSeconds").value(pass.durationSeconds());
-        jw.name("gammaAlarm").value(pass.gammaAlarm());
-        jw.name("neutronAlarm").value(pass.neutronAlarm());
-        jw.name("alarmCategoryCode").value(pass.alarmCategoryCode());
-        jw.name("alarmStatusLabel").value(pass.alarmStatusLabel());
-        jw.name("emlAutoReleased").value(pass.emlAutoReleased());
-        jw.name("maxGammaCount").value(pass.maxGammaCount());
-        jw.name("maxNeutronCount").value(pass.maxNeutronCount());
-        jw.name("neutronBackground").value(pass.neutronBackground());
-        jw.name("vehicleId").value(pass.vehicleId());
-        jw.name("normalizedVehicleId").value(pass.normalizedVehicleId());
-        jw.name("vehicleIdSource").value(pass.vehicleIdSource());
-
-        if (pass.ocr() != null) {
-            jw.name("ocr").beginObject();
-            jw.name("value").value(pass.ocr().value());
-            jw.name("normalizedValue").value(pass.ocr().normalizedValue());
-            jw.name("idType").value(pass.ocr().idType());
-            jw.name("confidence").value(Math.round(pass.ocr().confidence() * 10000.0) / 10000.0);
-            jw.name("checksumValid").value(pass.ocr().checksumValid());
-            jw.name("readCount").value(pass.ocr().readCount());
-            jw.name("cameraUid").value(pass.ocr().cameraUid());
-            jw.name("frameTime").value(pass.ocr().frameTimeIso());
-            jw.name("evidenceImagePath").value(pass.ocr().evidenceImagePath());
-            jw.endObject();
-        }
-
-        if (!pass.emlDecision().isEmpty() || !pass.emlSourceType().isEmpty()
-                || pass.emlNormProbPct() != null || pass.emlThreatProbPct() != null) {
-            jw.name("eml").beginObject();
-            jw.name("decision").value(pass.emlDecision());
-            jw.name("sourceType").value(pass.emlSourceType());
-            if (pass.emlNormProbPct() != null) {
-                jw.name("normProbabilityPct").value(Math.round(pass.emlNormProbPct() * 100.0) / 100.0);
-            }
-            if (pass.emlThreatProbPct() != null) {
-                jw.name("threatProbabilityPct").value(Math.round(pass.emlThreatProbPct() * 100.0) / 100.0);
-            }
-            jw.endObject();
-        }
-
-        jw.name("confirmedIsotopes").beginArray();
-        for (String iso : pass.confirmedIsotopes()) {
-            jw.value(iso);
-        }
-        jw.endArray();
-
-        jw.name("videoPaths").beginArray();
-        for (String vp : pass.videoPaths()) {
-            jw.value(vp);
-        }
-        jw.endArray();
-
-        jw.name("webIdAnalyses").beginArray();
-        for (WebIdSummary w : pass.webIdAnalyses()) {
-            jw.beginObject();
-            jw.name("obsId").value(w.obsId());
-            jw.name("sampleTime").value(w.sampleTimeIso());
-            jw.name("isotopeString").value(w.isotopeString());
-            jw.name("isotopes").beginArray();
-            for (String iso : w.isotopes()) {
-                jw.value(iso);
-            }
-            jw.endArray();
-            jw.name("drf").value(w.drf());
-            jw.name("estimatedDose").value(w.estimatedDose());
-            jw.name("chi2").value(w.chi2());
-            jw.name("errorMessage").value(w.errorMessage());
-            jw.name("warnings").beginArray();
-            for (String warn : w.warnings()) {
-                jw.value(warn);
-            }
-            jw.endArray();
-            jw.endObject();
-        }
-        jw.endArray();
-
-        jw.name("adjudications").beginArray();
-        for (AdjudicationDetailRecord adj : pass.adjudications()) {
-            jw.beginObject();
-            jw.name("timeUtc").value(adj.timeUtcIso().isEmpty() ? adj.timeUtcDisplay() : adj.timeUtcIso());
-            jw.name("username").value(adj.username());
-            jw.name("adjudicationCode").value(adj.adjudicationCode());
-            jw.name("dispositionLabel").value(adj.dispositionLabel());
-            jw.name("dispositionGroup").value(adj.dispositionGroup());
-            jw.name("secondaryInspectionStatus").value(adj.secondaryInspectionStatus());
-            jw.name("vehicleId").value(adj.vehicleId());
-            jw.name("summary").value(adj.formattedSummary());
-            jw.name("isotopes").beginArray();
-            for (String iso : adj.isotopes()) {
-                jw.value(iso);
-            }
-            jw.endArray();
-            jw.name("filePaths").beginArray();
-            for (String fp : adj.filePaths()) {
-                jw.value(fp);
-            }
-            jw.endArray();
-            jw.endObject();
-        }
-        jw.endArray();
-
-        if (!pass.radiationProfile().isEmpty()) {
-            jw.name("radiationProfile").beginArray();
-            for (ProfileSample sample : pass.radiationProfile()) {
-                jw.beginObject();
-                jw.name("timestampMs").value(sample.timestampMs());
-                jw.name("offsetSeconds").value(sample.offsetSeconds());
-                jw.name("gammaCounts").value(sample.gammaCounts());
-                jw.name("neutronCounts").value(sample.neutronCounts());
-                jw.endObject();
-            }
-            jw.endArray();
-        }
-
-        jw.endObject();
+        VehicleIncidentJsonCodec.writeJsonPayload(jw, data, isReport);
     }
 
     public static List<VehiclePassRecord> parseFederatedPasses(JsonArray arr) {
-        return parseFederatedPassesWithMetadata(arr).passes();
+        return VehicleIncidentJsonCodec.parseFederatedPasses(arr);
     }
 
     public static ParsedFederatedPasses parseFederatedPassesWithMetadata(JsonArray arr) {
-        if (arr == null || arr.isEmpty()) {
-            return ParsedFederatedPasses.EMPTY;
-        }
-        int cap = Math.min(arr.size(), MAX_FEDERATED_PASSES);
-        int omittedCount = 0;
-        for (int i = cap; i < arr.size(); i++) {
-            JsonElement extra = arr.get(i);
-            if (extra != null && extra.isJsonObject()) {
-                omittedCount++;
-            }
-        }
-        boolean federatedTruncated = omittedCount > 0;
-        List<VehiclePassRecord> parsed = new ArrayList<>(cap);
-        for (int i = 0; i < cap; i++) {
-            JsonElement el = arr.get(i);
-            if (el == null || !el.isJsonObject()) {
-                continue;
-            }
-            JsonObject o = el.getAsJsonObject();
-            String nodeId = getJsonString(o, "nodeId");
-            if (nodeId.isEmpty()) {
-                nodeId = "federated-node";
-            }
-            String nodeName = getJsonString(o, "nodeName");
-            if (nodeName.isEmpty()) {
-                nodeName = nodeId;
-            }
-            String laneUid = getJsonString(o, "laneUid");
-            String laneName = getJsonString(o, "laneName");
-            if (laneName.isEmpty()) {
-                laneName = laneUid.isEmpty() ? "Remote Lane" : laneUid;
-            }
-            String occObsId = getJsonString(o, "occupancyObsId");
-            if (occObsId.isEmpty()) {
-                occObsId = "fed-pass-" + i;
-            }
-            String rawVehicle = getJsonString(o, "vehicleId");
-            String normVehicle = getJsonString(o, "normalizedVehicleId");
-            if (normVehicle.isEmpty()) {
-                normVehicle = normalizeVehicleId(rawVehicle);
-            } else {
-                normVehicle = normalizeVehicleId(normVehicle);
-            }
-            String formattedVehicle = formatVehicleIdDisplay(rawVehicle, normVehicle);
-
-            OcrMatchSummary ocr = null;
-            if (o.has("ocr") && o.get("ocr").isJsonObject()) {
-                JsonObject ocrObj = o.getAsJsonObject("ocr");
-                String ocrVal = getJsonString(ocrObj, "value");
-                String ocrNorm = normalizeVehicleId(getJsonString(ocrObj, "normalizedValue"));
-                if (ocrNorm.isEmpty()) {
-                    ocrNorm = normalizeVehicleId(ocrVal);
-                }
-                ocr = new OcrMatchSummary(
-                        ocrVal,
-                        ocrNorm,
-                        getJsonString(ocrObj, "idType"),
-                        (float) getJsonDoubleOrZero(ocrObj, "confidence"),
-                        getJsonBoolean(ocrObj, "checksumValid"),
-                        getJsonIntOrZero(ocrObj, "readCount"),
-                        getJsonString(ocrObj, "cameraUid"),
-                        getJsonString(ocrObj, "frameTime"),
-                        getJsonString(ocrObj, "evidenceImagePath")
-                );
-            }
-
-            List<AdjudicationDetailRecord> adjs = new ArrayList<>();
-            if (o.has("adjudications") && o.get("adjudications").isJsonArray()) {
-                JsonArray adjArr = o.getAsJsonArray("adjudications");
-                int seq = 1;
-                for (JsonElement aEl : adjArr) {
-                    if (aEl == null || !aEl.isJsonObject()) {
-                        continue;
-                    }
-                    JsonObject aObj = aEl.getAsJsonObject();
-                    String tUtc = getJsonString(aObj, "timeUtc");
-                    int code = getJsonIntOrZero(aObj, "adjudicationCode");
-                    String dispLabel = getJsonString(aObj, "dispositionLabel");
-                    if (dispLabel.isEmpty()) {
-                        dispLabel = "Code " + code;
-                    }
-                    String dispGroup = getJsonString(aObj, "dispositionGroup");
-                    if (dispGroup.isEmpty()) {
-                        dispGroup = "Other";
-                    }
-                    String summary = getJsonString(aObj, "summary");
-                    adjs.add(new AdjudicationDetailRecord(
-                            laneUid,
-                            seq++,
-                            tUtc,
-                            tUtc,
-                            defaultIfBlank(getJsonString(aObj, "username"), "-"),
-                            code,
-                            dispLabel,
-                            dispGroup,
-                            readJsonStringList(aObj, "isotopes"),
-                            defaultIfBlank(getJsonString(aObj, "secondaryInspectionStatus"), "-"),
-                            defaultIfBlank(getJsonString(aObj, "vehicleId"), "-"),
-                            occObsId,
-                            summary,
-                            summary,
-                            "",
-                            "",
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            readJsonStringList(aObj, "filePaths")
-                    ));
-                }
-            }
-            AdjudicationDetailRecord latestAdj = adjs.isEmpty() ? null : adjs.get(adjs.size() - 1);
-
-            String emlDecision = "";
-            String emlSource = "";
-            Double emlNormPct = null;
-            Double emlThreatPct = null;
-            if (o.has("eml") && o.get("eml").isJsonObject()) {
-                JsonObject emlObj = o.getAsJsonObject("eml");
-                emlDecision = getJsonString(emlObj, "decision");
-                emlSource = getJsonString(emlObj, "sourceType");
-                emlNormPct = getJsonNullableDouble(emlObj, "normProbabilityPct");
-                emlThreatPct = getJsonNullableDouble(emlObj, "threatProbabilityPct");
-            }
-
-            List<WebIdSummary> webIds = new ArrayList<>();
-            if (o.has("webIdAnalyses") && o.get("webIdAnalyses").isJsonArray()) {
-                for (JsonElement wEl : o.getAsJsonArray("webIdAnalyses")) {
-                    if (wEl == null || !wEl.isJsonObject()) {
-                        continue;
-                    }
-                    JsonObject wObj = wEl.getAsJsonObject();
-                    webIds.add(new WebIdSummary(
-                            getJsonString(wObj, "obsId"),
-                            getJsonString(wObj, "sampleTime"),
-                            getJsonString(wObj, "isotopeString"),
-                            readJsonStringList(wObj, "isotopes"),
-                            getJsonString(wObj, "drf"),
-                            getJsonDoubleOrZero(wObj, "estimatedDose"),
-                            getJsonDoubleOrZero(wObj, "chi2"),
-                            getJsonString(wObj, "errorMessage"),
-                            readJsonStringList(wObj, "warnings")
-                    ));
-                }
-            }
-
-            boolean gAlarm = getJsonBoolean(o, "gammaAlarm");
-            boolean nAlarm = getJsonBoolean(o, "neutronAlarm");
-            String alarmCat = getJsonString(o, "alarmCategoryCode");
-            boolean emlAuto = getJsonBoolean(o, "emlAutoReleased")
-                    || (latestAdj != null && latestAdj.adjudicationCode() == Adjudication.EML_NON_THREAT_CODE);
-            String alarmLabel = getJsonString(o, "alarmStatusLabel");
-            if (alarmLabel.isEmpty()) {
-                alarmLabel = buildAlarmStatusLabel(gAlarm, nAlarm, alarmCat, emlAuto);
-            }
-            String sysType = getJsonString(o, "systemType");
-            if (sysType.isEmpty()) {
-                sysType = (!alarmCat.isEmpty() || !webIds.isEmpty()) ? SYSTEM_TYPE_SPECTROSCOPIC : SYSTEM_TYPE_GROSS;
-            }
-
-            Set<String> isotopes = new LinkedHashSet<>(readJsonStringList(o, "confirmedIsotopes"));
-            for (WebIdSummary w : webIds) {
-                isotopes.addAll(w.isotopes());
-            }
-            for (AdjudicationDetailRecord adj : adjs) {
-                isotopes.addAll(adj.isotopes());
-            }
-
-            parsed.add(new VehiclePassRecord(
-                    nodeId,
-                    nodeName,
-                    true,
-                    laneUid,
-                    laneName,
-                    getJsonString(o, "datastreamId"),
-                    occObsId,
-                    getJsonIntOrZero(o, "occupancyCount"),
-                    sysType,
-                    getJsonString(o, "startTime"),
-                    getJsonString(o, "endTime"),
-                    getJsonString(o, "samplingTime"),
-                    getJsonDoubleOrZero(o, "durationSeconds"),
-                    gAlarm,
-                    nAlarm,
-                    alarmCat,
-                    alarmLabel,
-                    emlAuto,
-                    getJsonIntOrZero(o, "maxGammaCount"),
-                    getJsonIntOrZero(o, "maxNeutronCount"),
-                    getJsonDoubleOrZero(o, "neutronBackground"),
-                    formattedVehicle,
-                    normVehicle,
-                    defaultIfBlank(getJsonString(o, "vehicleIdSource"), "adjudication"),
-                    ocr,
-                    List.copyOf(adjs),
-                    latestAdj,
-                    emlDecision,
-                    emlSource,
-                    emlNormPct,
-                    emlThreatPct,
-                    List.copyOf(webIds),
-                    List.copyOf(isotopes),
-                    readJsonStringList(o, "videoPaths"),
-                    List.of()
-            ));
-        }
-        return new ParsedFederatedPasses(List.copyOf(parsed), federatedTruncated, omittedCount);
+        return VehicleIncidentJsonCodec.parseFederatedPassesWithMetadata(arr);
     }
 
-    private record LaneTopology(
+    record LaneTopology(
             Map<String, String> laneNamesByUid,
             Map<String, String> memberToLaneUid
     ) {}
@@ -5631,7 +2207,7 @@ public final class VehicleIncidentAggregator {
         }
     }
 
-    private static String resolveOwningLaneUid(String systemUid, LaneTopology topology) {
+    static String resolveOwningLaneUid(String systemUid, LaneTopology topology) {
         if (systemUid == null || systemUid.isBlank()) {
             return "";
         }
@@ -5795,7 +2371,7 @@ public final class VehicleIncidentAggregator {
         return "";
     }
 
-    private static String buildAlarmStatusLabel(
+    static String buildAlarmStatusLabel(
             boolean gammaAlarm,
             boolean neutronAlarm,
             String alarmCategory,
@@ -5817,7 +2393,7 @@ public final class VehicleIncidentAggregator {
         return "Clear / Non-Alarming";
     }
 
-    private static Instant epochSecondsToInstant(double epochSeconds, Instant fallback) {
+    static Instant epochSecondsToInstant(double epochSeconds, Instant fallback) {
         if (!Double.isFinite(epochSeconds) || epochSeconds <= 0.0) {
             return fallback;
         }
@@ -5844,7 +2420,7 @@ public final class VehicleIncidentAggregator {
         return nonNull(p.nodeId()) + "|" + nonNull(p.laneUid()) + "|" + nonNull(p.occupancyObsId());
     }
 
-    private static String bigIdLookupKey(BigId id) {
+    static String bigIdLookupKey(BigId id) {
         if (id == null) {
             return "";
         }
@@ -5883,18 +2459,18 @@ public final class VehicleIncidentAggregator {
                 return new ParsedEml(notes, "", "", null, null, null, null, null);
             }
             JsonObject obj = parsed.getAsJsonObject();
-            String decision = getJsonString(obj, "result");
+            String decision = VehicleIncidentJsonCodec.getJsonString(obj, "result");
             if (decision.isEmpty()) {
-                decision = getJsonString(obj, "emlDecision");
+                decision = VehicleIncidentJsonCodec.getJsonString(obj, "emlDecision");
             }
-            String sourceType = getJsonString(obj, "overallSourceType");
-            Double pNorm = scalePct(getJsonNullableDouble(obj, "probabilityNORM"));
-            Double pNonEmit = scalePct(getJsonNullableDouble(obj, "probabilityNonEmitting"));
-            Double pThreat = scalePct(getJsonNullableDouble(obj, "probabilityThreat"));
+            String sourceType = VehicleIncidentJsonCodec.getJsonString(obj, "overallSourceType");
+            Double pNorm = scalePct(VehicleIncidentJsonCodec.getJsonNullableDouble(obj, "probabilityNORM"));
+            Double pNonEmit = scalePct(VehicleIncidentJsonCodec.getJsonNullableDouble(obj, "probabilityNonEmitting"));
+            Double pThreat = scalePct(VehicleIncidentJsonCodec.getJsonNullableDouble(obj, "probabilityThreat"));
             Integer vClass = obj.has("vehicleClass") && !obj.get("vehicleClass").isJsonNull()
                     ? obj.get("vehicleClass").getAsInt()
                     : null;
-            Double vLen = getJsonNullableDouble(obj, "vehicleLength");
+            Double vLen = VehicleIncidentJsonCodec.getJsonNullableDouble(obj, "vehicleLength");
             return new ParsedEml(notes, decision, sourceType, pNorm, pNonEmit, pThreat, vClass, vLen);
         } catch (Exception e) {
             return new ParsedEml(notes, "", "", null, null, null, null, null);
@@ -5903,91 +2479,6 @@ public final class VehicleIncidentAggregator {
 
     private static Double scalePct(Double prob) {
         return prob == null ? null : prob * 100.0;
-    }
-
-    private static String extractLaneUidSpec(JsonObject obj) {
-        for (String key : List.of("laneUID", "laneUIDs", "lanes")) {
-            if (!obj.has(key) || obj.get(key).isJsonNull()) {
-                continue;
-            }
-            JsonElement el = obj.get(key);
-            if (el.isJsonPrimitive()) {
-                return el.getAsString().trim();
-            }
-            if (el.isJsonArray()) {
-                List<String> items = new ArrayList<>();
-                for (JsonElement item : el.getAsJsonArray()) {
-                    if (item != null && item.isJsonPrimitive() && !item.getAsString().isBlank()) {
-                        items.add(item.getAsString().trim());
-                    }
-                }
-                return String.join(",", items);
-            }
-        }
-        return "";
-    }
-
-    private static List<String> readJsonStringList(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key) || !obj.get(key).isJsonArray()) {
-            return List.of();
-        }
-        List<String> out = new ArrayList<>();
-        for (JsonElement el : obj.getAsJsonArray(key)) {
-            if (el != null && el.isJsonPrimitive() && !el.getAsString().isBlank()) {
-                out.add(el.getAsString().trim());
-            }
-        }
-        return List.copyOf(out);
-    }
-
-    private static String getJsonString(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
-            return "";
-        }
-        try {
-            return obj.get(key).getAsString().trim();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private static Double getJsonNullableDouble(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
-            return null;
-        }
-        try {
-            double v = obj.get(key).getAsDouble();
-            return Double.isFinite(v) ? v : null;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static double getJsonDoubleOrZero(JsonObject obj, String key) {
-        Double v = getJsonNullableDouble(obj, key);
-        return v != null ? v : 0.0;
-    }
-
-    private static int getJsonIntOrZero(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
-            return 0;
-        }
-        try {
-            return obj.get(key).getAsInt();
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private static boolean getJsonBoolean(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
-            return false;
-        }
-        try {
-            return obj.get(key).getAsBoolean();
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     private static Map<String, IObsData> batchLoadObservations(
@@ -6130,11 +2621,11 @@ public final class VehicleIncidentAggregator {
         return false;
     }
 
-    private static String defaultIfBlank(String s, String fallback) {
+    static String defaultIfBlank(String s, String fallback) {
         return (s == null || s.isBlank()) ? fallback : s;
     }
 
-    private static String nonNull(String s) {
+    static String nonNull(String s) {
         return s == null ? "" : s;
     }
 }

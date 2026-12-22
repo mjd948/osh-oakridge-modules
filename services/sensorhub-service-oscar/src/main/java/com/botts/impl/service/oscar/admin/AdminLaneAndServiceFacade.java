@@ -18,7 +18,6 @@ import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.AspectRPMConfig;
 import com.botts.impl.system.lane.config.AxisCameraConfig;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
-import com.botts.impl.system.lane.config.D5RPMConfig;
 import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
@@ -68,7 +67,7 @@ import java.util.UUID;
 /**
  * Typed domain facade supporting OSCAR Viewer's curated Admin tabs:
  * OSCAR Service settings, Lane management, CSV Lane Spreadsheet sync
- * (export/preview/import), Mobile Detectors (RS-350 / Kromek D5 / OSCAR-MIKE phone),
+ * (export/preview/import), Mobile Detectors (RS-350 / OSCAR-MIKE phone),
  * and Site Diagram upload/bounds/lane pin placement.
  */
 public final class AdminLaneAndServiceFacade {
@@ -261,13 +260,26 @@ public final class AdminLaneAndServiceFacade {
         validateMobileDetectorConfigJson(configObj);
         if (!configObj.has("uniqueID") || configObj.get("uniqueID").isJsonNull()
                 || configObj.get("uniqueID").getAsString().isBlank()) {
-            String slug = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
+            // OSCAR-MIKE lane keys are at most 64 characters (PhonePushSensor.LANE_KEY).
+            // Build the slug linearly to avoid polynomial regex backtracking on untrusted names.
+            StringBuilder slugBuilder = new StringBuilder(Math.min(name.length(), 64));
+            boolean prevDash = true;
+            for (int i = 0; i < name.length() && slugBuilder.length() < 64; i++) {
+                char c = Character.toLowerCase(name.charAt(i));
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                    slugBuilder.append(c);
+                    prevDash = false;
+                } else if (!prevDash) {
+                    slugBuilder.append('-');
+                    prevDash = true;
+                }
+            }
+            while (slugBuilder.length() > 0 && slugBuilder.charAt(slugBuilder.length() - 1) == '-') {
+                slugBuilder.setLength(slugBuilder.length() - 1);
+            }
+            String slug = slugBuilder.toString();
             if (slug.isEmpty()) {
                 slug = UUID.randomUUID().toString().substring(0, 8);
-            }
-            if (slug.length() > 64) {
-                // OSCAR-MIKE lane keys are at most 64 characters (PhonePushSensor.LANE_KEY)
-                slug = slug.substring(0, 64).replaceAll("-+$", "");
             }
             configObj.addProperty("uniqueID", "urn:osh:system:lane:" + slug);
         }
@@ -811,7 +823,7 @@ public final class AdminLaneAndServiceFacade {
                 String cls = objClass.getAsString();
                 if (!MobileDetectorSystem.isSupportedDetectorConfig(cls)) {
                     throw new IllegalArgumentException(
-                            "Mobile Detector supports RS-350, Kromek D5 or OSCAR-MIKE phone detectors only");
+                            "Mobile Detector supports RS-350 or OSCAR-MIKE phone detectors only");
                 }
                 // A phone dials in, so drop the inherited endpoint fields it does not use.
                 MobileDetectorSystem.SUPPORTED_DETECTOR_CONFIGS.stream()
@@ -864,9 +876,6 @@ public final class AdminLaneAndServiceFacade {
         }
         if (cfg instanceof RS350RPMConfig) {
             return "RS350";
-        }
-        if (cfg instanceof D5RPMConfig) {
-            return "KROMEK_D5";
         }
         if (cfg instanceof PhoneRPMConfig) {
             return "OSCAR_MIKE_PHONE";

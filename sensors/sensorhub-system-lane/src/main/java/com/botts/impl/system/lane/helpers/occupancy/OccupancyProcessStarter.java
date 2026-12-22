@@ -9,7 +9,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Starts a lane's RS-350 / Kromek D5 occupancy process after its detector comes up late.
+ * Starts a lane's RS-350 occupancy process after its detector comes up late.
  *
  * <p>{@code SensorSystem} starts a lane's auto-start members once, right after the lane itself
  * starts, and waits at most 10 s for each to initialize. The occupancy process is initialized

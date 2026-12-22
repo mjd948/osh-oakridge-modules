@@ -16,10 +16,16 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.DefaultHandler;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.SAXParserFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +47,10 @@ public final class WcoUffParser {
 
     private static final int MAX_VERSION_BYTES = 256;
     private static final int MAX_XML_BYTES = 4 * 1024 * 1024;
+    static final int MAX_XML_DEPTH = 32;
+    static final int MAX_LIST_ITEMS = 1_024;
+    static final int MAX_FIELD_LENGTH = 4_096;
+    private static final Pattern SAFE_UFF_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
 
@@ -131,7 +141,14 @@ public final class WcoUffParser {
             versionStr = (ns.contains("UFF3") || !xmlId.isEmpty()) ? "3.0" : "2.0";
         }
 
-        String uffUuid = !xmlId.isEmpty() ? xmlId.trim().toLowerCase(Locale.ROOT) : "";
+        String uffUuid = "";
+        if (!xmlId.isEmpty()) {
+            String trimmedId = xmlId.trim();
+            if (!isSafeUffId(trimmedId)) {
+                throw new IOException("Invalid UFF XML <Id> identifier in '" + archiveFileName + "'");
+            }
+            uffUuid = trimmedId.toLowerCase(Locale.ROOT);
+        }
         if (uffUuid.isEmpty()) {
             uffUuid = extractUffUuidFromInput(rootXmlMeta.name());
         }
@@ -141,7 +158,11 @@ public final class WcoUffParser {
         if (uffUuid.isEmpty()) {
             String stem = rootXmlMeta.name();
             int dot = stem.lastIndexOf('.');
-            uffUuid = (dot > 0 ? stem.substring(0, dot) : stem).toLowerCase(Locale.ROOT);
+            String candidate = (dot > 0 ? stem.substring(0, dot) : stem).trim();
+            if (!isSafeUffId(candidate)) {
+                throw new IOException("Invalid UFF identifier derived from '" + archiveFileName + "'");
+            }
+            uffUuid = candidate.toLowerCase(Locale.ROOT);
         }
 
         Element targetEl = firstChildElement(root, "Target");
@@ -242,6 +263,9 @@ public final class WcoUffParser {
         List<OcrResultInfo> ocrResults = new ArrayList<>();
         if (scanEl != null) {
             for (Element ocrEl : childElements(scanEl, "OcrResult")) {
+                if (ocrResults.size() >= MAX_LIST_ITEMS) {
+                    break;
+                }
                 String ocrType = childText(ocrEl, "OcrType");
                 String val = childText(ocrEl, "Value");
                 String normVal = VehicleIncidentAggregator.normalizeVehicleId(val);
@@ -273,6 +297,9 @@ public final class WcoUffParser {
         List<RadiationFileInfo> radiationFiles = new ArrayList<>();
         if (scanEl != null) {
             for (Element outEl : childElements(scanEl, "OutputFile")) {
+                if (radiationFiles.size() >= MAX_LIST_ITEMS) {
+                    break;
+                }
                 String type = childText(outEl, "Type");
                 String uri = childText(outEl, "URI");
                 String fileId = childText(outEl, "FileId");
@@ -291,6 +318,9 @@ public final class WcoUffParser {
         List<XRayFileInfo> xrayFiles = new ArrayList<>();
         if (scanEl != null) {
             for (Element xrEl : childElements(scanEl, "XRayFile")) {
+                if (xrayFiles.size() >= MAX_LIST_ITEMS) {
+                    break;
+                }
                 String fileId = childText(xrEl, "FileId");
                 String uri = childText(xrEl, "URI");
                 UffZipReader.ZipEntryMeta xrMeta = resolveUriEntry(entries, scanEventId, uri);
@@ -302,7 +332,10 @@ public final class WcoUffParser {
                 String scanningMode = childText(xrEl, "ScanningMode");
                 List<Double> energies = new ArrayList<>();
                 for (Element enEl : childElements(xrEl, "Energy")) {
-                    Double d = parseDoubleOrNull(enEl.getTextContent());
+                    if (energies.size() >= MAX_LIST_ITEMS) {
+                        break;
+                    }
+                    Double d = parseDoubleOrNull(boundText(enEl.getTextContent()));
                     if (d != null) {
                         energies.add(d);
                     }
@@ -310,7 +343,10 @@ public final class WcoUffParser {
                 double speedSum = 0.0;
                 int speedCount = 0;
                 for (Element spEl : childElements(xrEl, "Speed")) {
-                    Double s = parseDoubleOrNull(spEl.getTextContent());
+                    if (speedCount >= MAX_LIST_ITEMS) {
+                        break;
+                    }
+                    Double s = parseDoubleOrNull(boundText(spEl.getTextContent()));
                     if (s != null) {
                         speedSum += s;
                         speedCount++;
@@ -336,6 +372,9 @@ public final class WcoUffParser {
                     Element hemdMapEl = firstChildElement(hemdInfoEl, "HEMDMap");
                     if (hemdMapEl != null) {
                         for (Element zmEl : childElements(hemdMapEl, "ZMap")) {
+                            if (zMaps.size() >= MAX_LIST_ITEMS) {
+                                break;
+                            }
                             String zName = childText(zmEl, "Name");
                             Integer ps = parseIntOrNull(childText(zmEl, "PaletteStart"));
                             Integer pe = parseIntOrNull(childText(zmEl, "PaletteEnd"));
@@ -387,6 +426,9 @@ public final class WcoUffParser {
                 analysisVendor = childText(algEl, "Vendor");
             }
             for (Element annEl : childElements(analysisEl, "Annotation")) {
+                if (annotations.size() >= MAX_LIST_ITEMS) {
+                    break;
+                }
                 Element bbEl = firstChildElement(annEl, "BoundingBox");
                 if (bbEl == null) {
                     continue;
@@ -474,11 +516,16 @@ public final class WcoUffParser {
             Map<String, UffZipReader.ZipEntryMeta> entries,
             String eventId,
             String rawUri
-    ) {
+    ) throws IOException {
         if (rawUri == null || rawUri.isBlank()) {
             return null;
         }
-        String cleanUri = UffZipReader.sanitizeEntryName(rawUri);
+        final String cleanUri;
+        try {
+            cleanUri = UffZipReader.sanitizeEntryName(rawUri);
+        } catch (SecurityException se) {
+            throw new IOException("Unsafe UFF URI rejected: " + se.getMessage(), se);
+        }
         if (cleanUri.isEmpty()) {
             return null;
         }
@@ -560,8 +607,52 @@ public final class WcoUffParser {
         return true;
     }
 
+    static boolean isSafeUffId(String rawId) {
+        if (rawId == null || rawId.isEmpty()) {
+            return false;
+        }
+        if (".".equals(rawId) || "..".equals(rawId) || rawId.contains("..")) {
+            return false;
+        }
+        return SAFE_UFF_ID_PATTERN.matcher(rawId).matches();
+    }
+
+    private static void enforceXmlDepthAndSafety(byte[] xmlBytes) throws Exception {
+        SAXParserFactory spf = SAXParserFactory.newInstance();
+        spf.setNamespaceAware(true);
+        spf.setXIncludeAware(false);
+        spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        spf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        XMLReader reader = spf.newSAXParser().getXMLReader();
+        reader.setEntityResolver((publicId, systemId) -> {
+            throw new SAXException("External XML entity resolution is disabled for UFF documents");
+        });
+        reader.setContentHandler(new DefaultHandler() {
+            private int depth = 0;
+
+            @Override
+            public void startElement(String uri, String localName, String qName, Attributes attributes)
+                    throws SAXException {
+                if (++depth > MAX_XML_DEPTH) {
+                    throw new SAXException("UFF XML nesting depth exceeds maximum of " + MAX_XML_DEPTH);
+                }
+            }
+
+            @Override
+            public void endElement(String uri, String localName, String qName) {
+                depth = Math.max(0, depth - 1);
+            }
+        });
+        reader.parse(new InputSource(new ByteArrayInputStream(xmlBytes)));
+    }
+
     private static Document parseSecureXml(byte[] xmlBytes) throws IOException {
         try {
+            enforceXmlDepthAndSafety(xmlBytes);
+
             DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
             dbf.setNamespaceAware(true);
             dbf.setXIncludeAware(false);
@@ -570,9 +661,13 @@ public final class WcoUffParser {
             dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
             dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
             dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             DocumentBuilder db = dbf.newDocumentBuilder();
+            db.setEntityResolver((publicId, systemId) -> {
+                throw new SAXException("External XML entity resolution is disabled for UFF documents");
+            });
             return db.parse(new ByteArrayInputStream(xmlBytes));
         } catch (Exception e) {
             throw new IOException("Failed parsing WCO UFF XML descriptor: " + e.getMessage(), e);
@@ -643,7 +738,7 @@ public final class WcoUffParser {
             return list;
         }
         NodeList nl = parent.getChildNodes();
-        for (int i = 0; i < nl.getLength(); i++) {
+        for (int i = 0; i < nl.getLength() && list.size() < MAX_LIST_ITEMS; i++) {
             Node n = nl.item(i);
             if (n.getNodeType() == Node.ELEMENT_NODE && localName.equalsIgnoreCase(localNameOf(n))) {
                 list.add((Element) n);
@@ -657,8 +752,15 @@ public final class WcoUffParser {
         if (el == null) {
             return "";
         }
-        String txt = el.getTextContent();
-        return txt != null ? txt.trim() : "";
+        return boundText(el.getTextContent());
+    }
+
+    private static String boundText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() > MAX_FIELD_LENGTH ? trimmed.substring(0, MAX_FIELD_LENGTH) : trimmed;
     }
 
     private static String firstNonBlank(String a, String b) {
