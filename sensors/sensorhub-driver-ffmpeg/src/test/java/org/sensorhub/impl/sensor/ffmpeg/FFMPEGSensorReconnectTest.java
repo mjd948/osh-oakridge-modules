@@ -17,6 +17,7 @@ import java.util.concurrent.ScheduledFuture;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -371,6 +372,80 @@ public class FFMPEGSensorReconnectTest {
                 0, sensor.getSuppressedReconnectNoticeCount());
     }
 
+    @Test
+    public void capturesRedactedConnectionErrorAcrossInitStartReconnectAndClearsOnOnline() throws Exception {
+        sensor.getConfiguration().connectionConfig.reconnectAttempts = -1;
+        sensor.failOpen = true;
+        sensor.openErrorMessage = "Failed to connect rtsp://camadmin:P@ss!Secret@192.0.2.50:554/live?token=tok_secret_99";
+
+        // 1. doInit() captures redacted error without failing module init
+        sensor.doInit();
+        String initErr = sensor.getLastConnectionError();
+        assertNotNull("doInit failure must record lastConnectionError", initErr);
+        assertFalse("RTSP username must be stripped", initErr.contains("camadmin"));
+        assertFalse("RTSP password must be stripped", initErr.contains("P@ss!Secret"));
+        assertFalse("Query token must be redacted", initErr.contains("tok_secret_99"));
+        assertTrue("Host and path must remain visible: " + initErr,
+                initErr.contains("rtsp://192.0.2.50:554/live"));
+
+        // 2. doStart() updates error while keeping unlimited reconnect active
+        sensor.openErrorMessage = "RTSP 401 Unauthorized on rtsp://user:OtherPass@192.0.2.50:554/stream";
+        sensor.doStart();
+        String startErr = sensor.getLastConnectionError();
+        assertNotNull(startErr);
+        assertFalse(startErr.contains("OtherPass"));
+        assertTrue(startErr.contains("401 Unauthorized"));
+        assertTrue(startErr.contains("rtsp://192.0.2.50:554/stream"));
+        assertTrue("Unlimited reconnect must remain pending", sensor.isReconnectPending());
+
+        // 3. attemptStreamReconnect() updates error on failed reconnect
+        sensor.openErrorMessage = "Connection refused rtsp://user:ReconnectPass@192.0.2.50:554/stream";
+        sensor.attemptStreamReconnect();
+        String reconnectErr = sensor.getLastConnectionError();
+        assertNotNull(reconnectErr);
+        assertFalse(reconnectErr.contains("ReconnectPass"));
+        assertTrue(reconnectErr.contains("Connection refused"));
+
+        // 4. Successful connection clears lastConnectionError
+        sensor.failOpen = false;
+        sensor.attemptStreamReconnect();
+        assertConnectionStatus(true);
+        assertNull("Successful online transition must clear lastConnectionError", sensor.getLastConnectionError());
+    }
+
+    @Test
+    public void doStopClearsLastConnectionErrorAndSuppressesPostDisableReconnectError() throws SensorHubException {
+        sensor.getConfiguration().connectionConfig.reconnectAttempts = -1;
+        sensor.getConfiguration().connectionConfig.reconnectPeriod = 60_000;
+        sensor.failOpen = true;
+        sensor.openErrorMessage = "RTSP 503 Service Unavailable on rtsp://192.0.2.50:554/stream";
+
+        sensor.doInit();
+        sensor.doStart();
+        assertNotNull("Expected recorded connection error while offline", sensor.getLastConnectionError());
+
+        sensor.doStop();
+        assertNull("doStop() must clear stale lastConnectionError", sensor.getLastConnectionError());
+
+        // A racing reconnect attempt after disableReconnect() must not re-populate lastConnectionError.
+        sensor.attemptStreamReconnect();
+        assertNull("Reconnect attempt after stop must not repopulate lastConnectionError",
+                sensor.getLastConnectionError());
+
+        // A concurrent stop/disableReconnect() while doStart() is inside openStream() must neither
+        // repopulate lastConnectionError on failure nor publish Online on late completion.
+        sensor.onBeforeOpen = sensor::disableReconnect;
+        sensor.failOpen = true;
+        sensor.doStart();
+        assertNull("doStart() failure after concurrent stop must not repopulate lastConnectionError",
+                sensor.getLastConnectionError());
+
+        sensor.failOpen = false;
+        sensor.doStart();
+        assertConnectionStatus(false);
+        sensor.onBeforeOpen = null;
+    }
+
     private void initializeWithUnavailableSource() throws SensorHubException {
         sensor.failOpen = true;
         sensor.doInit();
@@ -388,6 +463,8 @@ public class FFMPEGSensorReconnectTest {
     private static class TestFFMPEGSensor extends FFMPEGSensor {
         boolean failOpen;
         boolean failStart;
+        Runnable onBeforeOpen;
+        String openErrorMessage = "source unavailable";
         Boolean connectionStatusObservedAtOpen;
         Boolean connectionStatusObservedAtStart;
         boolean videoOutputConfigurationAttempted;
@@ -396,9 +473,12 @@ public class FFMPEGSensorReconnectTest {
 
         @Override
         protected void openStream() throws SensorHubException {
+            if (onBeforeOpen != null) {
+                onBeforeOpen.run();
+            }
             connectionStatusObservedAtOpen = currentConnectionStatus();
             if (failOpen)
-                throw new SensorHubException("source unavailable");
+                throw new SensorHubException(openErrorMessage);
         }
 
         @Override

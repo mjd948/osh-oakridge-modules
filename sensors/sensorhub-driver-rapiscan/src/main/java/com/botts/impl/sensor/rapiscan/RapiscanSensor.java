@@ -21,8 +21,13 @@ import com.botts.impl.sensor.rapiscan.eml.outputs.EMLScanContextualOutput;
 import com.botts.impl.sensor.rapiscan.output.*;
 import org.sensorhub.api.comm.ICommProvider;
 import org.sensorhub.api.common.SensorHubException;
+import org.sensorhub.api.event.IEventListener;
+import org.sensorhub.api.module.ModuleEvent;
 import org.sensorhub.impl.comm.RobustIPConnection;
+import org.sensorhub.impl.comm.RobustIPConnectionConfig;
+import org.sensorhub.impl.comm.TCPCommProviderConfig;
 import org.sensorhub.impl.module.RobustConnection;
+import org.sensorhub.impl.module.RobustConnectionConfig;
 import org.sensorhub.impl.sensor.AbstractSensorModule;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileJournalConnection;
 import org.sensorhub.impl.utils.rad.eml.PendingEmlAutoAdjudicationRegistry;
@@ -36,6 +41,7 @@ import java.io.InputStream;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Sensor driver for the ... providing sensor description, output registration,
@@ -80,6 +86,7 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
 
     private ScheduledFuture<?> heartbeatFuture;
     RobustConnection connection;
+    private volatile RobustConnectionConfig activeConnectionConfig;
     private volatile boolean isRunning;
     private final AtomicBoolean reconnectPending = new AtomicBoolean();
     private final AtomicBoolean setupGammaSynced = new AtomicBoolean(false);
@@ -134,35 +141,105 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     }
 
 
+    static TCPCommProviderConfig singleAttemptCommConfig(TCPCommProviderConfig source) {
+        TCPCommProviderConfig copy = new TCPCommProviderConfig();
+        copy.id = source.id;
+        copy.name = source.name;
+        copy.description = source.description;
+        if (source.moduleClass != null && !source.moduleClass.isBlank()) {
+            copy.moduleClass = source.moduleClass;
+        }
+        copy.autoStart = source.autoStart;
+        copy.protocol = source.protocol;
+        copy.connection = new RobustIPConnectionConfig();
+        if (source.connection != null) {
+            copy.connection.connectTimeout = source.connection.connectTimeout;
+            copy.connection.reconnectPeriod = source.connection.reconnectPeriod;
+            copy.connection.checkReachability = source.connection.checkReachability;
+        }
+        copy.connection.reconnectAttempts = 1;
+        return copy;
+    }
+
+    static RobustIPConnectionConfig initialFailFastConnectionConfig(RobustIPConnectionConfig source) {
+        RobustIPConnectionConfig failFast = new RobustIPConnectionConfig();
+        if (source != null) {
+            failFast.connectTimeout = source.connectTimeout;
+            failFast.reconnectPeriod = source.reconnectPeriod;
+            failFast.checkReachability = source.checkReachability;
+        }
+        failFast.reconnectAttempts = 0;
+        return failFast;
+    }
+
+    RobustConnectionConfig getActiveConnectionConfig() {
+        return activeConnectionConfig;
+    }
+
     public void tryConnection() throws SensorHubException {
         logger.debug("Attempting to connect to RPM...");
 
         if (config.commSettings == null) throw new SensorHubException("No communication settings specified");
 
-        connection = new RobustIPConnection(this, config.commSettings.connection, "Radiation Portal Monitor - Rapiscan") {
+        RobustIPConnectionConfig runtimeConnectionCfg = config.commSettings.connection;
+        RobustIPConnectionConfig initialConnectionCfg = initialFailFastConnectionConfig(runtimeConnectionCfg);
+        activeConnectionConfig = initialConnectionCfg;
+
+        connection = new RobustIPConnection(this, initialConnectionCfg, "Radiation Portal Monitor - Rapiscan") {
 
             @Override
             public boolean tryConnect() throws IOException {
-
+                ICommProvider<?> candidate = null;
+                AtomicReference<Throwable> startError = new AtomicReference<>();
+                IEventListener errorCapture = evt -> {
+                    if (evt instanceof ModuleEvent me && me.getType() == ModuleEvent.Type.ERROR && me.getError() != null) {
+                        startError.compareAndSet(null, me.getError());
+                    }
+                };
                 try {
                     var moduleReg = getParentHub().getModuleRegistry();
 
-                    commProviderModule = (ICommProvider<?>) moduleReg.loadSubModule(config.commSettings, true);
-                    commProviderModule.start();
+                    candidate = (ICommProvider<?>) moduleReg.loadSubModule(
+                            singleAttemptCommConfig(config.commSettings), true);
+                    candidate.registerListener(errorCapture);
+                    try {
+                        candidate.start();
+                    } finally {
+                        candidate.unregisterListener(errorCapture);
+                    }
 
-//                    if(!isConnected()) throw new SensorHubException("Comm Provider failed to start. Check communication settings.");
-//                     added check to stop module if comm module is not started
-                    if(!commProviderModule.isStarted()) throw new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    if (!candidate.isStarted()) {
+                        Throwable cause = startError.get();
+                        if (cause == null) {
+                            cause = candidate.getCurrentError();
+                        }
+                        throw cause != null
+                                ? new SensorHubException("Comm Provider failed to start. Check communication settings.", cause)
+                                : new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    }
 
+                    commProviderModule = candidate;
                     return true;
 
-                } catch (SensorHubException e) {
-                    reportError("Cannot connect to Rapiscan Radiation Portal Monitor", e , true);
+                } catch (Exception e) {
+                    if (candidate != null) {
+                        try {
+                            if (candidate.isStarted()) {
+                                candidate.stop();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    reportError("Cannot connect to Rapiscan Radiation Portal Monitor", e, true);
                     return false;
                 }
             }
         };
         connection.waitForConnection();
+        if (runtimeConnectionCfg != null) {
+            connection.updateConfig(runtimeConnectionCfg);
+            activeConnectionConfig = runtimeConnectionCfg;
+        }
     }
 
 
@@ -263,6 +340,11 @@ public class RapiscanSensor extends AbstractSensorModule<RapiscanConfig> {
     @Override
     protected void doStart() throws SensorHubException {
 
+        if (connection != null && config != null && config.commSettings != null
+                && config.commSettings.connection != null) {
+            connection.updateConfig(config.commSettings.connection);
+            activeConnectionConfig = config.commSettings.connection;
+        }
         connection.waitForConnection();
         connectDailyFileJournal();
 

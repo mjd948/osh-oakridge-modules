@@ -40,10 +40,12 @@ import org.sensorhub.api.common.SensorHubException;
 import org.sensorhub.api.datastore.DataStoreException;
 import org.sensorhub.api.module.IModule;
 import org.sensorhub.api.module.ModuleConfig;
+import org.sensorhub.api.sensor.ISensorModule;
 import org.sensorhub.api.sensor.PositionConfig;
 import org.sensorhub.impl.module.ModuleRegistry;
 import org.sensorhub.impl.security.session.BasicSessionAuthenticator;
 import org.sensorhub.impl.security.session.OscarIdentityStore;
+import org.sensorhub.impl.sensor.SensorSystem;
 import org.sensorhub.impl.sensor.ffmpeg.FFMPEGSensorBase;
 import org.sensorhub.impl.sensor.ffmpeg.config.FFMPEGConfig;
 import org.slf4j.Logger;
@@ -63,6 +65,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Typed domain facade supporting OSCAR Viewer's curated Admin tabs:
@@ -158,6 +161,14 @@ public final class AdminLaneAndServiceFacade {
     }
 
     public Map<String, Object> createLane(JsonObject body, Locale locale) throws SensorHubException {
+        return createLane(body, locale, null);
+    }
+
+    public Map<String, Object> createLane(
+            JsonObject body,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         if (body == null) {
             throw new IllegalArgumentException("Lane payload is required");
         }
@@ -185,7 +196,7 @@ public final class AdminLaneAndServiceFacade {
         }
 
         Map<String, Object> created = moduleService.createModule(
-                LaneSystem.class.getName(), name, configObj, autoStart, locale);
+                LaneSystem.class.getName(), name, configObj, autoStart, locale, onDelayedSettle);
         String createdId = (String) created.get("id");
         LaneSystem lane = requireFixedLane(createdId);
         Map<String, Object> res = summarizeLane(lane, ModuleI18nResolver.normalizeLocale(locale));
@@ -194,6 +205,15 @@ public final class AdminLaneAndServiceFacade {
     }
 
     public Map<String, Object> updateLane(String laneId, JsonObject body, Locale locale) throws SensorHubException {
+        return updateLane(laneId, body, locale, null);
+    }
+
+    public Map<String, Object> updateLane(
+            String laneId,
+            JsonObject body,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         LaneSystem lane = requireFixedLane(laneId);
         JsonObject configObj = body != null && body.has("config") && body.get("config").isJsonObject()
                 ? body.getAsJsonObject("config")
@@ -203,7 +223,7 @@ public final class AdminLaneAndServiceFacade {
                 || body.get("applyAndRestart").getAsBoolean();
 
         Map<String, Object> updatedDetail = moduleService.updateModuleConfig(
-                lane.getLocalID(), configObj, applyAndRestart, locale);
+                lane.getLocalID(), configObj, applyAndRestart, locale, onDelayedSettle);
         LaneSystem refreshed = requireFixedLane(laneId);
         Map<String, Object> res = summarizeLane(refreshed, ModuleI18nResolver.normalizeLocale(locale));
         res.put("module", updatedDetail);
@@ -244,6 +264,14 @@ public final class AdminLaneAndServiceFacade {
     }
 
     public Map<String, Object> createMobileDetector(JsonObject body, Locale locale) throws SensorHubException {
+        return createMobileDetector(body, locale, null);
+    }
+
+    public Map<String, Object> createMobileDetector(
+            JsonObject body,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         if (body == null) {
             throw new IllegalArgumentException("Mobile detector payload is required");
         }
@@ -288,7 +316,7 @@ public final class AdminLaneAndServiceFacade {
                 : Boolean.TRUE;
 
         Map<String, Object> created = moduleService.createModule(
-                MobileDetectorSystem.class.getName(), name, configObj, autoStart, locale);
+                MobileDetectorSystem.class.getName(), name, configObj, autoStart, locale, onDelayedSettle);
         String createdId = (String) created.get("id");
         MobileDetectorSystem mobile = requireMobileDetector(createdId);
         Map<String, Object> res = summarizeMobileDetector(mobile, ModuleI18nResolver.normalizeLocale(locale));
@@ -298,6 +326,15 @@ public final class AdminLaneAndServiceFacade {
 
     public Map<String, Object> updateMobileDetector(String moduleId, JsonObject body, Locale locale)
             throws SensorHubException {
+        return updateMobileDetector(moduleId, body, locale, null);
+    }
+
+    public Map<String, Object> updateMobileDetector(
+            String moduleId,
+            JsonObject body,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         MobileDetectorSystem mobile = requireMobileDetector(moduleId);
         JsonObject configObj = body != null && body.has("config") && body.get("config").isJsonObject()
                 ? body.getAsJsonObject("config")
@@ -308,7 +345,7 @@ public final class AdminLaneAndServiceFacade {
                 || body.get("applyAndRestart").getAsBoolean();
 
         Map<String, Object> updatedDetail = moduleService.updateModuleConfig(
-                mobile.getLocalID(), configObj, applyAndRestart, locale);
+                mobile.getLocalID(), configObj, applyAndRestart, locale, onDelayedSettle);
         MobileDetectorSystem refreshed = requireMobileDetector(moduleId);
         Map<String, Object> res = summarizeMobileDetector(refreshed, ModuleI18nResolver.normalizeLocale(locale));
         res.put("module", updatedDetail);
@@ -639,6 +676,16 @@ public final class AdminLaneAndServiceFacade {
             rpmSummary.put("addressFrom", asp.addressRange.from);
             rpmSummary.put("addressTo", asp.addressRange.to);
         }
+        ISensorModule<?> liveRpm = findLiveRpmMember(lane);
+        if (liveRpm != null) {
+            rpmSummary.put("moduleId", liveRpm.getLocalID());
+            rpmSummary.put("state", liveRpm.getCurrentState() != null ? liveRpm.getCurrentState().name() : "UNKNOWN");
+            rpmSummary.put("started", liveRpm.isStarted());
+            rpmSummary.put("connected", liveRpm.isConnected());
+            rpmSummary.put("lastError", AdminModuleService.safeErrorMessage(liveRpm.getCurrentError()));
+            rpmSummary.put("statusMessage", AdminModuleService.safeStatusMessage(liveRpm.getStatusMessage()));
+            rpmSummary.put("recovering", lane.isMemberUnderRecovery(liveRpm));
+        }
         map.put("rpm", rpmSummary);
 
         List<Map<String, Object>> cameras = new ArrayList<>();
@@ -702,10 +749,206 @@ public final class AdminLaneAndServiceFacade {
             detMap.put("hasAllowedUsers", hasAllowedUsers);
             detMap.put("activeTokenCount", activeTokenCount);
             detMap.put("paired", hasAllowedUsers || activeTokenCount > 0);
+        } else {
+            ISensorModule<?> liveDet = findLiveRpmMember(mobile);
+            if (liveDet != null && !(liveDet instanceof PhonePushSensor)) {
+                detMap.put("moduleId", liveDet.getLocalID());
+                detMap.put("state", liveDet.getCurrentState() != null ? liveDet.getCurrentState().name() : "UNKNOWN");
+                detMap.put("started", liveDet.isStarted());
+                detMap.put("connected", liveDet.isConnected());
+                detMap.put("lastError", AdminModuleService.safeErrorMessage(liveDet.getCurrentError()));
+                detMap.put("statusMessage", AdminModuleService.safeStatusMessage(liveDet.getStatusMessage()));
+                detMap.put("recovering", mobile.isMemberUnderRecovery(liveDet));
+            }
         }
         map.put("detector", detMap);
         map.put("config", sanitized);
         return map;
+    }
+
+    private static ISensorModule<?> findLiveRpmMember(LaneSystem lane) {
+        if (lane == null) {
+            return null;
+        }
+        ISensorModule<?> rpm = lane.getRpmSensor();
+        if (rpm != null) {
+            return rpm;
+        }
+        if (lane.getMembers() != null) {
+            for (var member : lane.getMembers().values()) {
+                if (member instanceof ISensorModule<?> sensor && !(member instanceof FFMPEGSensorBase<?>)) {
+                    return sensor;
+                }
+            }
+        }
+        return null;
+    }
+
+    record StartupWarningReport(List<String> failureReasons, boolean stillInitializing) {
+        boolean hasFailures() {
+            return failureReasons != null && !failureReasons.isEmpty();
+        }
+
+        boolean hasWarnings() {
+            return hasFailures() || stillInitializing;
+        }
+    }
+
+    /**
+     * Collects top-level or child RPM/detector/camera connection errors and in-flight
+     * initialization/startup warnings from a lane, mobile-detector, or module summary.
+     */
+    public static List<String> collectStartupWarnings(Map<String, Object> summary) {
+        StartupWarningReport report = inspectStartupWarnings(summary, false);
+        List<String> out = new ArrayList<>(report.failureReasons());
+        if (report.stillInitializing()) {
+            out.add("Device connection still initializing");
+        }
+        return out;
+    }
+
+    static StartupWarningReport inspectStartupWarnings(Map<String, Object> summary, boolean expectStarted) {
+        if (summary == null || summary.isEmpty()) {
+            return new StartupWarningReport(List.of(), false);
+        }
+        List<String> failures = new ArrayList<>();
+        boolean stillInitializing = false;
+        Set<String> seenModuleIds = new LinkedHashSet<>();
+
+        String topState = asNonBlankString(summary.get("state"));
+        if (isInFlightState(topState)) {
+            stillInitializing = true;
+        }
+        String topErr = asNonBlankString(summary.get("lastError"));
+        if (topErr != null) {
+            failures.add(topErr);
+        }
+
+        Object rpmObj = summary.get("rpm");
+        if (rpmObj instanceof Map<?, ?> rpm) {
+            String rpmId = asNonBlankString(rpm.get("moduleId"));
+            if (rpmId != null) {
+                seenModuleIds.add(rpmId);
+            }
+            if (isInFlightState(asNonBlankString(rpm.get("state")))) {
+                stillInitializing = true;
+            }
+            String rpmErr = asNonBlankString(rpm.get("lastError"));
+            if (rpmErr != null) {
+                failures.add("RPM: " + rpmErr);
+            }
+        }
+
+        Object detObj = summary.get("detector");
+        if (detObj instanceof Map<?, ?> det) {
+            String detId = asNonBlankString(det.get("moduleId"));
+            if (detId != null) {
+                seenModuleIds.add(detId);
+            }
+            if (isInFlightState(asNonBlankString(det.get("state")))) {
+                stillInitializing = true;
+            }
+            String detErr = asNonBlankString(det.get("lastError"));
+            if (detErr != null) {
+                failures.add("Detector: " + detErr);
+            }
+        }
+
+        Object camsObj = summary.get("cameras");
+        if (camsObj instanceof List<?> cams) {
+            for (int i = 0; i < cams.size(); i++) {
+                Object elem = cams.get(i);
+                if (!(elem instanceof Map<?, ?> cam)) {
+                    continue;
+                }
+                String camId = asNonBlankString(cam.get("moduleId"));
+                if (camId != null) {
+                    seenModuleIds.add(camId);
+                }
+                if (isInFlightState(asNonBlankString(cam.get("state")))) {
+                    stillInitializing = true;
+                }
+                String camErr = asNonBlankString(cam.get("lastError"));
+                if (camErr != null) {
+                    String camLabel = asNonBlankString(cam.get("moduleName"));
+                    if (camLabel == null) {
+                        camLabel = "Camera " + (i + 1);
+                    }
+                    failures.add(camLabel + ": " + camErr);
+                }
+            }
+        }
+
+        Object subsObj = summary.get("subsystems");
+        if (subsObj instanceof List<?> subs) {
+            for (Object elem : subs) {
+                if (!(elem instanceof Map<?, ?> sub)) {
+                    continue;
+                }
+                String subId = asNonBlankString(sub.get("id"));
+                if (subId != null && !seenModuleIds.add(subId)) {
+                    continue;
+                }
+                if (isInFlightState(asNonBlankString(sub.get("state")))) {
+                    stillInitializing = true;
+                }
+                String subErr = asNonBlankString(sub.get("lastError"));
+                if (subErr != null) {
+                    String subName = asNonBlankString(sub.get("name"));
+                    failures.add((subName != null ? subName : "Subsystem") + ": " + subErr);
+                }
+            }
+        }
+
+        if (expectStarted && !stillInitializing && failures.isEmpty()
+                && topState != null && !"STARTED".equalsIgnoreCase(topState)
+                && ("INITIALIZED".equalsIgnoreCase(topState) || "LOADED".equalsIgnoreCase(topState))) {
+            stillInitializing = true;
+        }
+
+        return new StartupWarningReport(List.copyOf(failures), stillInitializing);
+    }
+
+    static List<String> collectLiveModuleFailureReasons(IModule<?> module) {
+        List<String> failures = new ArrayList<>();
+        if (module == null) {
+            return failures;
+        }
+        String topErr = AdminModuleService.safeErrorMessage(module.getCurrentError());
+        if (topErr == null && module instanceof FFMPEGSensorBase<?> cam) {
+            topErr = AdminModuleService.activeCameraConnectionError(cam);
+        }
+        if (topErr != null) {
+            failures.add(topErr);
+        }
+        if (module instanceof SensorSystem sys && sys.getMembers() != null) {
+            for (var child : sys.getMembers().values()) {
+                if (child == null) {
+                    continue;
+                }
+                String childErr = AdminModuleService.safeErrorMessage(child.getCurrentError());
+                if (childErr == null && child instanceof FFMPEGSensorBase<?> cam) {
+                    childErr = AdminModuleService.activeCameraConnectionError(cam);
+                }
+                if (childErr != null) {
+                    String label = safeString(child.getName());
+                    failures.add((label.isBlank() ? "Subsystem" : label) + ": " + childErr);
+                }
+            }
+        }
+        return failures;
+    }
+
+    private static boolean isInFlightState(String state) {
+        return "INITIALIZING".equalsIgnoreCase(state) || "STARTING".equalsIgnoreCase(state);
+    }
+
+    private static String asNonBlankString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String s = String.valueOf(value).trim();
+        return s.isEmpty() ? null : s;
     }
 
     private static void enrichCamerasWithLiveFfmpegMetrics(LaneSystem lane, List<Map<String, Object>> cameras) {
@@ -725,6 +968,13 @@ public final class AdminLaneAndServiceFacade {
                 cam.put("moduleId", match.getLocalID());
                 cam.put("moduleName", safeString(match.getName()));
                 cam.put("state", match.getCurrentState() != null ? match.getCurrentState().name() : "UNKNOWN");
+                cam.put("connected", match.isConnected());
+                String camError = AdminModuleService.safeErrorMessage(match.getCurrentError());
+                if (camError == null) {
+                    camError = AdminModuleService.activeCameraConnectionError(match);
+                }
+                cam.put("lastError", camError);
+                cam.put("statusMessage", AdminModuleService.safeStatusMessage(match.getStatusMessage()));
                 cam.put("mediaMtxRelayPath", match.getActiveMediaMtxRelayPath());
                 cam.put("liveCodec", match.getLiveVideoCodec());
                 int[] dims = match.getLiveVideoDimensions();

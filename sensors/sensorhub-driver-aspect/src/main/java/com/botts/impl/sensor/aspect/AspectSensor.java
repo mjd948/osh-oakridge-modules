@@ -14,11 +14,16 @@ package com.botts.impl.sensor.aspect;
 
 
 import com.botts.impl.sensor.aspect.comm.IModbusTCPCommProvider;
+import com.botts.impl.sensor.aspect.comm.ModbusTCPCommProviderConfig;
 import com.botts.impl.sensor.aspect.output.*;
 import com.botts.impl.sensor.aspect.registers.DeviceDescriptionRegisters;
 import com.ghgande.j2mod.modbus.ModbusException;
 import org.sensorhub.api.common.SensorHubException;
+import org.sensorhub.api.event.IEventListener;
+import org.sensorhub.api.module.ModuleEvent;
+import org.sensorhub.impl.comm.RobustIPConnectionConfig;
 import org.sensorhub.impl.module.RobustConnection;
+import org.sensorhub.impl.module.RobustConnectionConfig;
 import org.sensorhub.impl.sensor.AbstractSensorModule;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileJournalConnection;
 import org.sensorhub.impl.utils.rad.output.OccupancyOutput;
@@ -27,6 +32,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Sensor driver for the Aspect sensor providing sensor description, output registration,
@@ -55,6 +61,7 @@ public class AspectSensor extends AbstractSensorModule<AspectConfig> {
     public int primaryDeviceAddress = -1;
 
     RobustConnection connection;
+    private volatile RobustConnectionConfig activeConnectionConfig;
     private boolean isRunning;
     private Thread tcpConnectionThread;
     //private static final Object heartbeatLock = new Object();
@@ -106,31 +113,104 @@ public class AspectSensor extends AbstractSensorModule<AspectConfig> {
         connectionStatusOutput.init();
     }
 
-    public void tryConnection() throws SensorHubException {
+    static ModbusTCPCommProviderConfig singleAttemptCommConfig(ModbusTCPCommProviderConfig source) {
+        ModbusTCPCommProviderConfig copy = new ModbusTCPCommProviderConfig();
+        copy.id = source.id;
+        copy.name = source.name;
+        copy.description = source.description;
+        if (source.moduleClass != null && !source.moduleClass.isBlank()) {
+            copy.moduleClass = source.moduleClass;
+        }
+        copy.autoStart = source.autoStart;
+        copy.protocol = source.protocol;
+        copy.connection = new RobustIPConnectionConfig();
+        if (source.connection != null) {
+            copy.connection.connectTimeout = source.connection.connectTimeout;
+            copy.connection.reconnectPeriod = source.connection.reconnectPeriod;
+            copy.connection.checkReachability = source.connection.checkReachability;
+        }
+        copy.connection.reconnectAttempts = 1;
+        return copy;
+    }
 
-        connection = new RobustConnection(this, config.commSettings.connection, "Radiation Portal Monitor - Aspect") {
+    static RobustIPConnectionConfig initialFailFastConnectionConfig(RobustIPConnectionConfig source) {
+        RobustIPConnectionConfig failFast = new RobustIPConnectionConfig();
+        if (source != null) {
+            failFast.connectTimeout = source.connectTimeout;
+            failFast.reconnectPeriod = source.reconnectPeriod;
+            failFast.checkReachability = source.checkReachability;
+        }
+        failFast.reconnectAttempts = 0;
+        return failFast;
+    }
+
+    RobustConnectionConfig getActiveConnectionConfig() {
+        return activeConnectionConfig;
+    }
+
+    public void tryConnection() throws SensorHubException {
+        if (config.commSettings == null) throw new SensorHubException("No communication settings specified");
+
+        RobustIPConnectionConfig runtimeConnectionCfg = config.commSettings.connection;
+        RobustIPConnectionConfig initialConnectionCfg = initialFailFastConnectionConfig(runtimeConnectionCfg);
+        activeConnectionConfig = initialConnectionCfg;
+
+        connection = new RobustConnection(this, initialConnectionCfg, "Radiation Portal Monitor - Aspect") {
             @Override
             public boolean tryConnect() throws IOException {
+                IModbusTCPCommProvider<?> candidate = null;
+                AtomicReference<Throwable> startError = new AtomicReference<>();
+                IEventListener errorCapture = evt -> {
+                    if (evt instanceof ModuleEvent me && me.getType() == ModuleEvent.Type.ERROR && me.getError() != null) {
+                        startError.compareAndSet(null, me.getError());
+                    }
+                };
                 try {
-                    if(config.commSettings == null) throw new SensorHubException("No communication settings specified");
+                    if (config.commSettings == null) throw new SensorHubException("No communication settings specified");
 
                     var moduleReg = getParentHub().getModuleRegistry();
 
-                    commProviderModule = (IModbusTCPCommProvider<?>) moduleReg.loadSubModule(config.commSettings, true);
-                    commProviderModule.start();
+                    candidate = (IModbusTCPCommProvider<?>) moduleReg.loadSubModule(
+                            singleAttemptCommConfig(config.commSettings), true);
+                    candidate.registerListener(errorCapture);
+                    try {
+                        candidate.start();
+                    } finally {
+                        candidate.unregisterListener(errorCapture);
+                    }
 
-                    if(!commProviderModule.isStarted()) throw new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    if (!candidate.isStarted()) {
+                        Throwable cause = startError.get();
+                        if (cause == null) {
+                            cause = candidate.getCurrentError();
+                        }
+                        throw cause != null
+                                ? new SensorHubException("Comm Provider failed to start. Check communication settings.", cause)
+                                : new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    }
 
+                    commProviderModule = candidate;
                     return true;
-                } catch (SensorHubException e) {
-
-                    reportError("Cannot connect to Aspect Radiation Portal Monitor", e , true);
+                } catch (Exception e) {
+                    if (candidate != null) {
+                        try {
+                            if (candidate.isStarted()) {
+                                candidate.stop();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    reportError("Cannot connect to Aspect Radiation Portal Monitor", e, true);
                     return false;
                 }
             }
 
         };
         connection.waitForConnection();
+        if (runtimeConnectionCfg != null) {
+            connection.updateConfig(runtimeConnectionCfg);
+            activeConnectionConfig = runtimeConnectionCfg;
+        }
     }
 
 
@@ -170,6 +250,11 @@ public class AspectSensor extends AbstractSensorModule<AspectConfig> {
     @Override
     protected void doStart() throws SensorHubException {
 
+        if (connection != null && config != null && config.commSettings != null
+                && config.commSettings.connection != null) {
+            connection.updateConfig(config.commSettings.connection);
+            activeConnectionConfig = config.commSettings.connection;
+        }
         connection.waitForConnection();
         connectDailyFileJournal();
 

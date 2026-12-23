@@ -158,6 +158,10 @@ public class LaneSystem extends SensorSystem implements IAutoStartDispatchStatus
         return recovery != null && member != null && member == existingRPMModule && recovery.isRecovering();
     }
 
+    public AbstractSensorModule<?> getRpmSensor() {
+        return existingRPMModule;
+    }
+
     @Override
     protected void doInit() throws SensorHubException {
         validateOperationalViewKeys();

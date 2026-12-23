@@ -6,10 +6,12 @@ package com.botts.impl.service.oscar.admin;
 
 import com.botts.impl.service.oscar.admin.siteref.SiteReferenceCollector;
 import com.botts.impl.service.oscar.admin.siteref.SiteReferenceHtmlRenderer;
+import com.botts.impl.service.oscar.diagnostics.SupportBundleRedactor;
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.sensorhub.api.ISensorHub;
+import org.sensorhub.api.module.IModule;
 import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import org.slf4j.Logger;
 
@@ -32,6 +34,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Administrator-only HTTP servlet mounted at {@code /sensorhub/oscar/admin/*}
@@ -214,7 +219,7 @@ public final class OscarAdminServlet extends HttpServlet {
 
             sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown admin endpoint: " + sub);
         } catch (Exception e) {
-            handleException(resp, e, "Admin GET request failed");
+            handleException(req, resp, e, "Admin GET request failed");
         }
     }
 
@@ -245,11 +250,22 @@ public final class OscarAdminServlet extends HttpServlet {
                         ? body.getAsJsonObject("config") : null;
                 Boolean autoStart = body.has("autoStart") && body.get("autoStart").isJsonPrimitive()
                         ? body.get("autoStart").getAsBoolean() : null;
-                Map<String, Object> created = moduleService.createModule(moduleClass, name, cfg, autoStart, locale);
-                recordAudit(req, "module", "create", moduleClass,
+                AuditContext auditCtx = captureAuditContext(req);
+                DelayedStartupAuditor delayedAuditor = new DelayedStartupAuditor(
+                        auditCtx, "module", moduleClass, null);
+                Map<String, Object> created = moduleService.createModule(
+                        moduleClass, name, cfg, autoStart, locale, delayedAuditor);
+                boolean expectStarted = Boolean.TRUE.equals(created.get("autoStart"));
+                AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                        AdminLaneAndServiceFacade.inspectStartupWarnings(created, expectStarted);
+                String baseSummary = "Created module '" + strObj(created.get("name"))
+                        + "' (" + simpleClass(moduleClass) + ")";
+                recordAudit(auditCtx, "module", "create", moduleClass,
                         strObj(created.get("id")), strObj(created.get("name")),
+                        warnings.hasWarnings() ? "warning" : "success",
                         HttpServletResponse.SC_CREATED, List.of(),
-                        "Created module '" + strObj(created.get("name")) + "' (" + simpleClass(moduleClass) + ")");
+                        formatAuditSummaryWithWarnings(baseSummary, warnings));
+                finalizeDelayedAuditor(delayedAuditor, warnings);
                 sendJson(resp, HttpServletResponse.SC_CREATED, created);
                 return;
             }
@@ -262,10 +278,27 @@ public final class OscarAdminServlet extends HttpServlet {
                     if ("init".equals(action) || "start".equals(action) || "stop".equals(action) || "restart".equals(action)) {
                         String modName = moduleService.resolveModuleNameSafe(id);
                         String cfgType = moduleService.resolveModuleConfigClassSafe(id);
-                        Map<String, Object> result = moduleService.runLifecycleAction(id, action, locale);
-                        recordAudit(req, "module", action, cfgType, id, modName,
-                                HttpServletResponse.SC_OK, List.of(),
-                                "Executed lifecycle action '" + action + "' on module '" + modName + "'");
+                        boolean isStartupAction = !"stop".equals(action);
+                        AuditContext auditCtx = captureAuditContext(req);
+                        DelayedStartupAuditor delayedAuditor = isStartupAction
+                                ? new DelayedStartupAuditor(auditCtx, "module", cfgType, id)
+                                : null;
+                        Map<String, Object> result = moduleService.runLifecycleAction(
+                                id, action, locale, delayedAuditor);
+                        String baseSummary = "Executed lifecycle action '" + action + "' on module '" + modName + "'";
+                        if (isStartupAction) {
+                            boolean expectStarted = "start".equals(action) || "restart".equals(action);
+                            AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                                    AdminLaneAndServiceFacade.inspectStartupWarnings(result, expectStarted);
+                            recordAudit(auditCtx, "module", action, cfgType, id, modName,
+                                    warnings.hasWarnings() ? "warning" : "success",
+                                    HttpServletResponse.SC_OK, List.of(),
+                                    formatAuditSummaryWithWarnings(baseSummary, warnings));
+                            finalizeDelayedAuditor(delayedAuditor, warnings);
+                        } else {
+                            recordAudit(auditCtx, "module", action, cfgType, id, modName,
+                                    "success", HttpServletResponse.SC_OK, List.of(), baseSummary);
+                        }
                         sendJson(resp, HttpServletResponse.SC_OK, result);
                         return;
                     }
@@ -273,21 +306,39 @@ public final class OscarAdminServlet extends HttpServlet {
             }
             if ("/lanes".equals(sub)) {
                 JsonObject body = OscarServletSecurity.readBoundedJsonObject(req, MAX_ADMIN_JSON_BYTES);
-                Map<String, Object> created = facade.createLane(body, locale);
-                recordAudit(req, "lane", "create", "LaneConfig",
+                AuditContext auditCtx = captureAuditContext(req);
+                DelayedStartupAuditor delayedAuditor = new DelayedStartupAuditor(
+                        auditCtx, "lane", "LaneConfig", null);
+                Map<String, Object> created = facade.createLane(body, locale, delayedAuditor);
+                boolean expectStarted = Boolean.TRUE.equals(created.get("autoStart"));
+                AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                        AdminLaneAndServiceFacade.inspectStartupWarnings(created, expectStarted);
+                String baseSummary = "Created lane '" + strObj(created.get("name")) + "'";
+                recordAudit(auditCtx, "lane", "create", "LaneConfig",
                         strObj(created.get("id")), strObj(created.get("name")),
+                        warnings.hasWarnings() ? "warning" : "success",
                         HttpServletResponse.SC_CREATED, List.of(),
-                        "Created lane '" + strObj(created.get("name")) + "'");
+                        formatAuditSummaryWithWarnings(baseSummary, warnings));
+                finalizeDelayedAuditor(delayedAuditor, warnings);
                 sendJson(resp, HttpServletResponse.SC_CREATED, created);
                 return;
             }
             if ("/mobile-detectors".equals(sub)) {
                 JsonObject body = OscarServletSecurity.readBoundedJsonObject(req, MAX_ADMIN_JSON_BYTES);
-                Map<String, Object> created = facade.createMobileDetector(body, locale);
-                recordAudit(req, "mobile_detector", "create", "MobileDetectorConfig",
+                AuditContext auditCtx = captureAuditContext(req);
+                DelayedStartupAuditor delayedAuditor = new DelayedStartupAuditor(
+                        auditCtx, "mobile_detector", "MobileDetectorConfig", null);
+                Map<String, Object> created = facade.createMobileDetector(body, locale, delayedAuditor);
+                boolean expectStarted = Boolean.TRUE.equals(created.get("autoStart"));
+                AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                        AdminLaneAndServiceFacade.inspectStartupWarnings(created, expectStarted);
+                String baseSummary = "Created mobile detector '" + strObj(created.get("name")) + "'";
+                recordAudit(auditCtx, "mobile_detector", "create", "MobileDetectorConfig",
                         strObj(created.get("id")), strObj(created.get("name")),
+                        warnings.hasWarnings() ? "warning" : "success",
                         HttpServletResponse.SC_CREATED, List.of(),
-                        "Created mobile detector '" + strObj(created.get("name")) + "'");
+                        formatAuditSummaryWithWarnings(baseSummary, warnings));
+                finalizeDelayedAuditor(delayedAuditor, warnings);
                 sendJson(resp, HttpServletResponse.SC_CREATED, created);
                 return;
             }
@@ -328,7 +379,7 @@ public final class OscarAdminServlet extends HttpServlet {
 
             sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown admin POST endpoint: " + sub);
         } catch (Exception e) {
-            handleException(resp, e, "Admin POST request failed");
+            handleException(req, resp, e, "Admin POST request failed");
         }
     }
 
@@ -383,13 +434,30 @@ public final class OscarAdminServlet extends HttpServlet {
                     boolean restart = !body.has("applyAndRestart") || body.get("applyAndRestart").getAsBoolean();
                     JsonObject beforeJson = moduleService.snapshotModuleConfigJsonSafe(id);
                     String cfgType = moduleService.resolveModuleConfigClassSafe(id);
-                    Map<String, Object> updated = moduleService.updateModuleConfig(id, cfg, restart, locale);
+                    AuditContext auditCtx = captureAuditContext(req);
+                    DelayedStartupAuditor delayedAuditor = restart
+                            ? new DelayedStartupAuditor(auditCtx, "module", cfgType, id)
+                            : null;
+                    Map<String, Object> updated = moduleService.updateModuleConfig(
+                            id, cfg, restart, locale, delayedAuditor);
                     JsonObject afterJson = moduleService.snapshotModuleConfigJsonSafe(id);
                     List<OscarSettingsAuditLog.FieldChange> diffs = OscarSettingsAuditLog.computeJsonDiff(beforeJson, afterJson);
                     String modName = strObj(updated.get("name"));
-                    recordAudit(req, "module", "update_config", cfgType, id, modName,
-                            HttpServletResponse.SC_OK, diffs,
-                            "Updated module '" + modName + "' configuration (" + diffs.size() + " field(s) changed, restart=" + restart + ")");
+                    String baseSummary = "Updated module '" + modName + "' configuration ("
+                            + diffs.size() + " field(s) changed, restart=" + restart + ")";
+                    if (restart) {
+                        boolean expectStarted = Boolean.TRUE.equals(updated.get("autoStart"));
+                        AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                                AdminLaneAndServiceFacade.inspectStartupWarnings(updated, expectStarted);
+                        recordAudit(auditCtx, "module", "update_config", cfgType, id, modName,
+                                warnings.hasWarnings() ? "warning" : "success",
+                                HttpServletResponse.SC_OK, diffs,
+                                formatAuditSummaryWithWarnings(baseSummary, warnings));
+                        finalizeDelayedAuditor(delayedAuditor, warnings);
+                    } else {
+                        recordAudit(auditCtx, "module", "update_config", cfgType, id, modName,
+                                "success", HttpServletResponse.SC_OK, diffs, baseSummary);
+                    }
                     sendJson(resp, HttpServletResponse.SC_OK, updated);
                     return;
                 }
@@ -397,28 +465,60 @@ public final class OscarAdminServlet extends HttpServlet {
             if (sub.startsWith("/lanes/")) {
                 String id = urlDecodeSegment(sub.substring("/lanes/".length()));
                 JsonObject body = OscarServletSecurity.readBoundedJsonObject(req, MAX_ADMIN_JSON_BYTES);
+                boolean applyAndRestart = !body.has("applyAndRestart") || body.get("applyAndRestart").getAsBoolean();
                 JsonObject beforeJson = moduleService.snapshotModuleConfigJsonSafe(id);
-                Map<String, Object> updated = facade.updateLane(id, body, locale);
+                AuditContext auditCtx = captureAuditContext(req);
+                DelayedStartupAuditor delayedAuditor = applyAndRestart
+                        ? new DelayedStartupAuditor(auditCtx, "lane", "LaneConfig", id)
+                        : null;
+                Map<String, Object> updated = facade.updateLane(id, body, locale, delayedAuditor);
                 JsonObject afterJson = moduleService.snapshotModuleConfigJsonSafe(id);
                 List<OscarSettingsAuditLog.FieldChange> diffs = OscarSettingsAuditLog.computeJsonDiff(beforeJson, afterJson);
                 String laneName = strObj(updated.get("name"));
-                recordAudit(req, "lane", "update", "LaneConfig", id, laneName,
-                        HttpServletResponse.SC_OK, diffs,
-                        "Updated lane '" + laneName + "' (" + diffs.size() + " field(s) changed)");
+                String baseSummary = "Updated lane '" + laneName + "' (" + diffs.size() + " field(s) changed)";
+                if (applyAndRestart) {
+                    boolean expectStarted = Boolean.TRUE.equals(updated.get("autoStart"));
+                    AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                            AdminLaneAndServiceFacade.inspectStartupWarnings(updated, expectStarted);
+                    recordAudit(auditCtx, "lane", "update", "LaneConfig", id, laneName,
+                            warnings.hasWarnings() ? "warning" : "success",
+                            HttpServletResponse.SC_OK, diffs,
+                            formatAuditSummaryWithWarnings(baseSummary, warnings));
+                    finalizeDelayedAuditor(delayedAuditor, warnings);
+                } else {
+                    recordAudit(auditCtx, "lane", "update", "LaneConfig", id, laneName,
+                            "success", HttpServletResponse.SC_OK, diffs, baseSummary);
+                }
                 sendJson(resp, HttpServletResponse.SC_OK, updated);
                 return;
             }
             if (sub.startsWith("/mobile-detectors/")) {
                 String id = urlDecodeSegment(sub.substring("/mobile-detectors/".length()));
                 JsonObject body = OscarServletSecurity.readBoundedJsonObject(req, MAX_ADMIN_JSON_BYTES);
+                boolean applyAndRestart = !body.has("applyAndRestart") || body.get("applyAndRestart").getAsBoolean();
                 JsonObject beforeJson = moduleService.snapshotModuleConfigJsonSafe(id);
-                Map<String, Object> updated = facade.updateMobileDetector(id, body, locale);
+                AuditContext auditCtx = captureAuditContext(req);
+                DelayedStartupAuditor delayedAuditor = applyAndRestart
+                        ? new DelayedStartupAuditor(auditCtx, "mobile_detector", "MobileDetectorConfig", id)
+                        : null;
+                Map<String, Object> updated = facade.updateMobileDetector(id, body, locale, delayedAuditor);
                 JsonObject afterJson = moduleService.snapshotModuleConfigJsonSafe(id);
                 List<OscarSettingsAuditLog.FieldChange> diffs = OscarSettingsAuditLog.computeJsonDiff(beforeJson, afterJson);
                 String detName = strObj(updated.get("name"));
-                recordAudit(req, "mobile_detector", "update", "MobileDetectorConfig", id, detName,
-                        HttpServletResponse.SC_OK, diffs,
-                        "Updated mobile detector '" + detName + "' (" + diffs.size() + " field(s) changed)");
+                String baseSummary = "Updated mobile detector '" + detName + "' (" + diffs.size() + " field(s) changed)";
+                if (applyAndRestart) {
+                    boolean expectStarted = Boolean.TRUE.equals(updated.get("autoStart"));
+                    AdminLaneAndServiceFacade.StartupWarningReport warnings =
+                            AdminLaneAndServiceFacade.inspectStartupWarnings(updated, expectStarted);
+                    recordAudit(auditCtx, "mobile_detector", "update", "MobileDetectorConfig", id, detName,
+                            warnings.hasWarnings() ? "warning" : "success",
+                            HttpServletResponse.SC_OK, diffs,
+                            formatAuditSummaryWithWarnings(baseSummary, warnings));
+                    finalizeDelayedAuditor(delayedAuditor, warnings);
+                } else {
+                    recordAudit(auditCtx, "mobile_detector", "update", "MobileDetectorConfig", id, detName,
+                            "success", HttpServletResponse.SC_OK, diffs, baseSummary);
+                }
                 sendJson(resp, HttpServletResponse.SC_OK, updated);
                 return;
             }
@@ -435,7 +535,7 @@ public final class OscarAdminServlet extends HttpServlet {
 
             sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown admin PUT endpoint: " + sub);
         } catch (Exception e) {
-            handleException(resp, e, "Admin PUT request failed");
+            handleException(req, resp, e, "Admin PUT request failed");
         }
     }
 
@@ -491,7 +591,7 @@ public final class OscarAdminServlet extends HttpServlet {
 
             sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, "Unknown admin DELETE endpoint: " + sub);
         } catch (Exception e) {
-            handleException(resp, e, "Admin DELETE request failed");
+            handleException(req, resp, e, "Admin DELETE request failed");
         }
     }
 
@@ -598,6 +698,27 @@ public final class OscarAdminServlet extends HttpServlet {
         resp.getOutputStream().write(jsonBytes);
     }
 
+    private record AuditContext(String actor, String authMode, String clientIp) {
+    }
+
+    private record FailureAuditTarget(String category, String action, String targetType, String targetId, String targetName) {
+    }
+
+    private AuditContext captureAuditContext(HttpServletRequest req) {
+        String actor = OscarServletSecurity.resolveUsername(req);
+        String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
+        String clientIp = firstHeaderValue(req.getHeader("X-Forwarded-For"));
+        if (clientIp == null || clientIp.isBlank()) {
+            clientIp = req.getRemoteAddr();
+        }
+        return new AuditContext(actor, authMode, clientIp);
+    }
+
+    private static String defaultOutcomeForStatus(int httpStatus) {
+        return httpStatus == 401 || httpStatus == 403 ? "denied"
+                : (httpStatus >= 200 && httpStatus < 400 ? "success" : "error");
+    }
+
     private void recordAudit(
             HttpServletRequest req,
             String category,
@@ -609,16 +730,136 @@ public final class OscarAdminServlet extends HttpServlet {
             List<OscarSettingsAuditLog.FieldChange> changes,
             String summary
     ) {
-        String actor = OscarServletSecurity.resolveUsername(req);
-        String authMode = req.getHeader("X-Oscar-Tunnel-Secret") != null ? "trusted-tunnel" : "session";
-        String clientIp = firstHeaderValue(req.getHeader("X-Forwarded-For"));
-        if (clientIp == null || clientIp.isBlank()) {
-            clientIp = req.getRemoteAddr();
-        }
-        String outcome = httpStatus == 401 || httpStatus == 403 ? "denied"
-                : (httpStatus >= 200 && httpStatus < 400 ? "success" : "error");
-        auditLog.record(actor, authMode, clientIp, category, action, targetType, targetId, targetName,
+        recordAudit(req, category, action, targetType, targetId, targetName,
+                defaultOutcomeForStatus(httpStatus), httpStatus, changes, summary);
+    }
+
+    private void recordAudit(
+            HttpServletRequest req,
+            String category,
+            String action,
+            String targetType,
+            String targetId,
+            String targetName,
+            String outcome,
+            int httpStatus,
+            List<OscarSettingsAuditLog.FieldChange> changes,
+            String summary
+    ) {
+        recordAudit(captureAuditContext(req), category, action, targetType, targetId, targetName,
                 outcome, httpStatus, changes, summary);
+    }
+
+    private void recordAudit(
+            AuditContext ctx,
+            String category,
+            String action,
+            String targetType,
+            String targetId,
+            String targetName,
+            String outcome,
+            int httpStatus,
+            List<OscarSettingsAuditLog.FieldChange> changes,
+            String summary
+    ) {
+        String resolvedOutcome = (outcome == null || outcome.isBlank())
+                ? defaultOutcomeForStatus(httpStatus)
+                : outcome;
+        String safeSummary = SupportBundleRedactor.redactText(summary, null);
+        auditLog.record(ctx.actor(), ctx.authMode(), ctx.clientIp(), category, action, targetType, targetId, targetName,
+                resolvedOutcome, httpStatus, changes, safeSummary);
+    }
+
+    private static String formatAuditSummaryWithWarnings(
+            String baseSummary,
+            AdminLaneAndServiceFacade.StartupWarningReport warnings
+    ) {
+        if (warnings == null || !warnings.hasWarnings()) {
+            return baseSummary;
+        }
+        if (warnings.stillInitializing() && !warnings.hasFailures()) {
+            return baseSummary + " (saved; device connection still initializing)";
+        }
+        String joined = SupportBundleRedactor.redactText(String.join("; ", warnings.failureReasons()), null);
+        if (warnings.stillInitializing()) {
+            return baseSummary + " (saved; device connection still initializing; " + joined + ")";
+        }
+        return baseSummary + " (warning: " + joined + ")";
+    }
+
+    private static void finalizeDelayedAuditor(
+            DelayedStartupAuditor delayedAuditor,
+            AdminLaneAndServiceFacade.StartupWarningReport warnings
+    ) {
+        if (delayedAuditor == null) {
+            return;
+        }
+        if (warnings != null && warnings.stillInitializing()) {
+            delayedAuditor.arm();
+        } else {
+            delayedAuditor.disarm();
+        }
+    }
+
+    private final class DelayedStartupAuditor implements Consumer<IModule<?>> {
+        private final AuditContext ctx;
+        private final String category;
+        private final String targetType;
+        private final String fallbackTargetId;
+        private final AtomicReference<IModule<?>> settledModule = new AtomicReference<>();
+        private final AtomicBoolean armed = new AtomicBoolean(false);
+        private final AtomicBoolean disarmed = new AtomicBoolean(false);
+        private final AtomicBoolean emitted = new AtomicBoolean(false);
+
+        DelayedStartupAuditor(AuditContext ctx, String category, String targetType, String fallbackTargetId) {
+            this.ctx = ctx;
+            this.category = category;
+            this.targetType = targetType;
+            this.fallbackTargetId = fallbackTargetId;
+        }
+
+        @Override
+        public void accept(IModule<?> module) {
+            settledModule.set(module);
+            if (armed.get() && !disarmed.get()) {
+                emitIfFailed(module);
+            }
+        }
+
+        void arm() {
+            if (disarmed.get()) {
+                return;
+            }
+            armed.set(true);
+            IModule<?> alreadySettled = settledModule.get();
+            if (alreadySettled != null) {
+                emitIfFailed(alreadySettled);
+            }
+        }
+
+        void disarm() {
+            disarmed.set(true);
+        }
+
+        private void emitIfFailed(IModule<?> module) {
+            if (module == null || !emitted.compareAndSet(false, true)) {
+                return;
+            }
+            List<String> failures = AdminLaneAndServiceFacade.collectLiveModuleFailureReasons(module);
+            if (failures.isEmpty()) {
+                return;
+            }
+            String targetId = module.getLocalID() != null && !module.getLocalID().isBlank()
+                    ? module.getLocalID()
+                    : (fallbackTargetId != null ? fallbackTargetId : "");
+            String targetName = module.getName() != null && !module.getName().isBlank()
+                    ? module.getName()
+                    : targetId;
+            String joined = String.join("; ", failures);
+            String summary = "Background startup failed for '" + targetName + "': " + joined;
+            recordAudit(ctx, category, "startup_failed", targetType, targetId, targetName,
+                    "error", 0, List.of(), summary);
+        }
     }
 
     private static int parseIntParam(String raw, int fallback, int min, int max) {
@@ -787,29 +1028,136 @@ public final class OscarAdminServlet extends HttpServlet {
         return (comma >= 0 ? raw.substring(0, comma) : raw).trim();
     }
 
-    private void handleException(HttpServletResponse resp, Exception e, String fallbackMsg) throws IOException {
-        if (e instanceof OscarServletSecurity.PayloadTooLargeException ptle) {
-            sendJsonError(resp, OscarServletSecurity.SC_PAYLOAD_TOO_LARGE, ptle.getMessage());
-        } else if (e instanceof AdminModuleService.ForbiddenModuleOperationException || e instanceof SecurityException) {
-            sendJsonError(resp, HttpServletResponse.SC_FORBIDDEN, e.getMessage());
-        } else if (e instanceof AdminModuleService.ModuleNotFoundException) {
-            sendJsonError(resp, HttpServletResponse.SC_NOT_FOUND, e.getMessage());
-        } else if (e instanceof IllegalArgumentException) {
-            sendJsonError(resp, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
-        } else if (e instanceof IllegalStateException) {
-            sendJsonError(resp, HttpServletResponse.SC_CONFLICT, e.getMessage());
-        } else if (e instanceof IOException && resp.isCommitted()) {
+    private static boolean isResponseCommitted(HttpServletResponse resp) {
+        if (resp == null) {
+            return false;
+        }
+        try {
+            return resp.isCommitted();
+        } catch (NullPointerException ignored) {
+            return false;
+        }
+    }
+
+    private void handleException(
+            HttpServletRequest req,
+            HttpServletResponse resp,
+            Exception e,
+            String fallbackMsg
+    ) throws IOException {
+        if (e instanceof IOException && isResponseCommitted(resp)) {
             // Client navigated away / aborted connection mid-response; nothing to write
             return;
+        }
+        final int status;
+        final String message;
+        if (e instanceof OscarServletSecurity.PayloadTooLargeException ptle) {
+            status = OscarServletSecurity.SC_PAYLOAD_TOO_LARGE;
+            message = ptle.getMessage();
+        } else if (e instanceof AdminModuleService.ForbiddenModuleOperationException || e instanceof SecurityException) {
+            status = HttpServletResponse.SC_FORBIDDEN;
+            message = e.getMessage();
+        } else if (e instanceof AdminModuleService.ModuleNotFoundException) {
+            status = HttpServletResponse.SC_NOT_FOUND;
+            message = e.getMessage();
+        } else if (e instanceof IllegalArgumentException) {
+            status = HttpServletResponse.SC_BAD_REQUEST;
+            message = e.getMessage();
+        } else if (e instanceof IllegalStateException) {
+            status = HttpServletResponse.SC_CONFLICT;
+            message = e.getMessage();
         } else {
             if (logger != null) {
                 logger.warn("{}: {}", fallbackMsg, e.toString());
             }
-            if (!resp.isCommitted()) {
-                sendJsonError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                        e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : fallbackMsg);
-            }
+            status = HttpServletResponse.SC_INTERNAL_SERVER_ERROR;
+            message = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : fallbackMsg;
         }
+
+        if (req != null && isMutatingMethod(req.getMethod())) {
+            String auditMsg = AdminModuleService.safeErrorMessage(e);
+            if (auditMsg == null || auditMsg.isBlank()) {
+                auditMsg = SupportBundleRedactor.redactText(
+                        message != null && !message.isBlank() ? message : fallbackMsg, null);
+            }
+            FailureAuditTarget target = resolveFailureAuditTarget(req);
+            String outcome = (status == HttpServletResponse.SC_UNAUTHORIZED || status == HttpServletResponse.SC_FORBIDDEN)
+                    ? "denied" : "error";
+            recordAudit(req, target.category(), target.action(), target.targetType(),
+                    target.targetId(), target.targetName(), outcome, status, List.of(),
+                    fallbackMsg + ": " + auditMsg);
+        }
+
+        if (!isResponseCommitted(resp)) {
+            sendJsonError(resp, status, SupportBundleRedactor.redactText(
+                    message != null && !message.isBlank() ? message : fallbackMsg, null));
+        }
+    }
+
+    private static boolean isMutatingMethod(String method) {
+        return "POST".equalsIgnoreCase(method)
+                || "PUT".equalsIgnoreCase(method)
+                || "DELETE".equalsIgnoreCase(method);
+    }
+
+    private FailureAuditTarget resolveFailureAuditTarget(HttpServletRequest req) {
+        String method = req.getMethod() != null ? req.getMethod().toUpperCase(Locale.ROOT) : "POST";
+        String sub = normalizeSubpath(req);
+        if ("/lanes".equals(sub)) {
+            return new FailureAuditTarget("lane", "create", "LaneConfig", "", "");
+        }
+        if (sub.startsWith("/lanes/")) {
+            String id = urlDecodeSegment(sub.substring("/lanes/".length()));
+            String action = "DELETE".equals(method) ? "delete" : "update";
+            return new FailureAuditTarget("lane", action, "LaneConfig", id, moduleService.resolveModuleNameSafe(id));
+        }
+        if ("/mobile-detectors".equals(sub)) {
+            return new FailureAuditTarget("mobile_detector", "create", "MobileDetectorConfig", "", "");
+        }
+        if (sub.startsWith("/mobile-detectors/")) {
+            String id = urlDecodeSegment(sub.substring("/mobile-detectors/".length()));
+            String action = "DELETE".equals(method) ? "delete" : "update";
+            return new FailureAuditTarget("mobile_detector", action, "MobileDetectorConfig", id,
+                    moduleService.resolveModuleNameSafe(id));
+        }
+        if ("/modules".equals(sub)) {
+            return new FailureAuditTarget("module", "create", "ModuleConfig", "", "");
+        }
+        if (sub.startsWith("/modules/")) {
+            String tail = sub.substring("/modules/".length());
+            if (tail.endsWith("/config")) {
+                String id = urlDecodeSegment(tail.substring(0, tail.length() - "/config".length()));
+                return new FailureAuditTarget("module", "update_config",
+                        moduleService.resolveModuleConfigClassSafe(id), id, moduleService.resolveModuleNameSafe(id));
+            }
+            int slash = tail.lastIndexOf('/');
+            if (slash > 0) {
+                String id = urlDecodeSegment(tail.substring(0, slash));
+                String action = tail.substring(slash + 1);
+                return new FailureAuditTarget("module", action,
+                        moduleService.resolveModuleConfigClassSafe(id), id, moduleService.resolveModuleNameSafe(id));
+            }
+            String id = urlDecodeSegment(tail);
+            String action = "DELETE".equals(method) ? "delete" : "update";
+            return new FailureAuditTarget("module", action,
+                    moduleService.resolveModuleConfigClassSafe(id), id, moduleService.resolveModuleNameSafe(id));
+        }
+        if ("/service".equals(sub)) {
+            return new FailureAuditTarget("service", "update", "OSCARServiceConfig", "oscar-service", "OSCAR Service");
+        }
+        if ("/spreadsheet/import".equals(sub)) {
+            return new FailureAuditTarget("lane", "import_csv", "LaneSpreadsheet", "lanes.csv", "lanes.csv");
+        }
+        if ("/spreadsheet/preview".equals(sub)) {
+            return new FailureAuditTarget("lane", "preview_csv", "LaneSpreadsheet", "lanes.csv", "lanes.csv");
+        }
+        if ("/site-diagram/upload".equals(sub)) {
+            return new FailureAuditTarget("site_diagram", "upload", "SiteDiagramConfig", "site-diagram", "Site Diagram");
+        }
+        if ("/site-diagram/bounds".equals(sub)) {
+            return new FailureAuditTarget("site_diagram", "update_bounds", "SiteDiagramConfig", "site-diagram", "Site Diagram");
+        }
+        return new FailureAuditTarget("admin", method.toLowerCase(Locale.ROOT), "AdminEndpoint", sub, sub);
     }
 
     private static String readCsvBody(HttpServletRequest req) throws IOException {

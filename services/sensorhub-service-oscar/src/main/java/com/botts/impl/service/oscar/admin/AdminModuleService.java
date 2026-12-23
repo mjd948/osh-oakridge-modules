@@ -6,9 +6,14 @@ package com.botts.impl.service.oscar.admin;
 
 import com.botts.impl.service.oscar.OSCARServiceConfig;
 import com.botts.impl.service.oscar.OSCARServiceModule;
+import com.botts.impl.service.oscar.diagnostics.SupportBundleRedactor;
 import com.botts.impl.system.lane.LaneSystem;
+import com.botts.impl.system.lane.config.FFMpegConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
+import com.botts.impl.system.lane.config.PhoneRPMConfig;
+import com.botts.impl.system.lane.config.RPMConfig;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
+import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -28,11 +33,17 @@ import org.sensorhub.api.system.ISystemDriver;
 import org.sensorhub.impl.module.ModuleRegistry;
 import org.sensorhub.impl.sensor.SensorSystem;
 import org.sensorhub.impl.sensor.SensorSystemConfig;
+import org.sensorhub.impl.sensor.ffmpeg.FFMPEGSensorBase;
+import org.sensorhub.impl.sensor.ffmpeg.config.FFMPEGConfig;
 import org.slf4j.Logger;
 
+import java.lang.reflect.Field;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +58,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Core backend service managing OpenSensorHub module inventory, schema-driven
@@ -240,10 +252,15 @@ public final class AdminModuleService {
     private final Logger logger;
     private final ConcurrentHashMap<String, AtomicLong> moduleLifecycleGen = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> moduleLifecycleLocks = new ConcurrentHashMap<>();
+    private volatile long startSettleTimeoutMs = START_SETTLE_TIMEOUT_MS;
 
     public AdminModuleService(ISensorHub hub, Logger logger) {
         this.hub = Objects.requireNonNull(hub, "hub");
         this.logger = logger;
+    }
+
+    void setStartSettleTimeoutMsForTesting(long timeoutMs) {
+        this.startSettleTimeoutMs = Math.max(10L, timeoutMs);
     }
 
     public ModuleRegistry requireRegistry() {
@@ -326,12 +343,22 @@ public final class AdminModuleService {
         return detail;
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     public Map<String, Object> updateModuleConfig(
             String moduleId,
             JsonObject incomingConfig,
             boolean applyAndRestart,
             Locale locale
+    ) throws SensorHubException {
+        return updateModuleConfig(moduleId, incomingConfig, applyAndRestart, locale, null);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public Map<String, Object> updateModuleConfig(
+            String moduleId,
+            JsonObject incomingConfig,
+            boolean applyAndRestart,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
     ) throws SensorHubException {
         if (incomingConfig == null) {
             throw new IllegalArgumentException("Field 'config' must be a JSON object");
@@ -404,7 +431,9 @@ public final class AdminModuleService {
             syncSubsystemConfigToParent(parentSystem, updatedConfig);
             registry.saveConfiguration(parentSystem.getConfiguration());
             if (applyAndRestart) {
-                reinitAndMaybeStartBounded(registry, moduleId, module, parentSystem, wasStarted || updatedConfig.autoStart);
+                reinitAndMaybeStartBounded(
+                        registry, moduleId, module, parentSystem,
+                        wasStarted || updatedConfig.autoStart, onDelayedSettle);
             }
         } else if (applyAndRestart && !isHttpOrAuth) {
             if (wasStarted) {
@@ -412,7 +441,9 @@ public final class AdminModuleService {
             }
             module.setConfiguration(updatedConfig);
             registry.saveConfiguration(updatedConfig);
-            reinitAndMaybeStartBounded(registry, moduleId, module, null, wasStarted || updatedConfig.autoStart);
+            reinitAndMaybeStartBounded(
+                    registry, moduleId, module, null,
+                    wasStarted || updatedConfig.autoStart, onDelayedSettle);
             // Self-brick protection: if OSCARServiceModule failed to restart with updatedConfig,
             // immediately roll back to existingConfig so OscarAdminServlet and all OSCAR servlets stay online.
             if (module instanceof OSCARServiceModule && (wasStarted || updatedConfig.autoStart)
@@ -420,7 +451,7 @@ public final class AdminModuleService {
                 String cause = safeErrorMessage(module.getCurrentError());
                 module.setConfiguration(existingConfig);
                 registry.saveConfiguration(existingConfig);
-                reinitAndMaybeStartBounded(registry, moduleId, module, null, true);
+                reinitAndMaybeStartBounded(registry, moduleId, module, null, true, null);
                 throw new IllegalArgumentException(
                         "OSCAR Service configuration rejected and rolled back: "
                                 + (cause != null ? cause : "module failed to start"));
@@ -439,6 +470,15 @@ public final class AdminModuleService {
 
     public Map<String, Object> runLifecycleAction(String moduleId, String action, Locale locale)
             throws SensorHubException {
+        return runLifecycleAction(moduleId, action, locale, null);
+    }
+
+    public Map<String, Object> runLifecycleAction(
+            String moduleId,
+            String action,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         if (action == null || action.isBlank()) {
             throw new IllegalArgumentException("Lifecycle action is required (init, start, stop, restart)");
         }
@@ -461,29 +501,26 @@ public final class AdminModuleService {
 
         if (parentSystem != null) {
             switch (normalizedAction) {
-                case "init" -> {
-                    registry.initModuleAsync(module);
-                    awaitStateQuietly(module, ModuleEvent.ModuleState.INITIALIZED, START_SETTLE_TIMEOUT_MS);
+                case "init" -> reinitAndMaybeStartBounded(registry, moduleId, module, parentSystem, false, onDelayedSettle);
+                case "start" -> reinitAndMaybeStartBounded(registry, moduleId, module, parentSystem, true, onDelayedSettle);
+                case "stop" -> {
+                    bumpLifecycleGeneration(moduleId);
+                    stopQuietly(module);
                 }
-                case "start" -> {
-                    registry.startModuleAsync(module);
-                    awaitStateQuietly(module, ModuleEvent.ModuleState.STARTED, START_SETTLE_TIMEOUT_MS);
-                }
-                case "stop" -> stopQuietly(module);
                 case "restart" -> {
+                    bumpLifecycleGeneration(moduleId);
                     if (module.isStarted()) {
                         stopQuietly(module);
                     }
-                    registry.startModuleAsync(module);
-                    awaitStateQuietly(module, ModuleEvent.ModuleState.STARTED, START_SETTLE_TIMEOUT_MS);
+                    reinitAndMaybeStartBounded(registry, moduleId, module, parentSystem, true, onDelayedSettle);
                 }
                 default -> throw new IllegalArgumentException(
                         "Unsupported lifecycle action: " + action + " (expected init, start, stop, or restart)");
             }
         } else {
             switch (normalizedAction) {
-                case "init" -> reinitAndMaybeStartBounded(registry, moduleId, module, null, false);
-                case "start" -> reinitAndMaybeStartBounded(registry, moduleId, module, null, true);
+                case "init" -> reinitAndMaybeStartBounded(registry, moduleId, module, null, false, onDelayedSettle);
+                case "start" -> reinitAndMaybeStartBounded(registry, moduleId, module, null, true, onDelayedSettle);
                 case "stop" -> {
                     bumpLifecycleGeneration(moduleId);
                     stopTopLevelQuietly(registry, moduleId);
@@ -493,7 +530,7 @@ public final class AdminModuleService {
                     if (module.isStarted()) {
                         stopTopLevelQuietly(registry, moduleId);
                     }
-                    reinitAndMaybeStartBounded(registry, moduleId, module, null, true);
+                    reinitAndMaybeStartBounded(registry, moduleId, module, null, true, onDelayedSettle);
                 }
                 default -> throw new IllegalArgumentException(
                         "Unsupported lifecycle action: " + action + " (expected init, start, stop, or restart)");
@@ -603,6 +640,17 @@ public final class AdminModuleService {
             Boolean autoStart,
             Locale locale
     ) throws SensorHubException {
+        return createModule(moduleClass, name, initialConfig, autoStart, locale, null);
+    }
+
+    public Map<String, Object> createModule(
+            String moduleClass,
+            String name,
+            JsonObject initialConfig,
+            Boolean autoStart,
+            Locale locale,
+            Consumer<IModule<?>> onDelayedSettle
+    ) throws SensorHubException {
         if (moduleClass == null || moduleClass.isBlank()) {
             throw new IllegalArgumentException("Field 'moduleClass' is required");
         }
@@ -701,7 +749,7 @@ public final class AdminModuleService {
         finalConfig.autoStart = requestedAutoStart;
         registry.saveConfiguration(finalConfig);
         if (requestedAutoStart) {
-            reinitAndMaybeStartBounded(registry, loaded.getLocalID(), loaded, null, true);
+            reinitAndMaybeStartBounded(registry, loaded.getLocalID(), loaded, null, true, onDelayedSettle);
         }
         if (logger != null) {
             logger.info("Created module {} ({}) of type {} [state={}]",
@@ -806,7 +854,12 @@ public final class AdminModuleService {
         map.put("started", mod.isStarted());
         map.put("initialized", mod.isInitialized());
         map.put("autoStart", cfg != null && cfg.autoStart);
-        map.put("lastError", err != null ? safeErrorMessage(err) : null);
+        String topErr = err != null ? safeErrorMessage(err) : null;
+        if (topErr == null && mod instanceof FFMPEGSensorBase<?> ffmpegCam) {
+            topErr = activeCameraConnectionError(ffmpegCam);
+        }
+        map.put("lastError", topErr);
+        map.put("statusMessage", safeStatusMessage(mod.getStatusMessage()));
         map.put("hasReadme", ModuleI18nResolver.hasReadme(cfgClass));
         map.put("isProtectedSecurityModule", AdminConfigSecretGuard.isProtectedSecurityConfigClass(cfgClassName));
         map.put("isProtectedCoreModule", AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName));
@@ -838,7 +891,13 @@ public final class AdminModuleService {
                     childMap.put("moduleClass", child.getClass().getName());
                     childMap.put("state", child.getCurrentState() != null ? child.getCurrentState().name() : "UNKNOWN");
                     childMap.put("started", child.isStarted());
-                    childMap.put("lastError", child.getCurrentError() != null ? safeErrorMessage(child.getCurrentError()) : null);
+                    childMap.put("connected", child instanceof ISensorModule<?> s ? s.isConnected() : null);
+                    String childErr = child.getCurrentError() != null ? safeErrorMessage(child.getCurrentError()) : null;
+                    if (childErr == null && child instanceof FFMPEGSensorBase<?> ffmpegCam) {
+                        childErr = activeCameraConnectionError(ffmpegCam);
+                    }
+                    childMap.put("lastError", childErr);
+                    childMap.put("statusMessage", safeStatusMessage(child.getStatusMessage()));
                     children.add(childMap);
                 }
             }
@@ -846,6 +905,22 @@ public final class AdminModuleService {
             map.put("subsystemsCount", children.size());
         }
         return map;
+    }
+
+    static String activeCameraConnectionError(FFMPEGSensorBase<?> cam) {
+        if (cam == null || cam.isConnected()) {
+            return null;
+        }
+        ModuleEvent.ModuleState state = cam.getCurrentState();
+        if (state == ModuleEvent.ModuleState.STOPPED
+                || state == ModuleEvent.ModuleState.STOPPING
+                || state == ModuleEvent.ModuleState.LOADED) {
+            return null;
+        }
+        if (state == null && !cam.isStarted()) {
+            return null;
+        }
+        return safeStatusMessage(cam.getLastConnectionError());
     }
 
     static String classifyCategory(IModule<?> mod) {
@@ -932,15 +1007,148 @@ public final class AdminModuleService {
         }
     }
 
-    private static String safeErrorMessage(Throwable err) {
+    private static final int MAX_ERROR_CAUSE_DEPTH = 16;
+    private static final int MAX_ERROR_MESSAGE_CHARS = 300;
+
+    static String safeErrorMessage(Throwable err) {
         if (err == null) {
             return null;
         }
-        String msg = err.getMessage();
-        if (msg == null || msg.isBlank()) {
-            return err.getClass().getSimpleName();
+        List<Throwable> chain = new ArrayList<>();
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable cursor = err;
+        while (cursor != null && chain.size() < MAX_ERROR_CAUSE_DEPTH && visited.add(cursor)) {
+            chain.add(cursor);
+            cursor = cursor.getCause();
         }
-        return com.botts.impl.service.oscar.diagnostics.SupportBundleRedactor.redactText(msg, null);
+
+        int rootIdx = -1;
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            Throwable t = chain.get(i);
+            String msg = cleanOneLine(t.getMessage());
+            if (t instanceof UnknownHostException) {
+                rootIdx = i;
+                break;
+            }
+            if (msg != null && !isGenericWrapperMessage(msg)) {
+                rootIdx = i;
+                break;
+            }
+            if (msg == null && isSpecificExceptionType(t)) {
+                rootIdx = i;
+                break;
+            }
+        }
+
+        String formatted;
+        if (rootIdx >= 0) {
+            Throwable root = chain.get(rootIdx);
+            String rawRootMsg = cleanOneLine(root.getMessage());
+            String rootText;
+            if (root instanceof UnknownHostException) {
+                rootText = rawRootMsg != null ? "UnknownHostException: " + rawRootMsg : "UnknownHostException";
+            } else {
+                rootText = rawRootMsg != null ? rawRootMsg : root.getClass().getSimpleName();
+            }
+
+            String context = null;
+            for (int i = rootIdx - 1; i >= 0; i--) {
+                String candidate = cleanOneLine(chain.get(i).getMessage());
+                if (candidate != null && !isGenericWrapperMessage(candidate)) {
+                    context = candidate;
+                    break;
+                }
+            }
+
+            if (context != null && !context.equalsIgnoreCase(rootText)) {
+                if (root instanceof UnknownHostException && rawRootMsg != null && context.contains(rawRootMsg)) {
+                    formatted = context + " (UnknownHostException)";
+                } else if (!context.toLowerCase(Locale.ROOT).contains(rootText.toLowerCase(Locale.ROOT))) {
+                    formatted = context + ": " + rootText;
+                } else {
+                    formatted = context;
+                }
+            } else {
+                formatted = rootText;
+            }
+        } else {
+            String fallback = null;
+            for (int i = chain.size() - 1; i >= 0; i--) {
+                String m = cleanOneLine(chain.get(i).getMessage());
+                if (m != null) {
+                    fallback = m;
+                    break;
+                }
+            }
+            formatted = fallback != null ? fallback : err.getClass().getSimpleName();
+        }
+
+        String redacted = SupportBundleRedactor.redactText(formatted, null);
+        if (redacted.length() > MAX_ERROR_MESSAGE_CHARS) {
+            return redacted.substring(0, MAX_ERROR_MESSAGE_CHARS - 3) + "...";
+        }
+        return redacted;
+    }
+
+    static String safeStatusMessage(String status) {
+        String cleaned = cleanOneLine(status);
+        if (cleaned == null) {
+            return null;
+        }
+        String redacted = SupportBundleRedactor.redactText(cleaned, null);
+        if (redacted.length() > MAX_ERROR_MESSAGE_CHARS) {
+            return redacted.substring(0, MAX_ERROR_MESSAGE_CHARS - 3) + "...";
+        }
+        return redacted;
+    }
+
+    private static String cleanOneLine(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        boolean prevSpace = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\r' || c == '\n' || c == '\t') {
+                if (!prevSpace) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+            } else if (c >= 0x20 && c != 0x7F) {
+                sb.append(c);
+                prevSpace = (c == ' ');
+            }
+        }
+        String trimmed = sb.toString().trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static boolean isGenericWrapperMessage(String msg) {
+        String lower = msg.trim().toLowerCase(Locale.ROOT);
+        return lower.isEmpty()
+                || lower.startsWith("error during module initialization")
+                || lower.startsWith("error during module startup")
+                || lower.startsWith("cannot initialize module")
+                || lower.startsWith("cannot start module")
+                || lower.startsWith("cannot stop module")
+                || lower.startsWith("cannot load module")
+                || lower.startsWith("cannot update module configuration")
+                || lower.startsWith("internal module error")
+                || lower.startsWith("error connecting to remote endpoint")
+                || lower.startsWith("comm provider failed to start")
+                || lower.startsWith("maximum number of connection attempts reached");
+    }
+
+    private static boolean isSpecificExceptionType(Throwable t) {
+        if (t == null) {
+            return false;
+        }
+        Class<?> cls = t.getClass();
+        return cls != Exception.class
+                && cls != RuntimeException.class
+                && cls != SensorHubException.class
+                && cls != Throwable.class;
     }
 
     private long bumpLifecycleGeneration(String moduleId) {
@@ -984,7 +1192,8 @@ public final class AdminModuleService {
             String moduleId,
             IModule<?> module,
             SensorSystem parentSystem,
-            boolean shouldStart
+            boolean shouldStart,
+            Consumer<IModule<?>> onDelayedSettle
     ) {
         final long gen = bumpLifecycleGeneration(moduleId);
         final Object lock = moduleLifecycleLocks.computeIfAbsent(moduleId, k -> new Object());
@@ -1024,11 +1233,26 @@ public final class AdminModuleService {
         }, ADMIN_LIFECYCLE_EXEC);
         long settleTimeoutMs = (module instanceof OSCARServiceModule)
                 ? LIFECYCLE_TIMEOUT_MS
-                : START_SETTLE_TIMEOUT_MS;
+                : startSettleTimeoutMs;
         try {
             task.get(settleTimeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ignored) {
             // Module continues initializing/connecting asynchronously; config is already safely persisted
+            if (onDelayedSettle != null) {
+                task.whenCompleteAsync((v, ex) -> {
+                    if (!isCurrentLifecycle(registry, moduleId, module, parentSystem, gen)) {
+                        return;
+                    }
+                    try {
+                        onDelayedSettle.accept(module);
+                    } catch (Exception callbackErr) {
+                        if (logger != null) {
+                            logger.debug("Delayed settle callback failed for module {}: {}",
+                                    moduleId, callbackErr.getMessage());
+                        }
+                    }
+                }, ADMIN_LIFECYCLE_EXEC);
+            }
         } catch (Exception ignored) {
             // Reported via module.getCurrentError() and logged above
         }
@@ -1144,12 +1368,97 @@ public final class AdminModuleService {
             if (laneCfg.name.length() > 12) {
                 throw new IllegalArgumentException("Lane name must be 12 or fewer characters");
             }
+            if (laneCfg instanceof MobileDetectorConfig mobileCfg && mobileCfg.detectorConfig != null) {
+                validateRpmEndpoint(mobileCfg.detectorConfig);
+            }
+            if (laneCfg.laneOptionsConfig != null) {
+                if (laneCfg.laneOptionsConfig.rpmConfig != null) {
+                    validateRpmEndpoint(laneCfg.laneOptionsConfig.rpmConfig);
+                }
+                if (laneCfg.laneOptionsConfig.ffmpegConfig != null) {
+                    for (FFMpegConfig cam : laneCfg.laneOptionsConfig.ffmpegConfig) {
+                        if (cam != null) {
+                            validateEndpointHost("Camera remoteHost", cam.remoteHost);
+                        }
+                    }
+                }
+            }
+        } else if (cfg instanceof FFMPEGConfig ffmpegCfg) {
+            if (ffmpegCfg.connection != null) {
+                validateEndpointHost("Camera connectionString", ffmpegCfg.connection.connectionString);
+            }
+        } else {
+            validateCommSettingsIfPresent(cfg);
         }
         if (mergedRaw != null) {
             JsonObject mergedArchive = findArchiveObject(mergedRaw);
             if (mergedArchive != null) {
                 validateTieredArchiveInvariantsJson(findArchiveObject(existingRaw), mergedArchive);
             }
+        }
+    }
+
+    private static void validateRpmEndpoint(RPMConfig rpm) {
+        if (rpm == null || rpm instanceof PhoneRPMConfig) {
+            return;
+        }
+        validateEndpointHost("RPM remoteHost", rpm.remoteHost);
+        if (rpm.remotePort < 1 || rpm.remotePort > 65535) {
+            throw new IllegalArgumentException("RPM remotePort must be between 1 and 65535");
+        }
+    }
+
+    private static void validateEndpointHost(String fieldLabel, String host) {
+        if (host == null || host.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (c <= 0x20 || c == 0x7F || Character.isWhitespace(c) || Character.isISOControl(c)) {
+                throw new IllegalArgumentException(fieldLabel + " must not contain whitespace or control characters");
+            }
+        }
+    }
+
+    private static void validateCommSettingsIfPresent(ModuleConfig cfg) {
+        try {
+            Field commField = findPublicField(cfg.getClass(), "commSettings");
+            if (commField == null) {
+                return;
+            }
+            Object commSettings = commField.get(cfg);
+            if (commSettings == null) {
+                return;
+            }
+            Field protoField = findPublicField(commSettings.getClass(), "protocol");
+            if (protoField == null) {
+                return;
+            }
+            Object protocol = protoField.get(commSettings);
+            if (protocol == null) {
+                return;
+            }
+            Field hostField = findPublicField(protocol.getClass(), "remoteHost");
+            if (hostField != null && hostField.get(protocol) instanceof String remoteHost) {
+                validateEndpointHost("remoteHost", remoteHost);
+            }
+            Field portField = findPublicField(protocol.getClass(), "remotePort");
+            if (portField != null && portField.get(protocol) instanceof Number portNum) {
+                int port = portNum.intValue();
+                if (port < 1 || port > 65535) {
+                    throw new IllegalArgumentException("remotePort must be between 1 and 65535");
+                }
+            }
+        } catch (IllegalAccessException ignored) {
+            // Public fields only; unreachable for non-accessible types
+        }
+    }
+
+    private static Field findPublicField(Class<?> cls, String name) {
+        try {
+            return cls.getField(name);
+        } catch (NoSuchFieldException ignored) {
+            return null;
         }
     }
 

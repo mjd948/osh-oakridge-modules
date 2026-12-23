@@ -455,6 +455,61 @@ public class SyslogTlsForwarderTest {
                 0, countThreadsNamed(SyslogTlsForwarder.WORKER_THREAD_NAME));
     }
 
+    @Test
+    public void mapsWarningAuditOutcomeToSyslogWarningSeverity() {
+        SyslogTlsForwarder.ConfigSnapshot cfg = new SyslogTlsForwarder.ConfigSnapshot(
+                true, "siem.example.test", 6514, "", 10, "oscar-site1", true);
+
+        OscarSettingsAuditLog.AuditRecord warningRec = new OscarSettingsAuditLog.AuditRecord();
+        warningRec.id = "20261222T120000Z-aaaa1111";
+        warningRec.ts = "2026-12-22T12:00:00Z";
+        warningRec.actor = "admin";
+        warningRec.authMode = "session";
+        warningRec.clientIp = "192.0.2.10";
+        warningRec.category = "lane";
+        warningRec.action = "create";
+        warningRec.targetType = "LaneConfig";
+        warningRec.targetId = "lane-1";
+        warningRec.targetName = "Lane 1";
+        warningRec.outcome = "warning";
+        warningRec.httpStatus = 201;
+        warningRec.summary = "Created lane 'Lane 1' (warning: RPM: Connection refused)";
+
+        String warningFrame = SyslogTlsForwarder.formatAuditRecord(cfg, warningRec);
+        // Facility 10 * 8 + SEVERITY_WARNING (4) = 84
+        assertRfc5424Frame(warningFrame, 84, "oscar-site1", "audit.lane.create");
+        assertTrue("Expected outcome=\"warning\" in frame: " + warningFrame,
+                warningFrame.contains("outcome=\"warning\""));
+
+        OscarSettingsAuditLog.AuditRecord successRec = new OscarSettingsAuditLog.AuditRecord();
+        successRec.id = "20261222T120001Z-bbbb2222";
+        successRec.ts = "2026-12-22T12:00:01Z";
+        successRec.actor = "admin";
+        successRec.category = "lane";
+        successRec.action = "create";
+        successRec.outcome = "success";
+        successRec.httpStatus = 201;
+        successRec.summary = "Created lane 'Lane 2'";
+
+        String successFrame = SyslogTlsForwarder.formatAuditRecord(cfg, successRec);
+        // Facility 10 * 8 + SEVERITY_NOTICE (5) = 85
+        assertRfc5424Frame(successFrame, 85, "oscar-site1", "audit.lane.create");
+
+        OscarSettingsAuditLog.AuditRecord delayedFailureRec = new OscarSettingsAuditLog.AuditRecord();
+        delayedFailureRec.id = "20261222T120005Z-cccc3333";
+        delayedFailureRec.ts = "2026-12-22T12:00:05Z";
+        delayedFailureRec.actor = "admin";
+        delayedFailureRec.category = "lane";
+        delayedFailureRec.action = "startup_failed";
+        delayedFailureRec.outcome = "error";
+        delayedFailureRec.httpStatus = 0;
+        delayedFailureRec.summary = "Background startup failed for 'Lane 1': Connect timed out";
+
+        String delayedFrame = SyslogTlsForwarder.formatAuditRecord(cfg, delayedFailureRec);
+        assertRfc5424Frame(delayedFrame, 84, "oscar-site1", "audit.lane.startup_failed");
+        assertTrue(delayedFrame.contains("httpStatus=\"0\""));
+    }
+
     private static Thread findWorkerThread(String name) {
         for (Thread t : Thread.getAllStackTraces().keySet()) {
             if (name.equals(t.getName()) && t.isAlive()) {

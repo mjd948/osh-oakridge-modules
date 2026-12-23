@@ -2,7 +2,7 @@
 
 ## Administrator and operator manual
 
-The detailed OSCAR 4.5.24 manual (`OSCAR 4.5.24 (Gelato)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
+The detailed OSCAR 4.6.0 manual (`OSCAR 4.6.0 (Empanada)`) is maintained beside `OSCARServiceConfig`, where the administration UI can select it using the active language:
 
 - [English](com/botts/impl/service/oscar/i18n/README.md)
 - [Español](com/botts/impl/service/oscar/i18n/README_es.md)
@@ -19,7 +19,7 @@ The detailed OSCAR 4.5.24 manual (`OSCAR 4.5.24 (Gelato)`) is maintained beside 
 Keep all eleven localized manuals synchronized whenever configuration or operator workflows change. All 44 bundled offline `1080p` `30 fps` workflow video guides with localized subtitle tracks that switch automatically with the active UI language are maintained in [`ORNL/oscar-video-guides`](https://github.com/ORNL/oscar-video-guides).
 
 ## Purpose
-This module provides core OSCAR 4.5.24 (Gelato) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, ephemeral Training Sandbox / Multi-Tenant OSCAR Academy support, and diagnostics services.
+This module provides core OSCAR 4.6.0 (Empanada) site configuration, multi-year reporting, retained media, Cargo UFF indexing, predictive subsystem health, operator assessment, operational analytics, fleet reliability benchmarking, runtime extensions, zero-SSH host administration, ephemeral Training Sandbox / Multi-Tenant OSCAR Academy support, and diagnostics services.
 
 ### Configuration/UI
 - Spreadsheet (CSV) for lanes config
@@ -36,7 +36,7 @@ This module provides core OSCAR 4.5.24 (Gelato) site configuration, multi-year r
   - Bounded `O(1)` hourly rollup ring (`hotRingDays = 90`), evaluation/flush intervals, and cross-lane peer normalization (`peerNormalizationMinLanes = 4`)
   - Newest-first Parquet historical backfill (`backfillMaxMonths = 120`), disabled rule IDs (`disabledRuleIds`), and clamped per-rule parameter overrides (`ruleParameterOverridesJson`)
 
-OSCAR 4.5.24 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
+OSCAR 4.6.0 retains exactly five verified JPEG frames per eligible aging camera clip and keeps
 legacy video playback for events without the retained-media representation. High-volume
 detector observations are owned by the tiered PostgreSQL/Parquet (`PARQUET_PRIMARY`) lifecycle,
 while the required direct daily-file journal publishes immutable legacy CSVs independently of

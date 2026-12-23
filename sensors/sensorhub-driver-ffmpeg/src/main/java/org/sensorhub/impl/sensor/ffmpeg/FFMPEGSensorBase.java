@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.regex.Pattern;
 
 import net.opengis.swe.v20.DataChoice;
 import net.opengis.swe.v20.Category;
@@ -41,6 +42,11 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
 	/** Debug logger */
     private static final Logger logger = LoggerFactory.getLogger(FFMPEGSensorBase.class);
 
+    private static final Pattern URI_USERINFO_PATTERN =
+            Pattern.compile("([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\\s\"'<>?#]+)@");
+    private static final Pattern QUERY_SECRET_PATTERN =
+            Pattern.compile("(?i)([?&][A-Za-z0-9_.-]*(?:password|passwd|pwd|token|api[_-]?key|secret|auth|session)=)([^&\\s\"'#]+)");
+
     /**
      * Thing that knows how to parse the data out of the bytes from the video stream.
      */
@@ -69,6 +75,9 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
 
     /** Last state published by the connection-status output. Guarded by {@link #connectionStatusLock}. */
     private boolean lastConnectionStatus;
+
+    /** Most recent credential-redacted stream open/connection error while offline, cleared when connected. */
+    private volatile String lastConnectionError;
 
     /** Per-instance lease key used to reference-count upstream RTSP streams in MediaMTX. */
     private final String mediaMtxLeaseId = UUID.randomUUID().toString();
@@ -140,11 +149,13 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
         // Register a concrete initial state before touching the source. If opening the
         // source fails, consumers must see Offline rather than retaining an old Online
         // value or waiting indefinitely for the first connection-status observation.
+        clearConnectionError();
         publishConnectionStatus(false);
 
         try {
             openStream();
         } catch (SensorHubException e) {
+            recordConnectionError(e);
             discardFailedStream();
             if (!hasConfiguredSource())
                 throw e;
@@ -176,6 +187,7 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
 
     @Override
     protected void doStop() throws SensorHubException {
+        clearConnectionError();
         publishConnectionStatus(false);
         try {
             super.doStop();
@@ -186,6 +198,7 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
             }
             releaseStreamLease();
             shutdownExecutor();
+            clearConnectionError();
         }
     }
 
@@ -221,11 +234,74 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
     public MpegTsProcessor getProcessor() { return mpegTsProcessor; }
 
     protected void publishConnectionStatus(boolean connected) {
+        if (connected) {
+            clearConnectionError();
+        }
         synchronized (connectionStatusLock) {
             lastConnectionStatus = connected;
             if (connectionStatusOutput != null)
                 connectionStatusOutput.publish(connected);
         }
+    }
+
+    /**
+     * Returns the most recent redacted stream open/connection error while offline, or {@code null}
+     * once the stream is connected cleanly.
+     */
+    public String getLastConnectionError() {
+        return lastConnectionError;
+    }
+
+    protected void recordConnectionError(Throwable error) {
+        if (error == null) {
+            return;
+        }
+        String redacted = redactConnectionError(extractConnectionErrorMessage(error));
+        if (redacted != null && !redacted.isBlank()) {
+            this.lastConnectionError = redacted;
+        }
+    }
+
+    protected void clearConnectionError() {
+        this.lastConnectionError = null;
+    }
+
+    static String redactConnectionError(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String cleaned = raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        cleaned = URI_USERINFO_PATTERN.matcher(cleaned).replaceAll("$1");
+        cleaned = QUERY_SECRET_PATTERN.matcher(cleaned).replaceAll("$1[REDACTED]");
+        return cleaned.length() > 300 ? cleaned.substring(0, 297) + "..." : cleaned;
+    }
+
+    private static String extractConnectionErrorMessage(Throwable error) {
+        String top = error.getMessage();
+        Throwable cur = error.getCause();
+        int depth = 0;
+        String deepest = null;
+        while (cur != null && depth++ < 12) {
+            String m = cur.getMessage();
+            if (m != null && !m.isBlank()) {
+                deepest = m.trim();
+            }
+            if (cur.getCause() == cur) {
+                break;
+            }
+            cur = cur.getCause();
+        }
+        if (top == null || top.isBlank()) {
+            return deepest != null ? deepest : error.getClass().getSimpleName();
+        }
+        String trimmedTop = top.trim();
+        if (deepest != null && !trimmedTop.contains(deepest)) {
+            return trimmedTop + ": " + deepest;
+        }
+        return trimmedTop;
     }
 
     /**
@@ -563,6 +639,10 @@ public abstract class FFMPEGSensorBase<FFMPEGconfigType extends FFMPEGConfig> ex
 	        } else {
 	            if (liveNetworkSource) {
 	                MediaMtxSidecarManager.getInstance().recycleStreamIfUnshared(mediaMtxLeaseId);
+	                String safeSource = redactConnectionError(config.connection.connectionString);
+	                throw new SensorHubException(safeSource != null
+	                        ? "Unable to open stream from data source (" + safeSource + ")"
+	                        : "Unable to open stream from data source");
 	            }
 	        	throw new SensorHubException("Unable to open stream from data source");
                 //return false;

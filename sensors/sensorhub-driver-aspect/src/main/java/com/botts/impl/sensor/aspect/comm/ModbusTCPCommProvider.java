@@ -52,7 +52,9 @@ public class ModbusTCPCommProvider extends AbstractModule<ModbusTCPCommProviderC
     @Override
     protected void doStop() throws SensorHubException {
         try {
-            tcpMasterConnection.close();
+            if (tcpMasterConnection != null) {
+                tcpMasterConnection.close();
+            }
         } catch (Exception e) {
             throw new SensorHubException("Error stopping ModbusTCPCommProvider: " + e.getMessage(), e);
         }

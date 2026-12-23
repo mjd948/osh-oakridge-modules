@@ -112,11 +112,22 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
             // the frames.
             startStream();
         } catch (SensorHubException e) {
+            boolean shouldRecord;
+            synchronized (reconnectLock) {
+                shouldRecord = reconnectEnabled;
+            }
+            if (shouldRecord) {
+                recordConnectionError(e);
+            }
             discardFailedStream();
             scheduleReconnect(e);
             return;
         }
         synchronized (reconnectLock) {
+            if (!reconnectEnabled) {
+                discardFailedStream();
+                return;
+            }
             currentReconnect = 0;
             connectedAtNanos = nanoClock.getAsLong();
             hasConnectedTimestamp = true;
@@ -333,6 +344,13 @@ public class FFMPEGSensor extends FFMPEGSensorBase<FFMPEGConfig> {
             }
             startStream();
         } catch (Exception e) {
+            boolean shouldRecord;
+            synchronized (reconnectLock) {
+                shouldRecord = reconnectEnabled;
+            }
+            if (shouldRecord) {
+                recordConnectionError(e);
+            }
             discardFailedStream();
             scheduleReconnect(e);
             return;

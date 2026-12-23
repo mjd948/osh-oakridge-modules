@@ -501,6 +501,51 @@ public class RS350ProtocolReplayAndLifecycleTest {
         assertTrue(parsed.getRs350ForegroundMeasurement().getLinEnCalSpectrum().isEmpty());
     }
 
+    @Test
+    public void initialConnectFailsFastWithoutRetryAmplificationAndRestoresRuntimeConfig() throws Exception {
+        int closedPort;
+        try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            closedPort = ss.getLocalPort();
+        }
+
+        hub = new SensorHub();
+        hub.start();
+        var reg = hub.getModuleRegistry();
+
+        RS350Config cfg = (RS350Config) reg.createModuleConfig(new RS350Descriptor());
+        cfg.id = "rs350-fast-fail";
+        cfg.name = "RS350 FastFail";
+        cfg.serialNumber = "rs350-ff";
+        cfg.commSettings = new TCPCommProviderConfig();
+        cfg.commSettings.connection.connectTimeout = 5_000;
+        cfg.commSettings.connection.reconnectAttempts = 10;
+        cfg.commSettings.connection.reconnectPeriod = 10_000;
+        cfg.commSettings.connection.checkReachability = false;
+        cfg.commSettings.protocol.remoteHost = "127.0.0.1";
+        cfg.commSettings.protocol.remotePort = closedPort;
+
+        TCPCommProviderConfig single = RS350Sensor.singleAttemptCommConfig(cfg.commSettings);
+        assertEquals(1, single.connection.reconnectAttempts);
+        assertEquals(10, cfg.commSettings.connection.reconnectAttempts);
+
+        RS350Sensor sensor = (RS350Sensor) reg.loadModule(cfg);
+        long t0 = System.nanoTime();
+        sensor.init();
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        assertTrue("Expected fast-fail < 2000ms on ECONNREFUSED, took " + elapsedMs + "ms", elapsedMs < 2_000L);
+        assertEquals(ModuleEvent.ModuleState.LOADED, sensor.getCurrentState());
+        org.junit.Assert.assertNotNull(sensor.getCurrentError());
+        assertEquals(10, cfg.commSettings.connection.reconnectAttempts);
+
+        LoopbackRs350TcpServer liveServer = track(new LoopbackRs350TcpServer());
+        cfg.commSettings.protocol.remotePort = liveServer.getPort();
+        sensor.init();
+        assertEquals(ModuleEvent.ModuleState.INITIALIZED, sensor.getCurrentState());
+        assertEquals(10, sensor.getActiveConnectionConfig().reconnectAttempts);
+        assertEquals(10_000, sensor.getActiveConnectionConfig().reconnectPeriod);
+    }
+
     private <T extends Closeable> T track(T closeable) {
         resources.add(closeable);
         return closeable;

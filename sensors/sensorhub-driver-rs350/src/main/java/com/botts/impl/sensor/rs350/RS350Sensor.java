@@ -6,9 +6,14 @@ package com.botts.impl.sensor.rs350;
 import com.botts.impl.sensor.rs350.output.*;
 import org.sensorhub.api.comm.ICommProvider;
 import org.sensorhub.api.common.SensorHubException;
+import org.sensorhub.api.event.IEventListener;
+import org.sensorhub.api.module.ModuleEvent;
 import org.sensorhub.api.sensor.SensorException;
 import org.sensorhub.impl.comm.RobustIPConnection;
+import org.sensorhub.impl.comm.RobustIPConnectionConfig;
+import org.sensorhub.impl.comm.TCPCommProviderConfig;
 import org.sensorhub.impl.module.RobustConnection;
+import org.sensorhub.impl.module.RobustConnectionConfig;
 import org.sensorhub.impl.sensor.AbstractSensorModule;
 import org.sensorhub.impl.utils.rad.dailyfile.DailyFileJournalConnection;
 import org.sensorhub.impl.utils.rad.interfaces.IWebIdProvider;
@@ -19,6 +24,7 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class RS350Sensor extends AbstractSensorModule<RS350Config> {
 
@@ -33,6 +39,7 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
     ConnectionStatusOutput connectionStatusOutput;
 
     RobustConnection connection;
+    private volatile RobustConnectionConfig activeConnectionConfig;
     // Read and replaced from the heartbeat thread while doStop() may be
     // clearing it, so both need to be visible across threads.
     volatile MessageHandler messageHandler;
@@ -100,19 +107,77 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
         connectionStatusOutput.init();
     }
 
+    static TCPCommProviderConfig singleAttemptCommConfig(TCPCommProviderConfig source) {
+        TCPCommProviderConfig copy = new TCPCommProviderConfig();
+        copy.id = source.id;
+        copy.name = source.name;
+        copy.description = source.description;
+        if (source.moduleClass != null && !source.moduleClass.isBlank()) {
+            copy.moduleClass = source.moduleClass;
+        }
+        copy.autoStart = source.autoStart;
+        copy.protocol = source.protocol;
+        copy.connection = new RobustIPConnectionConfig();
+        if (source.connection != null) {
+            copy.connection.connectTimeout = source.connection.connectTimeout;
+            copy.connection.reconnectPeriod = source.connection.reconnectPeriod;
+            copy.connection.checkReachability = source.connection.checkReachability;
+        }
+        copy.connection.reconnectAttempts = 1;
+        return copy;
+    }
+
+    static RobustIPConnectionConfig initialFailFastConnectionConfig(RobustIPConnectionConfig source) {
+        RobustIPConnectionConfig failFast = new RobustIPConnectionConfig();
+        if (source != null) {
+            failFast.connectTimeout = source.connectTimeout;
+            failFast.reconnectPeriod = source.reconnectPeriod;
+            failFast.checkReachability = source.checkReachability;
+        }
+        failFast.reconnectAttempts = 0;
+        return failFast;
+    }
+
+    RobustConnectionConfig getActiveConnectionConfig() {
+        return activeConnectionConfig;
+    }
+
     private void tryConnection() throws SensorHubException {
         if (config.commSettings == null) throw new SensorHubException("No communication settings specified");
 
-        connection = new RobustIPConnection(this, config.commSettings.connection, "RS-350") {
+        RobustIPConnectionConfig runtimeConnectionCfg = config.commSettings.connection;
+        RobustIPConnectionConfig initialConnectionCfg = initialFailFastConnectionConfig(runtimeConnectionCfg);
+        activeConnectionConfig = initialConnectionCfg;
+
+        connection = new RobustIPConnection(this, initialConnectionCfg, "RS-350") {
             @Override
             public boolean tryConnect() throws IOException {
                 ICommProvider<?> candidate = null;
+                AtomicReference<Throwable> startError = new AtomicReference<>();
+                IEventListener errorCapture = evt -> {
+                    if (evt instanceof ModuleEvent me && me.getType() == ModuleEvent.Type.ERROR && me.getError() != null) {
+                        startError.compareAndSet(null, me.getError());
+                    }
+                };
                 try {
                     var moduleReg = getParentHub().getModuleRegistry();
-                    candidate = (ICommProvider<?>) moduleReg.loadSubModule(config.commSettings, true);
-                    candidate.start();
-                    if (!candidate.isStarted())
-                        throw new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    candidate = (ICommProvider<?>) moduleReg.loadSubModule(
+                            singleAttemptCommConfig(config.commSettings), true);
+                    candidate.registerListener(errorCapture);
+                    try {
+                        candidate.start();
+                    } finally {
+                        candidate.unregisterListener(errorCapture);
+                    }
+                    if (!candidate.isStarted()) {
+                        Throwable cause = startError.get();
+                        if (cause == null) {
+                            cause = candidate.getCurrentError();
+                        }
+                        throw cause != null
+                                ? new SensorHubException("Comm Provider failed to start. Check communication settings.", cause)
+                                : new SensorHubException("Comm Provider failed to start. Check communication settings.");
+                    }
                     commProvider = candidate;
                     return true;
                 } catch (Exception e) {
@@ -123,16 +188,25 @@ public class RS350Sensor extends AbstractSensorModule<RS350Config> {
                         } catch (Exception ignored) {
                         }
                     }
-                    reportError("Cannot connect to RS350 ", e , true);
+                    reportError("Cannot connect to RS350 ", e, true);
                     return false;
                 }
             }
         };
         connection.waitForConnection();
+        if (runtimeConnectionCfg != null) {
+            connection.updateConfig(runtimeConnectionCfg);
+            activeConnectionConfig = runtimeConnectionCfg;
+        }
     }
     @Override
     protected void doStart() throws SensorHubException {
 
+        if (connection != null && config != null && config.commSettings != null
+                && config.commSettings.connection != null) {
+            connection.updateConfig(config.commSettings.connection);
+            activeConnectionConfig = config.commSettings.connection;
+        }
         connection.waitForConnection();
         connectDailyFileJournal();
         try {

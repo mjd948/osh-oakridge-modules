@@ -2,6 +2,9 @@ package com.botts.impl.system.lane;
 
 import com.botts.impl.sensor.rapiscan.RapiscanSensor;
 import com.botts.impl.system.lane.config.LaneConfig;
+import com.botts.impl.system.lane.config.LaneOptionsConfig;
+import com.botts.impl.system.lane.config.RapiscanRPMConfig;
+import com.botts.impl.system.lane.helpers.RpmRecoverySupervisorProbe;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -12,6 +15,8 @@ import org.sensorhub.impl.datastore.h2.MVObsSystemDatabaseConfig;
 import org.sensorhub.impl.sensor.ffmpeg.FFMPEGSensor;
 
 import java.lang.reflect.Field;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -147,6 +152,47 @@ public class LaneSystemStopStartLifecycleTest {
                 attachedCount);
 
         lane.stop();
+    }
+
+    @Test
+    public void unreachableRpmFastFailsInitLeavingLaneStartedAndEligibleForRecoverySupervisor() throws Exception {
+        int closedPort;
+        try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            closedPort = ss.getLocalPort();
+        }
+
+        LaneConfig cfg = new LaneConfig();
+        cfg.id = "lane-offline-rpm";
+        cfg.name = "LaneOff1";
+        cfg.uniqueID = "lane-off-1";
+        cfg.autoStart = true;
+        cfg.laneOptionsConfig = new LaneOptionsConfig();
+        RapiscanRPMConfig rpmCfg = new RapiscanRPMConfig();
+        rpmCfg.remoteHost = "127.0.0.1";
+        rpmCfg.remotePort = closedPort;
+        cfg.laneOptionsConfig.rpmConfig = rpmCfg;
+
+        LaneSystem lane = new LaneSystem();
+        lane.setParentHub(hub);
+        long t0 = System.nanoTime();
+        lane.init(cfg);
+        lane.start();
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        try {
+            assertTrue("Lane with unreachable RPM must settle quickly (< 3000ms), took " + elapsedMs + "ms",
+                    elapsedMs < 3_000L);
+            assertEquals(ModuleEvent.ModuleState.STARTED, lane.getCurrentState());
+            assertTrue("autoStartDispatchComplete must be true", lane.isAutoStartDispatchComplete());
+            assertNotNull("Lane must expose child RPM sensor", lane.getRpmSensor());
+            assertEquals(ModuleEvent.ModuleState.LOADED, lane.getRpmSensor().getCurrentState());
+            assertNotNull("Failed RPM child must carry its connection error", lane.getRpmSensor().getCurrentError());
+            assertFalse(lane.getRpmSensor().isConnected());
+            assertTrue("RpmRecoverySupervisor must still consider failed auto-start RPM eligible for recovery",
+                    RpmRecoverySupervisorProbe.needsRecovery(lane.getRpmSensor()));
+        } finally {
+            lane.stop();
+        }
     }
 
     private static ExecutorService getThreadPool(LaneSystem lane) throws Exception {

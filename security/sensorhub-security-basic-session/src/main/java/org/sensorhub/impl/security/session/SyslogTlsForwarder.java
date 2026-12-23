@@ -487,7 +487,9 @@ final class SyslogTlsForwarder implements AutoCloseable {
     // -------------------------------------------------------------------------
 
     static String formatAuditRecord(ConfigSnapshot cfg, OscarSettingsAuditLog.AuditRecord rec) {
-        int severity = ("denied".equalsIgnoreCase(rec.outcome) || "error".equalsIgnoreCase(rec.outcome))
+        int severity = ("denied".equalsIgnoreCase(rec.outcome)
+                || "error".equalsIgnoreCase(rec.outcome)
+                || "warning".equalsIgnoreCase(rec.outcome))
                 ? SEVERITY_WARNING
                 : SEVERITY_NOTICE;
         int pri = (cfg.facility() * 8) + severity;
