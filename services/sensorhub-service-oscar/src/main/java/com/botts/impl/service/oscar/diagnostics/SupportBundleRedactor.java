@@ -123,41 +123,34 @@ public final class SupportBundleRedactor {
             "hmac"
     );
 
-    private static final Pattern PEM_PRIVATE_KEY_PATTERN = Pattern.compile(
-            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----");
     private static final Pattern PEM_BEGIN_LINE_PATTERN = Pattern.compile(
-            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----");
+            "-----BEGIN(?: [A-Z0-9]{1,32}){0,4} PRIVATE KEY-----");
     private static final Pattern PEM_END_LINE_PATTERN = Pattern.compile(
-            "-----END [A-Z0-9 ]*PRIVATE KEY-----");
-
-    private static final Pattern URI_USERINFO_PATTERN = Pattern.compile(
-            "((?:jdbc:)?[a-zA-Z][a-zA-Z0-9+.-]*://)([^/\\s\"'<>?#]+)@");
+            "-----END(?: [A-Z0-9]{1,32}){0,4} PRIVATE KEY-----");
 
     private static final Pattern AUTH_HEADER_PATTERN = Pattern.compile(
-            "(?i)(\\bAuthorization\\s*[:=]\\s*(?:Basic|Bearer|Digest|Token)\\s+)([^\\s,;\"']+)");
+            "(?i)(\\bAuthorization[ \\t]*[:=][ \\t]*(?:Basic|Bearer|Digest|Token)[ \\t]+)([^\\s,;\"']+)");
 
     private static final Pattern STANDALONE_AUTH_SCHEME_PATTERN = Pattern.compile(
-            "(?i)\\b(Bearer|Basic)\\s+([A-Za-z0-9._~+/=-]{12,})");
+            "(?i)\\b(Bearer|Basic)[ \\t]+([A-Za-z0-9._~+/=-]{12,})");
 
     private static final Pattern COOKIE_VALUE_PATTERN = Pattern.compile(
-            "(?i)\\b(OSCAR_SESSION|JSESSIONID)\\s*=\\s*([^;\\s\"',]+)");
+            "(?i)\\b(OSCAR_SESSION|JSESSIONID)[ \\t]*=[ \\t]*([^;\\s\"',]+)");
 
     private static final Pattern COOKIE_HEADER_PATTERN = Pattern.compile(
-            "(?i)(\\b(?:Cookie|Set-Cookie)\\s*:\\s*)([A-Za-z0-9._-]+)=([^;\\s\"',]+)((?:\\s*;\\s*[A-Za-z0-9._-]+=[^;\\s\"',]+)*)");
-    private static final Pattern COOKIE_PAIR_PATTERN = Pattern.compile(
-            "([A-Za-z0-9._-]+)=([^;\\s\"',]+)");
+            "(?i)(\\b(?:Cookie|Set-Cookie)[ \\t]*:[ \\t]*)([A-Za-z0-9._-]+)=([^;\\s\"',]+)((?:[ \\t]*;[ \\t]*[A-Za-z0-9._-]+=[^;\\s\"',]+)*)");
 
     private static final Pattern OSCAR_TOKEN_PATTERN = Pattern.compile(
             "\\boscar_(?:fed|inv)_[A-Za-z0-9]{4,32}_[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])");
 
     private static final Pattern QUERY_SECRET_PATTERN = Pattern.compile(
-            "(?i)([?&][A-Za-z0-9_.-]*(?:password|passwd|pwd|token|api[_-]?key|secret|auth|session|sig|signature)=)([^&\\s\"'#]+)");
+            "(?i)([?&][A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|token|api[_-]?key|secret|auth|session|sig|signature)=)([^&\\s\"'#]+)");
 
     private static final Pattern KEY_VALUE_SECRET_PATTERN = Pattern.compile(
-            "(?i)(\"?([A-Za-z0-9_.-]*(?:password(?:[_-]?hash)?|passwd|pwd|secret|api[_-]?key|token|private[_-]?key|passphrase|credential))\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"']+)");
+            "(?i)(\"?((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,64}(?:password(?:[_-]?hash)?|passwd|pwd|secret|api[_-]?key|token|private[_-]?key|passphrase|credential))\"?[ \\t]*[:=][ \\t]*)(\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"']+)");
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
-            "\\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})\\b");
+            "(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9.-]{1,253}\\.[A-Za-z]{2,24})(?![A-Za-z])");
 
     private SupportBundleRedactor() {
     }
@@ -280,17 +273,9 @@ public final class SupportBundleRedactor {
         }
         String result = raw;
 
-        result = replaceCounting(PEM_PRIVATE_KEY_PATTERN, result,
-                matcher -> REDACTED_PRIVATE_KEY,
-                count -> {
-                    if (stats != null) stats.pemBlocksRedacted += count;
-                });
+        result = redactPemPrivateKeyBlocks(result, stats);
 
-        result = replaceCounting(URI_USERINFO_PATTERN, result,
-                matcher -> matcher.group(1) + REDACTED + "@",
-                count -> {
-                    if (stats != null) stats.uriCredentialsRedacted += count;
-                });
+        result = redactUriUserinfo(result, true, stats);
 
         result = replaceCounting(AUTH_HEADER_PATTERN, result,
                 matcher -> matcher.group(1) + REDACTED,
@@ -311,7 +296,7 @@ public final class SupportBundleRedactor {
                     if (rest == null || rest.isEmpty()) {
                         return prefix;
                     }
-                    return prefix + COOKIE_PAIR_PATTERN.matcher(rest).replaceAll("$1=" + REDACTED);
+                    return prefix + redactCookiePairs(rest);
                 },
                 count -> {
                     if (stats != null) stats.cookiesRedacted += count;
@@ -442,17 +427,9 @@ public final class SupportBundleRedactor {
             return new SanitizedUri("", false);
         }
         String trimmed = raw.trim();
-        boolean hadAuth = false;
-        Matcher m = URI_USERINFO_PATTERN.matcher(trimmed);
-        if (m.find()) {
-            hadAuth = true;
-            StringBuffer sb = new StringBuffer(trimmed.length());
-            do {
-                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1)));
-            } while (m.find());
-            m.appendTail(sb);
-            trimmed = sb.toString();
-        }
+        RedactionStats uriStats = new RedactionStats();
+        trimmed = redactUriUserinfo(trimmed, false, uriStats);
+        boolean hadAuth = uriStats.uriCredentialsRedacted() > 0;
         RedactionStats queryStats = new RedactionStats();
         String scrubbed = redactText(trimmed, queryStats);
         if (queryStats.querySecretsRedacted() > 0 || queryStats.authHeadersRedacted() > 0) {
@@ -552,6 +529,131 @@ public final class SupportBundleRedactor {
     @FunctionalInterface
     private interface CountConsumer {
         void accept(int count);
+    }
+
+    private static String redactUriUserinfo(String input, boolean keepRedactedPlaceholder, RedactionStats stats) {
+        int sep = input.indexOf("://");
+        if (sep < 1) {
+            return input;
+        }
+        StringBuilder sb = null;
+        int cursor = 0;
+        int count = 0;
+        int searchFrom = 0;
+        while ((sep = input.indexOf("://", searchFrom)) >= 0) {
+            int authStart = sep + 3;
+            int authEnd = authStart;
+            int lastAt = -1;
+            while (authEnd < input.length()) {
+                char c = input.charAt(authEnd);
+                if (c == '/' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '?' || c == '#'
+                        || Character.isWhitespace(c)) {
+                    break;
+                }
+                if (c == '@') {
+                    lastAt = authEnd;
+                }
+                authEnd++;
+            }
+            if (lastAt > authStart && hasValidUriSchemeBefore(input, sep)) {
+                if (sb == null) {
+                    sb = new StringBuilder(input.length());
+                }
+                sb.append(input, cursor, authStart);
+                if (keepRedactedPlaceholder) {
+                    sb.append(REDACTED).append('@');
+                }
+                cursor = lastAt + 1;
+                count++;
+            }
+            searchFrom = authEnd;
+        }
+        if (sb == null) {
+            return input;
+        }
+        sb.append(input, cursor, input.length());
+        if (stats != null && count > 0) {
+            stats.uriCredentialsRedacted += count;
+        }
+        return sb.toString();
+    }
+
+    private static boolean hasValidUriSchemeBefore(String input, int sepIndex) {
+        int start = sepIndex;
+        while (start > 0 && (sepIndex - start) < 32) {
+            char c = input.charAt(start - 1);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-') {
+                start--;
+            } else {
+                break;
+            }
+        }
+        if (start >= sepIndex) {
+            return false;
+        }
+        char first = input.charAt(start);
+        return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+    }
+
+    private static String redactCookiePairs(String rest) {
+        if (rest == null || rest.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(rest.length() + 16);
+        int pos = 0;
+        int len = rest.length();
+        while (pos < len) {
+            int semi = rest.indexOf(';', pos);
+            int segEnd = (semi < 0) ? len : semi;
+            String segment = rest.substring(pos, segEnd);
+            int eq = segment.indexOf('=');
+            if (eq > 0 && eq + 1 < segment.length()) {
+                out.append(segment, 0, eq + 1).append(REDACTED);
+            } else {
+                out.append(segment);
+            }
+            if (semi >= 0) {
+                out.append(';');
+                pos = semi + 1;
+            } else {
+                break;
+            }
+        }
+        return out.toString();
+    }
+
+    private static String redactPemPrivateKeyBlocks(String input, RedactionStats stats) {
+        Matcher beginMatcher = PEM_BEGIN_LINE_PATTERN.matcher(input);
+        if (!beginMatcher.find()) {
+            return input;
+        }
+        Matcher endMatcher = PEM_END_LINE_PATTERN.matcher(input);
+        StringBuilder sb = new StringBuilder(input.length());
+        int cursor = 0;
+        int count = 0;
+        int searchFrom = 0;
+        while (beginMatcher.find(searchFrom)) {
+            int beginStart = beginMatcher.start();
+            int beginEnd = beginMatcher.end();
+            if (!endMatcher.find(beginEnd)) {
+                break;
+            }
+            int endEnd = endMatcher.end();
+            sb.append(input, cursor, beginStart);
+            sb.append(REDACTED_PRIVATE_KEY);
+            cursor = endEnd;
+            searchFrom = endEnd;
+            count++;
+        }
+        if (count == 0) {
+            return input;
+        }
+        sb.append(input, cursor, input.length());
+        if (stats != null) {
+            stats.pemBlocksRedacted += count;
+        }
+        return sb.toString();
     }
 
     private static String replaceCounting(Pattern pattern,

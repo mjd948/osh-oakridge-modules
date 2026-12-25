@@ -7,6 +7,8 @@ import com.google.gson.stream.JsonWriter;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -78,6 +80,46 @@ public class RequestContext {
         else
             url += "/" + resource;
         return url;
+    }
+
+    public String getRelativeRequestPath() {
+        String base = resolveBaseServletPath();
+        if (bucketName == null || bucketName.isBlank()) {
+            return base;
+        }
+        return base + "/" + encodePathSegment(bucketName);
+    }
+
+    public String getRelativeResourcePath(String resource) {
+        String base = getRelativeRequestPath();
+        if (resource == null || resource.isEmpty()) {
+            return base;
+        }
+        StringBuilder path = new StringBuilder(base);
+        for (String seg : resource.split("/")) {
+            if (seg.isEmpty()) {
+                continue;
+            }
+            path.append('/').append(encodePathSegment(seg));
+        }
+        return path.toString();
+    }
+
+    private String resolveBaseServletPath() {
+        String ctxPath = request.getContextPath();
+        String srvPath = request.getServletPath();
+        String combined = (ctxPath == null ? "" : ctxPath) + (srvPath == null ? "" : srvPath);
+        if (combined.isEmpty() || !combined.startsWith("/") || combined.startsWith("//")) {
+            return "/buckets";
+        }
+        while (combined.length() > 1 && combined.endsWith("/")) {
+            combined = combined.substring(0, combined.length() - 1);
+        }
+        return combined;
+    }
+
+    private static String encodePathSegment(String segment) {
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     public BucketSecurity getSecurityHandler() {

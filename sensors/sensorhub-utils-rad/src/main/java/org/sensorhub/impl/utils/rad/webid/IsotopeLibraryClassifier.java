@@ -34,16 +34,16 @@ import java.util.regex.Pattern;
 public final class IsotopeLibraryClassifier implements SpectroscopyIdentificationAlgorithm {
 
     private static final Pattern COEFF_TAG = Pattern.compile(
-            "<(?:[A-Za-z0-9_]+:)?Coefficients[^>]*>([\\s\\S]*?)</(?:[A-Za-z0-9_]+:)?Coefficients>",
+            "<(?:[A-Za-z0-9_]{1,32}:)?Coefficients[^<>]*>([^<]*)</(?:[A-Za-z0-9_]{1,32}:)?Coefficients>",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern CHANNEL_ENERGIES_TAG = Pattern.compile(
-            "<(?:[A-Za-z0-9_]+:)?ChannelEnergies[^>]*>([\\s\\S]*?)</(?:[A-Za-z0-9_]+:)?ChannelEnergies>",
+            "<(?:[A-Za-z0-9_]{1,32}:)?ChannelEnergies[^<>]*>([^<]*)</(?:[A-Za-z0-9_]{1,32}:)?ChannelEnergies>",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern CHANNEL_DATA_TAG = Pattern.compile(
-            "<(?:[A-Za-z0-9_]+:)?ChannelData[^>]*>([\\s\\S]*?)</(?:[A-Za-z0-9_]+:)?ChannelData>",
+            "<(?:[A-Za-z0-9_]{1,32}:)?ChannelData[^<>]*>([^<]*)</(?:[A-Za-z0-9_]{1,32}:)?ChannelData>",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern LIVE_TIME_TAG = Pattern.compile(
-            "<(?:[A-Za-z0-9_]+:)?LiveTime[^>]*>\\s*PT?([0-9.]+)S\\s*</(?:[A-Za-z0-9_]+:)?LiveTime>",
+            "<(?:[A-Za-z0-9_]{1,32}:)?LiveTime[^<>]*>[ \\t\\r\\n]*PT?([0-9.]{1,32})S[ \\t\\r\\n]*</(?:[A-Za-z0-9_]{1,32}:)?LiveTime>",
             Pattern.CASE_INSENSITIVE);
     private static final Gson GSON = new Gson();
 

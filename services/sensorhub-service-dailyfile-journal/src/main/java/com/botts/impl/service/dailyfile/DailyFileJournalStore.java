@@ -863,22 +863,22 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
             return List.of();
         }
 
-        Path laneDirectory = segmentsDirectory.resolve(directoryId(checkedLaneId));
+        Path laneDirectory = resolveConfined(segmentsDirectory, directoryId(checkedLaneId));
         if (!Files.isDirectory(laneDirectory, LinkOption.NOFOLLOW_LINKS)
                 || Files.isSymbolicLink(laneDirectory)) {
             return List.of();
         }
-        Path idFile = laneDirectory.resolve("lane.id");
+        Path idFile = resolveConfined(laneDirectory, "lane.id");
         if (Files.exists(idFile, LinkOption.NOFOLLOW_LINKS)) {
             if (!isRegularFileNoFollow(idFile) || fileSizeNoFollow(idFile) > MAX_IDENTIFIER_BYTES) {
                 throw new IOException("Journal lane identity is linked, non-regular, or oversized: " + idFile);
             }
-            if (!checkedLaneId.equals(readBoundedUtf8(idFile, MAX_IDENTIFIER_BYTES, "journal lane identity"))) {
+            if (!checkedLaneId.equals(readBoundedUtf8(laneDirectory, idFile, MAX_IDENTIFIER_BYTES, "journal lane identity"))) {
                 return List.of();
             }
         }
 
-        Path dayDirectory = laneDirectory.resolve(day.toString());
+        Path dayDirectory = resolveConfined(laneDirectory, day.toString());
         if (!Files.isDirectory(dayDirectory, LinkOption.NOFOLLOW_LINKS)
                 || Files.isSymbolicLink(dayDirectory)) {
             return List.of();
@@ -949,6 +949,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         if (target == null) {
             return;
         }
+        target = requireConfined(segmentsDirectory, target);
         if (!isRegularFileNoFollow(target)) {
             throw new IOException("Refusing linked or non-regular journal segment: " + target);
         }
@@ -1038,17 +1039,39 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         }
     }
 
-    private static Path resolveLiveReadableSegment(Path segment, boolean allowSealedTwinFallback) {
-        if (Files.exists(segment, LinkOption.NOFOLLOW_LINKS)) {
-            return segment;
+    private Path resolveLiveReadableSegment(Path segment, boolean allowSealedTwinFallback) throws IOException {
+        Path safeSegment = requireConfined(segmentsDirectory, segment);
+        if (Files.exists(safeSegment, LinkOption.NOFOLLOW_LINKS)) {
+            return safeSegment;
         }
         if (allowSealedTwinFallback) {
-            Path sealedTwin = sealedTwinOf(segment);
-            if (sealedTwin != null && Files.exists(sealedTwin, LinkOption.NOFOLLOW_LINKS)) {
-                return sealedTwin;
+            Path sealedTwin = sealedTwinOf(safeSegment);
+            if (sealedTwin != null) {
+                sealedTwin = requireConfined(segmentsDirectory, sealedTwin);
+                if (Files.exists(sealedTwin, LinkOption.NOFOLLOW_LINKS)) {
+                    return sealedTwin;
+                }
             }
         }
         return null;
+    }
+
+    private static Path resolveConfined(Path root, String child) throws IOException {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path resolved = normalizedRoot.resolve(child).normalize();
+        if (!resolved.startsWith(normalizedRoot)) {
+            throw new IOException("Rejected path escaping journal root: " + child);
+        }
+        return resolved;
+    }
+
+    private static Path requireConfined(Path root, Path candidate) throws IOException {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path normalizedCandidate = candidate.toAbsolutePath().normalize();
+        if (!normalizedCandidate.startsWith(normalizedRoot)) {
+            throw new IOException("Rejected path escaping journal root: " + candidate);
+        }
+        return normalizedCandidate;
     }
 
     private static Path sealedTwinOf(Path segment) {
@@ -2599,7 +2622,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
             if (!isRegularFileNoFollow(idFile) || fileSizeNoFollow(idFile) > MAX_IDENTIFIER_BYTES)
                 throw new IOException("Journal lane identity is linked, non-regular, or oversized: "
                         + idFile);
-            String existing = readBoundedUtf8(idFile, MAX_IDENTIFIER_BYTES,
+            String existing = readBoundedUtf8(directory, idFile, MAX_IDENTIFIER_BYTES,
                     "journal lane identity");
             if (!existing.equals(laneId))
                 throw new IOException("Journal lane directory collision between '" + laneId
@@ -2621,7 +2644,7 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         if (!isRegularFileNoFollow(idFile) || fileSizeNoFollow(idFile) > MAX_IDENTIFIER_BYTES)
             throw new IOException("Journal lane identity is linked, non-regular, or oversized: "
                     + idFile);
-        return requireLaneId(readBoundedUtf8(idFile, MAX_IDENTIFIER_BYTES,
+        return requireLaneId(readBoundedUtf8(laneDirectory, idFile, MAX_IDENTIFIER_BYTES,
                 "journal lane identity"));
     }
 
@@ -2920,15 +2943,16 @@ public final class DailyFileJournalStore implements IDailyFileJournalService, Au
         void force(Path directory) throws IOException;
     }
 
-    private static String readBoundedUtf8(Path path, int maxBytes, String description)
+    private static String readBoundedUtf8(Path confinedRoot, Path path, int maxBytes, String description)
             throws IOException {
+        Path safePath = requireConfined(confinedRoot, path);
         byte[] contents;
-        try (InputStream input = Files.newInputStream(path, StandardOpenOption.READ,
+        try (InputStream input = Files.newInputStream(safePath, StandardOpenOption.READ,
                 LinkOption.NOFOLLOW_LINKS)) {
             contents = input.readNBytes(maxBytes + 1);
         }
         if (contents.length > maxBytes)
-            throw new IOException("Oversized " + description + ": " + path);
+            throw new IOException("Oversized " + description + ": " + safePath);
         return new String(contents, StandardCharsets.UTF_8);
     }
 

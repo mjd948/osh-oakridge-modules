@@ -95,7 +95,7 @@ public final class FleetReliabilityExporter {
     private static final Pattern MAC_PATTERN = Pattern.compile(
             "(?i)\\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\\b");
     private static final Pattern URL_OR_HOST_PATTERN = Pattern.compile(
-            "(?i)(?:https?://|rtsp://|smb://|\\\\\\\\[a-z0-9._-]+|\\b[a-z0-9-]+\\.(?:local|internal|lan|corp|gov|mil|edu|com|net|org)\\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
+            "(?i)(?:https?://|rtsp://|smb://|\\\\\\\\[a-z0-9._-]{1,64}|\\b[a-z0-9-]{1,63}\\.(?:local|internal|lan|corp|gov|mil|edu|com|net|org)\\b|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\\.[A-Za-z]{2,24})");
     private static final Pattern GPS_PAIR_PATTERN = Pattern.compile(
             "(?<!\\d)-?\\d{1,2}\\.\\d{4,}\\s*,\\s*-?\\d{1,3}\\.\\d{4,}(?!\\d)");
     private static final Pattern ISO_CONTAINER_PATTERN = Pattern.compile(

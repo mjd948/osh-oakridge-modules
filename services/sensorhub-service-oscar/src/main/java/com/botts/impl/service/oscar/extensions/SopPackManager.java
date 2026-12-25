@@ -81,8 +81,8 @@ public final class SopPackManager {
 
     // Reject <script, HTML tags like <div> / <img ...> / </script>, HTML comments, script URIs, and inline event handlers
     // while preserving legitimate plain-text inequalities such as "< 30 s" or "> 100 cps".
-    private static final Pattern SCRIPT_OPEN_PATTERN = Pattern.compile("(?i)<\\s*/?\\s*script\\b");
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("</?[A-Za-z][A-Za-z0-9:-]*(?:\\s+[^>]*)?/?>");
+    private static final Pattern SCRIPT_OPEN_PATTERN = Pattern.compile("(?i)<\\s*(?:/\\s*)?script\\b");
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("</?[A-Za-z][A-Za-z0-9:-]*(?:\\s[^<>]*)?/?>");
     private static final Pattern HTML_COMMENT_PATTERN = Pattern.compile("<!--|-->");
     private static final Pattern DANGEROUS_URI_PATTERN = Pattern.compile("(?i)(?:javascript|vbscript)\\s*:|data\\s*:\\s*text/html");
     private static final Pattern INLINE_EVENT_HANDLER_PATTERN = Pattern.compile("(?i)\\bon(?:error|load|click|mouseover|focus|blur|input|submit|change|keydown|keyup)\\s*=");

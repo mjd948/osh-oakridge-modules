@@ -60,6 +60,8 @@ import java.util.stream.Stream;
  * runtime contract.
  */
 public final class EmlLoadedRuntime implements AutoCloseable {
+    private static final java.util.regex.Pattern ARCHIVE_VERSION_PATTERN = java.util.regex.Pattern.compile(
+            "(?<![0-9A-Za-z])v?(\\d{1,6}\\.\\d{1,6}(?:\\.\\d{1,6})?(?:-[A-Za-z0-9._-]{1,48})?)");
     public static final String ENV_DISABLE_UNSIGNED_JARS = "OSCAR_DISABLE_UNSIGNED_JAR_EXTENSIONS";
     public static final String PROP_DISABLE_UNSIGNED_JARS = "oscar.extensions.disableUnsignedJars";
     public static final String ENV_ALLOW_UNSIGNED_EXTENSIONS = "OSCAR_ALLOW_UNSIGNED_EXTENSIONS";
@@ -697,8 +699,7 @@ public final class EmlLoadedRuntime implements AutoCloseable {
         } catch (Throwable ignored) {
         }
         if (archiveFileName != null) {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9._-]+)?)")
-                    .matcher(archiveFileName);
+            java.util.regex.Matcher m = ARCHIVE_VERSION_PATTERN.matcher(archiveFileName);
             if (m.find())
                 return m.group(1);
         }

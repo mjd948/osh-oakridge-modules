@@ -268,7 +268,7 @@ public class BucketServlet extends HttpServlet {
                 break;
 
             default:
-                sendError(SC_INTERNAL_SERVER_ERROR, e.getMessage(), req, resp);
+                sendError(SC_INTERNAL_SERVER_ERROR, INTERNAL_ERROR_MSG, req, resp);
         }
     }
 

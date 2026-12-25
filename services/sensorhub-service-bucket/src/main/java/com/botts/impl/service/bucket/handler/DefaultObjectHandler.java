@@ -174,7 +174,10 @@ public class DefaultObjectHandler implements IObjectHandler {
             throw ServiceErrors.internalError(IBucketStore.FAILED_CREATE_OBJECT + bucketName);
 
         ctx.getResponse().setStatus(HttpServletResponse.SC_CREATED);
-        ctx.getResponse().setHeader("Location", ctx.getResourceURL(newObjectKey));
+        String createdLocation = ctx.getRelativeResourcePath(newObjectKey).replace("\r", "").replace("\n", "");
+        if (createdLocation.startsWith("/") && !createdLocation.startsWith("//") && !createdLocation.contains("://")) {
+            ctx.getResponse().setHeader("Location", createdLocation);
+        }
     }
 
     // /buckets/{bucketName}/{newOrExistingObjectKey}
@@ -205,7 +208,10 @@ public class DefaultObjectHandler implements IObjectHandler {
         }
 
         ctx.getResponse().setStatus(successStatus);
-        ctx.getResponse().setHeader("Location", ctx.getResourceURL(objectKey));
+        String putLocation = ctx.getRelativeResourcePath(objectKey).replace("\r", "").replace("\n", "");
+        if (putLocation.startsWith("/") && !putLocation.startsWith("//") && !putLocation.contains("://")) {
+            ctx.getResponse().setHeader("Location", putLocation);
+        }
     }
 
     // /buckets/{bucketName}/{objectKey}

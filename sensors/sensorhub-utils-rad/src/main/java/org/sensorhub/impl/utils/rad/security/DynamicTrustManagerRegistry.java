@@ -46,7 +46,7 @@ public final class DynamicTrustManagerRegistry {
 
     private static final Logger logger = LoggerFactory.getLogger(DynamicTrustManagerRegistry.class);
     private static final Pattern PRIVATE_KEY_MARKER = Pattern.compile(
-            "-----BEGIN\\s+[A-Z0-9\\s]*PRIVATE\\s+KEY-----", Pattern.CASE_INSENSITIVE);
+            "-----BEGIN(?:[ \\t]+[A-Z0-9]{1,32}){0,4}[ \\t]+PRIVATE[ \\t]+KEY-----", Pattern.CASE_INSENSITIVE);
     private static final long MAX_PEM_BYTES = 2L * 1024L * 1024L;
 
     public record TrustedCertInfo(

@@ -486,7 +486,9 @@ public final class SystemUpdateHostBridge {
 
             ValidatedZipMeta zipMeta = inspectAndValidateReleaseZip(partPath);
             String finalName = sanitizeBundleFileName(rawFileName, zipMeta.version);
-            Path finalZip = stagedDir.resolve(finalName);
+            Path finalZip = resolveConfinedChild(stagedDir, finalName);
+            Path shaPath = resolveConfinedChild(stagedDir, finalName + ".sha256");
+            Path versionPath = resolveConfinedChild(stagedDir, finalName + ".version");
 
             // Remove older staged zips to avoid accumulating disk usage across upgrades.
             try (var existing = Files.list(stagedDir)) {
@@ -500,11 +502,11 @@ public final class SystemUpdateHostBridge {
 
             Files.move(partPath, finalZip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             Files.writeString(
-                    stagedDir.resolve(finalName + ".sha256"),
+                    shaPath,
                     computedSha256 + " *" + finalName + "\n",
                     StandardCharsets.UTF_8);
             Files.writeString(
-                    stagedDir.resolve(finalName + ".version"),
+                    versionPath,
                     zipMeta.version + "\n",
                     StandardCharsets.UTF_8);
 
@@ -602,12 +604,28 @@ public final class SystemUpdateHostBridge {
 
     private static String sanitizeBundleFileName(String rawFileName, String detectedVersion) {
         if (rawFileName != null && !rawFileName.isBlank()) {
-            String base = Paths.get(rawFileName.trim()).getFileName().toString();
-            if (SAFE_BUNDLE_NAME.matcher(base).matches() && base.startsWith("oscar-")) {
-                return base;
+            try {
+                Path p = Paths.get(rawFileName.trim()).getFileName();
+                if (p != null) {
+                    String base = p.toString();
+                    if (!base.contains("..") && SAFE_BUNDLE_NAME.matcher(base).matches() && base.startsWith("oscar-")) {
+                        return base;
+                    }
+                }
+            } catch (java.nio.file.InvalidPathException ignored) {
+                // Fall back to canonical version-derived archive filename.
             }
         }
         return "oscar-" + detectedVersion + ".zip";
+    }
+
+    private static Path resolveConfinedChild(Path root, String fileName) throws IOException {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path resolved = normalizedRoot.resolve(fileName).normalize();
+        if (!resolved.startsWith(normalizedRoot) || !normalizedRoot.equals(resolved.getParent())) {
+            throw new IOException("Rejected unsafe staged bundle filename: " + fileName);
+        }
+        return resolved;
     }
 
     private void assertOperationalUpgradeAllowed() {
