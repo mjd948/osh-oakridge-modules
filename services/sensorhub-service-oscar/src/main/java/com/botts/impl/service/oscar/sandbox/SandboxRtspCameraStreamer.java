@@ -125,6 +125,10 @@ public final class SandboxRtspCameraStreamer implements Closeable {
         }
     }
 
+    public static final String ENV_CLIP_CACHE_DIR = "OSCAR_SANDBOX_CLIP_CACHE_DIR";
+    public static final String PROP_CLIP_CACHE_DIR = "oscar.sandbox.clipCacheDir";
+    private static final Path BUILTIN_CLIP_CACHE_DIR = Paths.get("/opt/oscar/sandbox-clips");
+
     private final Path workDir;
     private final int rtspPort;
     private final Logger log;
@@ -230,11 +234,11 @@ public final class SandboxRtspCameraStreamer implements Closeable {
             Color containerColor,
             Color cabColor
     ) throws IOException {
-        Path idleMp4 = workDir.resolve(prefix + "-idle-v3.mp4");
-        Path transitMp4 = workDir.resolve(prefix + "-transit-container-v3.mp4");
-        Path extendedMp4 = workDir.resolve(prefix + "-extended-container-v3.mp4");
-        Path bulkNormMp4 = workDir.resolve(prefix + "-transit-bulk-norm-v3.mp4");
-        Path passengerCarMp4 = workDir.resolve(prefix + "-transit-passenger-car-v3.mp4");
+        Path idleMp4 = resolveClipPath(prefix + "-idle-v3.mp4");
+        Path transitMp4 = resolveClipPath(prefix + "-transit-container-v3.mp4");
+        Path extendedMp4 = resolveClipPath(prefix + "-extended-container-v3.mp4");
+        Path bulkNormMp4 = resolveClipPath(prefix + "-transit-bulk-norm-v3.mp4");
+        Path passengerCarMp4 = resolveClipPath(prefix + "-transit-passenger-car-v3.mp4");
 
         if (!Files.isRegularFile(idleMp4) || Files.size(idleMp4) < 1024L) {
             encodeClipMp4(idleMp4, IDLE_FRAMES, f -> renderPortalSceneFrame(
@@ -262,6 +266,73 @@ public final class SandboxRtspCameraStreamer implements Closeable {
                     VehicleProfile.PASSENGER_CAR, MODE_PASSENGER_CAR_TRANSIT, false));
         }
         return new LaneClipSet(idleMp4, transitMp4, extendedMp4, bulkNormMp4, passengerCarMp4);
+    }
+
+    private Path resolveClipPath(String fileName) {
+        Path cached = findCachedReadOnlyClip(fileName);
+        if (cached != null) {
+            return cached;
+        }
+        return workDir.resolve(fileName);
+    }
+
+    private static Path findCachedReadOnlyClip(String fileName) {
+        String configured = System.getProperty(PROP_CLIP_CACHE_DIR);
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv(ENV_CLIP_CACHE_DIR);
+        }
+        if (configured != null && !configured.isBlank()) {
+            try {
+                Path candidate = Paths.get(configured.trim()).toAbsolutePath().normalize().resolve(fileName);
+                if (Files.isRegularFile(candidate) && Files.isReadable(candidate) && Files.size(candidate) >= 1024L) {
+                    return candidate;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            Path builtin = BUILTIN_CLIP_CACHE_DIR.resolve(fileName);
+            if (Files.isRegularFile(builtin) && Files.isReadable(builtin) && Files.size(builtin) >= 1024L) {
+                return builtin;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Generates all 10 deterministic sandbox MP4 clips into {@code targetDir} so a host-level
+     * read-only clip cache ({@code OSCAR_SANDBOX_CLIP_CACHE_DIR}) can be shared across Academy
+     * sessions without per-trainee H.264 re-encoding.
+     */
+    public static void prewarmClipCache(Path targetDir) throws IOException {
+        Path normalized = targetDir.toAbsolutePath().normalize();
+        Files.createDirectories(normalized);
+        av_log_set_level(AV_LOG_ERROR);
+        SandboxRtspCameraStreamer generator = new SandboxRtspCameraStreamer(normalized, 0, null);
+        generator.ensureLaneClipSet(
+                "lane1",
+                TrainingSandboxEnvironment.CONTAINER_1,
+                TrainingSandboxEnvironment.PLATE_1,
+                "DEMOLANE01 · NORTH GATE",
+                LANE1_CONTAINER_COLOR,
+                LANE1_CAB_COLOR);
+        generator.ensureLaneClipSet(
+                "lane2",
+                TrainingSandboxEnvironment.CONTAINER_2,
+                TrainingSandboxEnvironment.PLATE_2,
+                "DEMOLANE02 · SOUTH GATE",
+                LANE2_CONTAINER_COLOR,
+                LANE2_CAB_COLOR);
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 2 && "--prewarm-clips".equals(args[0])) {
+            prewarmClipCache(Paths.get(args[1]));
+            return;
+        }
+        System.err.println("Usage: SandboxRtspCameraStreamer --prewarm-clips <outputDir>");
+        System.exit(2);
     }
 
     Path getClipPath(int laneSlot, VehicleProfile profile, boolean extendedHold) {
@@ -1383,75 +1454,115 @@ public final class SandboxRtspCameraStreamer implements Closeable {
             long nextDeadlineNanos = System.nanoTime();
             clips.lastTransitCompletedMs.set(System.currentTimeMillis());
 
-            while (running.get() && !Thread.currentThread().isInterrupted()) {
-                int requested = clips.pendingMode.getAndSet(MODE_NONE);
-                if (requested == MODE_NONE
-                        && (System.currentTimeMillis() - clips.lastTransitCompletedMs.get()) >= AMBIENT_TRANSIT_INTERVAL_MS) {
-                    requested = MODE_NORMAL_TRANSIT;
-                }
-
-                Path clipToPlay = switch (requested) {
-                    case MODE_EXTENDED_TRANSIT -> clips.extendedMp4;
-                    case MODE_NORMAL_TRANSIT -> clips.transitMp4;
-                    case MODE_BULK_NORM_TRANSIT -> clips.bulkNormMp4;
-                    case MODE_PASSENGER_CAR_TRANSIT -> clips.passengerCarMp4;
-                    default -> clips.idleMp4;
-                };
-                boolean interruptibleIdle = (requested == MODE_NONE);
-
-                AVFormatContext loopIn = new AVFormatContext(null);
-                try {
-                    if (avformat_open_input(loopIn, clipToPlay.toString(), null, null) < 0) {
-                        break;
+            // Keep idleMp4 opened once and rewind with av_seek_frame instead of reopening/probing at 1 Hz
+            AVFormatContext idleIn = null;
+            try {
+                while (running.get() && !Thread.currentThread().isInterrupted()) {
+                    int requested = clips.pendingMode.getAndSet(MODE_NONE);
+                    if (requested == MODE_NONE
+                            && (System.currentTimeMillis() - clips.lastTransitCompletedMs.get()) >= AMBIENT_TRANSIT_INTERVAL_MS) {
+                        requested = MODE_NORMAL_TRANSIT;
                     }
-                    if (avformat_find_stream_info(loopIn, (AVDictionary) null) < 0) {
-                        break;
-                    }
-                    int framesSentInClip = 0;
-                    while (running.get() && av_read_frame(loopIn, pkt) >= 0) {
-                        if (pkt.stream_index() != videoStreamIdx) {
+
+                    Path clipToPlay = switch (requested) {
+                        case MODE_EXTENDED_TRANSIT -> clips.extendedMp4;
+                        case MODE_NORMAL_TRANSIT -> clips.transitMp4;
+                        case MODE_BULK_NORM_TRANSIT -> clips.bulkNormMp4;
+                        case MODE_PASSENGER_CAR_TRANSIT -> clips.passengerCarMp4;
+                        default -> clips.idleMp4;
+                    };
+                    boolean interruptibleIdle = (requested == MODE_NONE);
+
+                    AVFormatContext loopIn = null;
+                    boolean ownsLoopIn = true;
+                    try {
+                        if (interruptibleIdle) {
+                            if (idleIn == null || idleIn.isNull()) {
+                                idleIn = new AVFormatContext(null);
+                                if (avformat_open_input(idleIn, clips.idleMp4.toString(), null, null) < 0
+                                        || avformat_find_stream_info(idleIn, (AVDictionary) null) < 0) {
+                                    if (!idleIn.isNull()) {
+                                        avformat_close_input(idleIn);
+                                    }
+                                    idleIn = null;
+                                    break;
+                                }
+                            } else {
+                                if (av_seek_frame(idleIn, videoStreamIdx, 0L, AVSEEK_FLAG_BACKWARD) < 0) {
+                                    avformat_close_input(idleIn);
+                                    idleIn = new AVFormatContext(null);
+                                    if (avformat_open_input(idleIn, clips.idleMp4.toString(), null, null) < 0
+                                            || avformat_find_stream_info(idleIn, (AVDictionary) null) < 0) {
+                                        if (!idleIn.isNull()) {
+                                            avformat_close_input(idleIn);
+                                        }
+                                        idleIn = null;
+                                        break;
+                                    }
+                                }
+                            }
+                            loopIn = idleIn;
+                            ownsLoopIn = false;
+                        } else {
+                            loopIn = new AVFormatContext(null);
+                            if (avformat_open_input(loopIn, clipToPlay.toString(), null, null) < 0) {
+                                break;
+                            }
+                            if (avformat_find_stream_info(loopIn, (AVDictionary) null) < 0) {
+                                break;
+                            }
+                        }
+
+                        int framesSentInClip = 0;
+                        while (running.get() && av_read_frame(loopIn, pkt) >= 0) {
+                            if (pkt.stream_index() != videoStreamIdx) {
+                                av_packet_unref(pkt);
+                                continue;
+                            }
+                            // If idle and an occupancy transit was just triggered, cut cleanly at a GOP boundary
+                            // so the truck enters the lane immediately (<333ms latency)!
+                            if (interruptibleIdle
+                                    && framesSentInClip > 0
+                                    && (pkt.flags() & AV_PKT_FLAG_KEY) != 0
+                                    && clips.pendingMode.get() != MODE_NONE) {
+                                av_packet_unref(pkt);
+                                break;
+                            }
+
+                            pkt.pts(cumulativeTicks);
+                            pkt.dts(cumulativeTicks);
+                            pkt.duration(frameStepTicks);
+                            pkt.pos(-1);
+                            pkt.stream_index(outStream.index());
+                            int writeRc = av_interleaved_write_frame(outCtx, pkt);
                             av_packet_unref(pkt);
-                            continue;
-                        }
-                        // If idle and an occupancy transit was just triggered, cut cleanly at a GOP boundary
-                        // so the truck enters the lane immediately (<333ms latency)!
-                        if (interruptibleIdle
-                                && framesSentInClip > 0
-                                && (pkt.flags() & AV_PKT_FLAG_KEY) != 0
-                                && clips.pendingMode.get() != MODE_NONE) {
-                            av_packet_unref(pkt);
-                            break;
-                        }
+                            if (writeRc < 0) {
+                                return;
+                            }
 
-                        pkt.pts(cumulativeTicks);
-                        pkt.dts(cumulativeTicks);
-                        pkt.duration(frameStepTicks);
-                        pkt.pos(-1);
-                        pkt.stream_index(outStream.index());
-                        int writeRc = av_interleaved_write_frame(outCtx, pkt);
-                        av_packet_unref(pkt);
-                        if (writeRc < 0) {
-                            return;
+                            cumulativeTicks += frameStepTicks;
+                            framesSentInClip++;
+                            nextDeadlineNanos += framePeriodNanos;
+                            long sleepNanos = nextDeadlineNanos - System.nanoTime();
+                            if (sleepNanos > 1_000_000L) {
+                                TimeUnit.NANOSECONDS.sleep(sleepNanos);
+                            } else if (sleepNanos < -500_000_000L) {
+                                nextDeadlineNanos = System.nanoTime();
+                            }
                         }
-
-                        cumulativeTicks += frameStepTicks;
-                        framesSentInClip++;
-                        nextDeadlineNanos += framePeriodNanos;
-                        long sleepNanos = nextDeadlineNanos - System.nanoTime();
-                        if (sleepNanos > 1_000_000L) {
-                            TimeUnit.NANOSECONDS.sleep(sleepNanos);
-                        } else if (sleepNanos < -500_000_000L) {
-                            nextDeadlineNanos = System.nanoTime();
+                    } finally {
+                        if (ownsLoopIn && loopIn != null && !loopIn.isNull()) {
+                            avformat_close_input(loopIn);
                         }
                     }
-                } finally {
-                    if (!loopIn.isNull()) {
-                        avformat_close_input(loopIn);
+
+                    if (!interruptibleIdle) {
+                        clips.lastTransitCompletedMs.set(System.currentTimeMillis());
                     }
                 }
-
-                if (!interruptibleIdle) {
-                    clips.lastTransitCompletedMs.set(System.currentTimeMillis());
+            } finally {
+                if (idleIn != null && !idleIn.isNull()) {
+                    avformat_close_input(idleIn);
                 }
             }
             av_write_trailer(outCtx);

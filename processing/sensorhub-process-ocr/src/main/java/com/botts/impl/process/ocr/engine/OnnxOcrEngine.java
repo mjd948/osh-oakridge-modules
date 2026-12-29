@@ -88,6 +88,8 @@ public class OnnxOcrEngine implements OcrEngine {
     private OrtSession recSession;
     private OrtSession stencilDetSession;
     private OrtSession parseqSession;
+    private Path parseqModelPath;
+    private Path parseqVocabPath;
     private String detInputName;
     private String recInputName;
     private String stencilDetInputName;
@@ -276,17 +278,16 @@ public class OnnxOcrEngine implements OcrEngine {
                 if (tierZeroDir != null) {
                     Path stencilPath = tierZeroDir.resolve(STENCIL_DET_MODEL);
                     Path parseqPath = tierZeroDir.resolve(PARSEQ_REC_MODEL);
-                    Path parseqVocabPath = tierZeroDir.resolve(PARSEQ_VOCAB_FILE);
+                    Path parseqVocabPathCandidate = tierZeroDir.resolve(PARSEQ_VOCAB_FILE);
                     try (OrtSession.SessionOptions options = createBoundedSessionOptions()) {
                         stencilDetSession = env.createSession(stencilPath.toString(), options);
                     }
-                    try (OrtSession.SessionOptions options = createBoundedSessionOptions()) {
-                        parseqSession = env.createSession(parseqPath.toString(), options);
-                    }
                     stencilDetInputName = stencilDetSession.getInputNames().iterator().next();
-                    parseqInputName = parseqSession.getInputNames().iterator().next();
-                    parseqDecoder = new ParseqDecoder(Files.readString(parseqVocabPath, StandardCharsets.UTF_8).strip());
-                    logger.info("Loaded general camera-agnostic OrientedStencil + PARSeq ONNX models from {}", tierZeroDir);
+                    // Defer loading 33 MiB PARSeq ONNX session until the first CTC fallback miss
+                    // so standard upright stencils avoid ~60-110 MiB native ORT memory allocation.
+                    this.parseqModelPath = parseqPath;
+                    this.parseqVocabPath = parseqVocabPathCandidate;
+                    logger.info("Loaded general camera-agnostic OrientedStencil ONNX model from {} (PARSeq lazy-init ready)", tierZeroDir);
                 }
 
                 closed = false;
@@ -327,7 +328,44 @@ public class OnnxOcrEngine implements OcrEngine {
     @Override
     public boolean supportsFastRoiPass() {
         synchronized (inferenceLock) {
-            return !closed && stencilDetSession != null && parseqSession != null && parseqDecoder != null;
+            return !closed && stencilDetSession != null
+                    && (parseqSession != null || (parseqModelPath != null && parseqVocabPath != null));
+        }
+    }
+
+    boolean isParseqSessionLoaded() {
+        synchronized (inferenceLock) {
+            return parseqSession != null && parseqDecoder != null;
+        }
+    }
+
+    private boolean ensureParseqLoadedLocked() {
+        if (parseqSession != null && parseqDecoder != null) {
+            return true;
+        }
+        if (closed || env == null || parseqModelPath == null || parseqVocabPath == null) {
+            return false;
+        }
+        try {
+            try (OrtSession.SessionOptions options = createBoundedSessionOptions()) {
+                parseqSession = env.createSession(parseqModelPath.toString(), options);
+            }
+            parseqInputName = parseqSession.getInputNames().iterator().next();
+            parseqDecoder = new ParseqDecoder(Files.readString(parseqVocabPath, StandardCharsets.UTF_8).strip());
+            logger.info("Lazily initialized PARSeq ONNX fallback session from {}", parseqModelPath.getParent());
+            return true;
+        } catch (OrtException | IOException e) {
+            logger.warn("Lazy PARSeq ONNX fallback initialization failed: {}", e.getMessage());
+            if (parseqSession != null) {
+                try {
+                    parseqSession.close();
+                } catch (Exception ignored) {
+                }
+                parseqSession = null;
+            }
+            parseqInputName = null;
+            parseqDecoder = null;
+            return false;
         }
     }
 
@@ -341,7 +379,8 @@ public class OnnxOcrEngine implements OcrEngine {
             throw new OcrEngineException("Invalid frame dimensions for OCR: " + w + "x" + h);
 
         synchronized (inferenceLock) {
-            if (closed || stencilDetSession == null || parseqSession == null)
+            if (closed || stencilDetSession == null
+                    || (parseqSession == null && (parseqModelPath == null || parseqVocabPath == null)))
                 return recognize(image, DET_MAX_SIDE);
 
             List<OrientedStencilPostProcessor.OrientedBox> peaks = detectOrientedStencils(image);
@@ -800,6 +839,9 @@ public class OnnxOcrEngine implements OcrEngine {
     }
 
     private CtcGreedyDecoder.Decoded recognizeParseqCrop(BufferedImage crop) {
+        if (!ensureParseqLoadedLocked()) {
+            return new CtcGreedyDecoder.Decoded("", 0f);
+        }
         float[] tensor = ParseqDecoder.toInputTensor(crop);
         long[] shape = {1, 3, ParseqDecoder.INPUT_HEIGHT, ParseqDecoder.INPUT_WIDTH};
         try (OnnxTensor input = OnnxTensor.createTensor(env, FloatBuffer.wrap(tensor), shape);
@@ -832,7 +874,7 @@ public class OnnxOcrEngine implements OcrEngine {
                     }
                 }
             }
-            if (peakScore >= 0.28 && parseqSession != null && parseqDecoder != null) {
+            if (peakScore >= 0.28 && ensureParseqLoadedLocked()) {
                 CtcGreedyDecoder.Decoded p180 = recognizeParseqCrop(tight180);
                 if (p180.text() != null && p180.confidence() >= 0.90f) {
                     var pm = com.botts.impl.process.ocr.domain.Iso6346.extractBest(p180.text());
@@ -1011,6 +1053,10 @@ public class OnnxOcrEngine implements OcrEngine {
                 logger.warn("Error closing ONNX PARSeq session", e);
             } finally {
                 parseqSession = null;
+                parseqInputName = null;
+                parseqDecoder = null;
+                parseqModelPath = null;
+                parseqVocabPath = null;
             }
         }
     }

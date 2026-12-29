@@ -69,6 +69,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Authenticated diagnostics servlet mounted at {@code /sensorhub/oscar/diagnostics/*}.
@@ -213,6 +214,10 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
                 : (healthManager != null ? healthManager.getOperatorAssessmentManager() : null);
         this.adjudicationEventRevisionLog = adjudicationEventRevisionLog;
         this.logger = logger;
+    }
+
+    public void setSandboxUpsOverrideSupplier(Supplier<UpsStatusInspector.UpsStatus> supplier) {
+        this.upsInspector.setSandboxOverrideSupplier(supplier);
     }
 
     @Override

@@ -223,6 +223,10 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
             java.nio.file.Path stateDir = java.nio.file.Path.of(System.getProperty("oscar.state.dir", "."))
                     .toAbsolutePath().normalize();
             subsystemHealthManager = new SubsystemHealthManager(getParentHub(), config, stateDir, getLogger());
+            if (trainingSandboxManager != null
+                    && com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment.isSandboxMode()) {
+                subsystemHealthManager.setSandboxUpsOverrideSupplier(trainingSandboxManager::getSimulatedUpsStatus);
+            }
             subsystemHealthManager.setStorageMaintenanceHealthInspector(
                     new com.botts.impl.service.oscar.diagnostics.StorageMaintenanceHealthInspector(
                             getParentHub(),
@@ -1122,6 +1126,10 @@ public class OSCARServiceModule extends AbstractModule<OSCARServiceConfig>
                 server.addServletSecurity(HostAdminServlet.ENDPOINT_WILDCARD, true);
                 systemDiagnosticsServlet = new SystemDiagnosticsServlet(
                         getParentHub(), subsystemHealthManager, adjudicationEventRevisionLog, getLogger());
+                if (trainingSandboxManager != null
+                        && com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment.isSandboxMode()) {
+                    systemDiagnosticsServlet.setSandboxUpsOverrideSupplier(trainingSandboxManager::getSimulatedUpsStatus);
+                }
                 server.deployServlet(systemDiagnosticsServlet, SystemDiagnosticsServlet.ENDPOINT_WILDCARD);
                 server.addServletSecurity(SystemDiagnosticsServlet.ENDPOINT_WILDCARD, true);
                 oscarAdminServlet = new OscarAdminServlet(getParentHub(), getLogger());

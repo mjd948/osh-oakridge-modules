@@ -203,11 +203,25 @@ public final class TrainingSandboxServlet extends HttpServlet {
                             : TrainingSandboxManager.TRACK_OPERATOR;
                     sendJson(resp, HttpServletResponse.SC_OK, enrichVerificationPayload(manager.stageTrack(track)));
                 }
+                case "/mystery-grade" -> {
+                    JsonObject body = parseJsonBody(req);
+                    String drillId = optStringPrimitive(body, "drillId");
+                    Integer chosenCode = body.has("adjudicationCode") && body.get("adjudicationCode").isJsonPrimitive()
+                            ? body.get("adjudicationCode").getAsInt()
+                            : null;
+                    String secondaryStatus = optStringPrimitive(body, "secondaryInspectionStatus");
+                    sendJson(resp, HttpServletResponse.SC_OK,
+                            manager.gradeMysteryTriage(drillId, chosenCode, secondaryStatus));
+                }
                 case "/certificate" -> {
                     JsonObject body = parseJsonBody(req);
                     String traineeName = body.has("traineeName") && body.get("traineeName").isJsonPrimitive()
                             ? body.get("traineeName").getAsString()
                             : "";
+                    String requestedFormat = optStr(body, "format");
+                    if (requestedFormat.isEmpty() && req.getParameter("format") != null) {
+                        requestedFormat = req.getParameter("format").trim();
+                    }
                     List<TrainingSandboxManager.CompletedLabRecord> records = new ArrayList<>();
                     JsonArray labsArr = null;
                     if (body.has("completedLabs") && body.get("completedLabs").isJsonArray()) {
@@ -219,16 +233,30 @@ public final class TrainingSandboxServlet extends HttpServlet {
                         for (JsonElement el : labsArr) {
                             if (el != null && el.isJsonObject()) {
                                 JsonObject o = el.getAsJsonObject();
+                                String rawLabId = optStr(o, "labId");
+                                String rawCanonicalId = optStr(o, "canonicalId");
+                                String rawTitle = optStr(o, "title");
+                                String rawCanonicalTitle = optStr(o, "canonicalTitle");
+                                String effectiveTitle = (!rawTitle.isEmpty() && TrainingSandboxManager.isPdfBoxNotoSansSafe(rawTitle))
+                                        ? rawTitle
+                                        : (!rawCanonicalTitle.isEmpty() ? rawCanonicalTitle : rawTitle);
                                 records.add(new TrainingSandboxManager.CompletedLabRecord(
                                         optStr(o, "trackId"),
-                                        optStr(o, "labId"),
-                                        optStr(o, "title"),
+                                        !rawLabId.isEmpty() ? rawLabId : rawCanonicalId,
+                                        effectiveTitle,
                                         optStr(o, "status")));
                             }
                         }
                     }
                     String authenticatedUser = OscarServletSecurity.resolveUsername(req);
-                    byte[] pdfBytes = manager.renderCompletionCertificatePdf(traineeName, authenticatedUser, records);
+                    TrainingSandboxManager.CertificateReceipt receipt =
+                            manager.buildCompletionCertificateReceipt(traineeName, authenticatedUser, records);
+                    resp.setHeader("X-OSCAR-Certificate-SHA256", receipt.sha256Digest());
+                    if ("json".equalsIgnoreCase(requestedFormat)) {
+                        sendJson(resp, HttpServletResponse.SC_OK, receipt.receiptJson());
+                        return;
+                    }
+                    byte[] pdfBytes = receipt.pdfBytes();
                     resp.setStatus(HttpServletResponse.SC_OK);
                     resp.setContentType("application/pdf");
                     resp.setContentLength(pdfBytes.length);

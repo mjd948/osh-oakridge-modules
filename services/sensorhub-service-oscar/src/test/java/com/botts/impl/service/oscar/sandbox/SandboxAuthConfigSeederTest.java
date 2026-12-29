@@ -298,6 +298,48 @@ public class SandboxAuthConfigSeederTest {
     }
 
     @Test
+    public void configureAcademySupportsExplicitOperatorAndViewerTraineeRoles() throws Exception {
+        Path dir = Files.createTempDirectory("sandbox-academy-roles-test");
+        try {
+            Path secretFile = dir.resolve("secret.txt");
+            Files.writeString(secretFile, "explicit-role-secret-0123456789abcdef", StandardCharsets.UTF_8);
+
+            Path cfgFile = dir.resolve("config.json");
+            Files.writeString(cfgFile, """
+                    [
+                      {
+                        "objClass": "org.sensorhub.impl.security.session.BasicSessionConfig",
+                        "cookieName": "OSCAR_SESSION"
+                      },
+                      {
+                        "objClass": "org.sensorhub.impl.security.BasicSecurityRealmConfig",
+                        "users": [{"id": "admin", "password": "hash", "roles": ["admin"]}],
+                        "roles": [{"id": "admin"}, {"id": "operator"}, {"id": "viewer"}]
+                      }
+                    ]
+                    """, StandardCharsets.UTF_8);
+
+            SandboxAuthConfigSeeder.configureAcademySession(cfgFile, secretFile, "operator");
+            JsonObject opSession = JsonParser.parseString(Files.readString(cfgFile, StandardCharsets.UTF_8))
+                    .getAsJsonArray().get(0).getAsJsonObject();
+            assertTrue(opSession.get("trustedTunnelSsoEnabled").getAsBoolean());
+            assertEquals("oscar-academy-admin", opSession.get("oidcAdminGroup").getAsString());
+            assertEquals("", opSession.get("oidcOperatorGroup").getAsString());
+            assertEquals("operator", opSession.get("oidcDefaultRole").getAsString());
+
+            SandboxAuthConfigSeeder.configureAcademySession(cfgFile, secretFile, "viewer");
+            JsonObject viewerSession = JsonParser.parseString(Files.readString(cfgFile, StandardCharsets.UTF_8))
+                    .getAsJsonArray().get(0).getAsJsonObject();
+            assertTrue(viewerSession.get("trustedTunnelSsoEnabled").getAsBoolean());
+            assertEquals("oscar-academy-admin", viewerSession.get("oidcAdminGroup").getAsString());
+            assertEquals("", viewerSession.get("oidcOperatorGroup").getAsString());
+            assertEquals("viewer", viewerSession.get("oidcDefaultRole").getAsString());
+        } finally {
+            deleteRecursively(dir);
+        }
+    }
+
+    @Test
     public void configureAcademyFailsClosedOnMissingBlankShortSecretOrInvalidArguments() throws Exception {
         Path dir = Files.createTempDirectory("sandbox-academy-failclosed-test");
         try {

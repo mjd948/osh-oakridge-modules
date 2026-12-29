@@ -43,6 +43,8 @@ public final class SandboxAuthConfigSeeder {
     public static final String ACADEMY_GROUPS_HEADER = "X-Oscar-Academy-Groups";
     public static final String ACADEMY_ADMIN_GROUP = "oscar-academy-admin";
     public static final String ACADEMY_ROLE_MODE_ADMIN = "admin";
+    public static final String ACADEMY_ROLE_MODE_OPERATOR = "operator";
+    public static final String ACADEMY_ROLE_MODE_VIEWER = "viewer";
     public static final String ACADEMY_ROLE_MODE_MIRROR_GROUPS = "mirror-groups";
     public static final int MIN_SHARED_SECRET_LENGTH = 16;
 
@@ -252,10 +254,12 @@ public final class SandboxAuthConfigSeeder {
                 mod.addProperty("trustedTunnelGroupsHeader", ACADEMY_GROUPS_HEADER);
                 mod.addProperty("trustedTunnelSharedSecret", secret);
                 mod.addProperty("trustedTunnelAutoProvisionViewer", true);
-                if (ACADEMY_ROLE_MODE_ADMIN.equals(roleMode)) {
+                if (ACADEMY_ROLE_MODE_ADMIN.equals(roleMode)
+                        || ACADEMY_ROLE_MODE_OPERATOR.equals(roleMode)
+                        || ACADEMY_ROLE_MODE_VIEWER.equals(roleMode)) {
                     mod.addProperty("oidcAdminGroup", ACADEMY_ADMIN_GROUP);
                     mod.addProperty("oidcOperatorGroup", "");
-                    mod.addProperty("oidcDefaultRole", "admin");
+                    mod.addProperty("oidcDefaultRole", roleMode);
                 } else {
                     String currentAdminGroup = optString(mod, "oidcAdminGroup").trim();
                     if (currentAdminGroup.isEmpty() || ACADEMY_ADMIN_GROUP.equals(currentAdminGroup)) {
@@ -303,12 +307,18 @@ public final class SandboxAuthConfigSeeder {
             return ACADEMY_ROLE_MODE_ADMIN;
         }
         String norm = rawRoleMode.trim().toLowerCase(Locale.ROOT);
-        if (ACADEMY_ROLE_MODE_ADMIN.equals(norm) || ACADEMY_ROLE_MODE_MIRROR_GROUPS.equals(norm)) {
+        if (ACADEMY_ROLE_MODE_ADMIN.equals(norm)
+                || ACADEMY_ROLE_MODE_OPERATOR.equals(norm)
+                || ACADEMY_ROLE_MODE_VIEWER.equals(norm)
+                || ACADEMY_ROLE_MODE_MIRROR_GROUPS.equals(norm)) {
             return norm;
         }
         throw new IllegalArgumentException(
                 "Unsupported Academy role mode: '" + rawRoleMode
-                        + "' (expected '" + ACADEMY_ROLE_MODE_ADMIN + "' or '" + ACADEMY_ROLE_MODE_MIRROR_GROUPS + "')");
+                        + "' (expected '" + ACADEMY_ROLE_MODE_ADMIN + "', '"
+                        + ACADEMY_ROLE_MODE_OPERATOR + "', '"
+                        + ACADEMY_ROLE_MODE_VIEWER + "', or '"
+                        + ACADEMY_ROLE_MODE_MIRROR_GROUPS + "')");
     }
 
     private static void renameBootstrapAdminUser(JsonObject realm) {
@@ -425,7 +435,7 @@ public final class SandboxAuthConfigSeeder {
     private static void printUsageAndExit() {
         System.err.println("Usage:");
         System.err.println("  SandboxAuthConfigSeeder <extract|apply> <inputJson> <outputJson>");
-        System.err.println("  SandboxAuthConfigSeeder configure-academy <configJsonPath> <secretFilePath> [admin|mirror-groups]");
+        System.err.println("  SandboxAuthConfigSeeder configure-academy <configJsonPath> <secretFilePath> [admin|operator|viewer|mirror-groups]");
         System.exit(2);
     }
 }

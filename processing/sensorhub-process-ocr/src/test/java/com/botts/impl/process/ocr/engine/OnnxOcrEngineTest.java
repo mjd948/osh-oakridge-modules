@@ -176,4 +176,23 @@ public class OnnxOcrEngineTest {
             inverted.flush();
         }
     }
+
+    @Test
+    void defersParseqSessionAllocationUntilFallbackIsNeeded() {
+        Path modelDir = locateBundledModelDir();
+        BufferedImage cleanFrame = renderContainerFrame(1280, 720, "CSQU 305438 3");
+        try (OnnxOcrEngine engine = new OnnxOcrEngine(modelDir)) {
+            if (!engine.supportsFastRoiPass()) {
+                return;
+            }
+            assertFalse(engine.isParseqSessionLoaded(),
+                    "PARSeq 33 MiB ONNX session must stay unloaded during init() until a CTC fallback miss occurs");
+            List<OcrRead> reads = engine.recognize(cleanFrame);
+            assertFalse(reads.isEmpty());
+            assertFalse(engine.isParseqSessionLoaded(),
+                    "Standard DBNet/CTC recognition must not allocate PARSeq session");
+        } finally {
+            cleanFrame.flush();
+        }
+    }
 }

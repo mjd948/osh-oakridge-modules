@@ -870,7 +870,7 @@ public class TrainingSandboxIntegrationTest {
             if ((envVer == null || envVer.isBlank() || "local".equalsIgnoreCase(envVer.trim()))
                     && !Files.isRegularFile(java.nio.file.Paths.get("/opt/oscar/changelog.md"))
                     && !Files.isRegularFile(java.nio.file.Paths.get("changelog.md"))) {
-                assertEquals("4.3.9", resolvedDefaultVersion);
+                assertEquals("4.6.4", resolvedDefaultVersion);
             }
 
             System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "v4.4.2");
@@ -986,6 +986,150 @@ public class TrainingSandboxIntegrationTest {
                 assertFalse("quiesceAndResetSilently must NOT emit a trailing GX completion record during teardown: " + postQuiesceLines,
                         postQuiesceLines.stream().anyMatch(l -> l.startsWith("GX,")));
             }
+        }
+    }
+
+    @Test
+    public void specialtyTrackUpsDrillMysteryTriageAndNonLatinCertificateProvenanceWorkEndToEnd() throws Exception {
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        System.setProperty("oscar.sandbox.skipAutoStage", "true");
+        System.setProperty("oscar.sandbox.skipRtsp", "true");
+        System.setProperty("oscar.sandbox.rapiscanPort1", "0");
+        System.setProperty("oscar.sandbox.rapiscanPort2", "0");
+        System.setProperty("oscar.sandbox.webRelayPort1", "0");
+        System.setProperty("oscar.sandbox.webRelayPort2", "0");
+        System.setProperty("oscar.sandbox.rs350Port", "0");
+
+        ISensorHub mockHub = buildMockHub(Map.of(
+                "operator1", List.of("operator"),
+                "admin", List.of("admin")));
+        var testLog = LoggerFactory.getLogger(TrainingSandboxIntegrationTest.class);
+        tempRoot = Files.createTempDirectory("sandbox-v464-test");
+        System.setProperty(TrainingSandboxManager.PROP_WORK_DIR, tempRoot.toString());
+        try (TrainingSandboxManager manager = new TrainingSandboxManager(mockHub, null, null, testLog)) {
+            manager.start();
+            TrainingSandboxServlet servlet = new TrainingSandboxServlet(mockHub, manager, testLog);
+
+            // 1. Specialty track is accepted cleanly in both /stage-track and /presence (zero HTTP 400)
+            MockResp stageSpec = invoke(
+                    servlet, "POST", "/stage-track", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"track\":\"specialty\"}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, stageSpec.status);
+            assertEquals("specialty", JsonParser.parseString(stageSpec.bodyString()).getAsJsonObject().get("activeTrack").getAsString());
+
+            MockResp presSpec = invoke(
+                    servlet, "POST", "/presence", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"tabId\":\"tab-specialty-01\",\"activeTrack\":\"specialty\"}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, presSpec.status);
+            assertEquals("specialty", JsonParser.parseString(presSpec.bodyString()).getAsJsonObject()
+                    .getAsJsonArray("participants").get(0).getAsJsonObject().get("activeTrack").getAsString());
+
+            // 2. UPS power-loss drill wires cleanly through UpsStatusInspector with zero host mutations
+            com.botts.impl.service.oscar.diagnostics.UpsStatusInspector upsInspector =
+                    new com.botts.impl.service.oscar.diagnostics.UpsStatusInspector(null, java.time.Clock.systemUTC());
+            upsInspector.setSandboxOverrideSupplier(manager::getSimulatedUpsStatus);
+            assertEquals("UNCONFIGURED", upsInspector.inspect().status());
+
+            MockResp onBatt = invoke(servlet, "POST", "/inject", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"scenario\":\"ups_on_battery\"}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, onBatt.status);
+            assertEquals("ON_BATTERY", upsInspector.inspect().status());
+            assertTrue(upsInspector.inspect().onBattery());
+
+            MockResp lowBatt = invoke(servlet, "POST", "/inject", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"scenario\":\"ups_low_battery\"}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, lowBatt.status);
+            assertEquals("LOW_BATTERY", upsInspector.inspect().status());
+            assertTrue(upsInspector.inspect().lowBattery());
+            assertTrue(upsInspector.inspect().shutdownInProgress());
+
+            MockResp restore = invoke(servlet, "POST", "/inject", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"scenario\":\"ups_restore\"}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, restore.status);
+            assertEquals("ONLINE", upsInspector.inspect().status());
+            assertFalse(upsInspector.inspect().onBattery());
+
+            // 3. Blind Mystery Alarm Triage Drill hides scenario on inject and grades/reveals on /mystery-grade
+            MockResp mysInject = invoke(servlet, "POST", "/inject", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"scenario\":\"mystery_triage\",\"laneSlot\":1}".getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, mysInject.status);
+            JsonObject mysJson = JsonParser.parseString(mysInject.bodyString()).getAsJsonObject();
+            assertTrue(mysJson.get("hidden").getAsBoolean());
+            String drillId = mysJson.get("drillId").getAsString();
+            assertFalse(mysJson.has("revealedScenario"));
+
+            MockResp mysGrade = invoke(servlet, "POST", "/mystery-grade", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    ("{\"drillId\":\"" + drillId + "\",\"adjudicationCode\":1,\"secondaryInspectionStatus\":\"COMPLETED\"}")
+                            .getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, mysGrade.status);
+            JsonObject gradeJson = JsonParser.parseString(mysGrade.bodyString()).getAsJsonObject();
+            assertTrue(gradeJson.get("ok").getAsBoolean());
+            assertTrue(gradeJson.has("revealedScenario"));
+            assertEquals(1L, gradeJson.get("completedCount").getAsLong());
+
+            // 4. Non-Latin (zh/hi/ar/bn/ur) completion PDF substitutes canonical English titles (zero '????')
+            //    and emits a 64-hex SHA-256 provenance digest in header + PDF body + JSON receipt
+            String nonLatinCertBody = """
+                    {
+                      "traineeName": "张伟 / أحمد",
+                      "completedLabs": [
+                        {"trackId": "operator", "labId": "op-1", "title": "实时车道监控与健康状态", "status": "verified"},
+                        {"trackId": "operator", "labId": "op-2", "title": "قائمة الإنذارات ذات الأولوية", "status": "verified"},
+                        {"trackId": "supervisor", "labId": "sup-health", "title": "भविष्यसूचक उपप्रणाली स्वास्थ्य", "status": "verified"},
+                        {"trackId": "specialty", "labId": "spec-ups-offline", "title": "ইউপিএস পাওয়ার লস ড্রিল", "status": "verified"}
+                      ]
+                    }
+                    """;
+            MockResp pdfResp = invoke(servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    nonLatinCertBody.getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, pdfResp.status);
+            String digestHeader = pdfResp.headers.get("X-OSCAR-Certificate-SHA256");
+            assertNotNull("Expected X-OSCAR-Certificate-SHA256 header", digestHeader);
+            assertEquals(64, digestHeader.length());
+            try (PDDocument doc = Loader.loadPDF(pdfResp.body.toByteArray())) {
+                String text = new PDFTextStripper().getText(doc);
+                assertFalse("PDF must never contain '???' missing-glyph corruption:\n" + text, text.contains("???"));
+                assertTrue("Expected canonical English fallback for op-1:\n" + text,
+                        text.contains("Live Lane Monitoring"));
+                assertTrue("Expected canonical English fallback for spec-ups-offline:\n" + text,
+                        text.contains("UPS Power-Loss Alerts"));
+                assertTrue("Expected SHA-256 provenance digest in PDF:\n" + text,
+                        text.contains(digestHeader.substring(0, 16)));
+            }
+
+            MockResp jsonReceiptResp = invoke(servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    "{\"traineeName\":\"Port Trainee\",\"format\":\"json\",\"completedLabs\":[{\"trackId\":\"specialty\",\"labId\":\"spec-ups-offline\",\"title\":\"UPS Drill\",\"status\":\"verified\"}]}"
+                            .getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, jsonReceiptResp.status);
+            JsonObject receiptJson = JsonParser.parseString(jsonReceiptResp.bodyString()).getAsJsonObject();
+            assertEquals("org.oscar.training-completion-receipt", receiptJson.get("schema").getAsString());
+            assertEquals(64, receiptJson.get("sha256").getAsString().length());
+            assertEquals(1L, receiptJson.get("serverCrossCheckedLabs").getAsLong());
+
+            // 5. Supervisor demo health seeder produces >= 3 real DTCs (DIAG-GAMMA-ALIGNMENT, DIAG-GAMMA-HIGH-REPEAT, DIAG-CAM-OPTICS-OCR)
+            Path healthStateDir = tempRoot.resolve("sandbox-health-demo");
+            Files.createDirectories(healthStateDir);
+            com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager healthMgr =
+                    new com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager(
+                            mockHub, new com.botts.impl.service.oscar.OSCARServiceConfig(), healthStateDir, testLog);
+            int seededCount = healthMgr.seedSandboxSupervisorDemoHealth(null, null);
+            assertTrue("Expected >= 3 seeded sandbox health indicators, got " + seededCount, seededCount >= 3);
+            int[] counts = healthMgr.getSandboxIndicatorCounts();
+            assertTrue("Expected >= 3 active indicators, got " + counts[0], counts[0] >= 3);
+            var payload = healthMgr.getSubsystemsPayload(null, null, false, 30);
+            String jsonDump = new com.google.gson.Gson().toJson(payload);
+            assertTrue("Expected DIAG-GAMMA-ALIGNMENT in seeded health", jsonDump.contains("DIAG-GAMMA-ALIGNMENT"));
+            assertTrue("Expected DIAG-GAMMA-HIGH-REPEAT in seeded health", jsonDump.contains("DIAG-GAMMA-HIGH-REPEAT"));
+            assertTrue("Expected DIAG-CAM-OPTICS-OCR in seeded health", jsonDump.contains("DIAG-CAM-OPTICS-OCR"));
         }
     }
 

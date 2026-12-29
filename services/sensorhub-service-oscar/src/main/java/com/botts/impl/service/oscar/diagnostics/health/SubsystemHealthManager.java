@@ -59,6 +59,7 @@ import com.botts.impl.service.oscar.diagnostics.health.rule.AssessmentContext;
 import com.botts.impl.service.oscar.diagnostics.health.rule.BuiltinSubsystemAssessmentRules;
 import com.botts.impl.service.oscar.diagnostics.health.rule.SubsystemAssessmentRegistry;
 import com.botts.impl.service.oscar.diagnostics.health.rules.BuiltInRuleHelpers;
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.mobile.MobileDetectorSystem;
 import com.google.gson.Gson;
@@ -110,6 +111,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * Central lifecycle coordinator for OSCAR v4.1.0 Predictive Subsystem Health ("Long-Term Status of Health").
@@ -2407,6 +2409,154 @@ public final class SubsystemHealthManager {
                 liveHostHour.bucketHourUtc = SubsystemHealthModels.hourIso(hourSec);
             }
             liveHostHour.tunnelDisconnectCount++;
+        }
+    }
+
+    public void setSandboxUpsOverrideSupplier(Supplier<UpsStatus> supplier) {
+        if (TrainingSandboxEnvironment.isSandboxMode()) {
+            this.upsInspector.setSandboxOverrideSupplier(supplier);
+        }
+    }
+
+    /**
+     * Returns {@code [activeCount, acknowledgedCount]} across persisted diagnostic indicators
+     * so Training Sandbox Lab 2.4 ({@code sup-health}) can verify hands-on maintenance triage.
+     */
+    public int[] getSandboxIndicatorCounts() {
+        Map<String, DiagnosticIndicator> byKey = store.snapshotIndicatorsByKey();
+        if (byKey == null || byKey.isEmpty()) {
+            return new int[]{0, 0};
+        }
+        int active = 0;
+        int acknowledged = 0;
+        for (DiagnosticIndicator ind : byKey.values()) {
+            if (ind == null || ind.state == null) {
+                continue;
+            }
+            if (IndicatorState.ACTIVE.name().equals(ind.state)) {
+                active++;
+            } else if (IndicatorState.SNOOZED.name().equals(ind.state)
+                    || IndicatorState.DEFERRED_MAINTENANCE.name().equals(ind.state)
+                    || IndicatorState.DISMISSED_AT_BASELINE.name().equals(ind.state)
+                    || IndicatorState.RESOLVED.name().equals(ind.state)) {
+                acknowledged++;
+            }
+        }
+        return new int[]{active, acknowledged};
+    }
+
+    /**
+     * Strictly sandbox-only ({@code OSCAR_SANDBOX_MODE=true}) deterministic 24-hour rollup seeder
+     * for Supervisor Lab 2.4 ({@code sup-health}). Populates realistic hourly rollups on
+     * {@code DemoLane01} and {@code DemoLane02} so the real Layer 1 rules trigger
+     * {@code DIAG-GAMMA-ALIGNMENT}, {@code DIAG-GAMMA-HIGH-REPEAT}, and {@code DIAG-CAM-OPTICS-OCR}
+     * with genuine sparklines, Bulk Maintenance Triage, and Ed25519 Maintenance Handoff support.
+     * Completely inert on operational nodes.
+     */
+    public int seedSandboxSupervisorDemoHealth(LaneSystem lane1, LaneSystem lane2) {
+        if (!TrainingSandboxEnvironment.isSandboxMode()) {
+            return 0;
+        }
+        Instant now = clock.instant();
+        long currentHourSec = SubsystemHealthModels.truncateToUtcHourSec(now);
+
+        String lane1Uid = (lane1 != null && lane1.getUniqueIdentifier() != null && !lane1.getUniqueIdentifier().isBlank())
+                ? lane1.getUniqueIdentifier()
+                : "urn:osh:system:lane:demo-lane-01";
+        String lane1Label = (lane1 != null && lane1.getName() != null && !lane1.getName().isBlank())
+                ? lane1.getName()
+                : "DemoLane01";
+        String lane2Uid = (lane2 != null && lane2.getUniqueIdentifier() != null && !lane2.getUniqueIdentifier().isBlank())
+                ? lane2.getUniqueIdentifier()
+                : "urn:osh:system:lane:demo-lane-02";
+        String lane2Label = (lane2 != null && lane2.getName() != null && !lane2.getName().isBlank())
+                ? lane2.getName()
+                : "DemoLane02";
+
+        for (int h = 24; h >= 1; h--) {
+            long hrSec = currentHourSec - (h * 3600L);
+            String hrIso = SubsystemHealthModels.hourIso(hrSec);
+
+            // DemoLane01 (north-gate): Ch4 low alignment (-44% across 18 recent hours) + 6 quick-recovery Gamma High faults
+            LaneHourRollup r1 = new LaneHourRollup();
+            r1.bucketHourEpochSec = hrSec;
+            r1.bucketHourUtc = hrIso;
+            r1.laneUid = lane1Uid;
+            r1.laneLabel = lane1Label;
+            r1.equipmentFamily = "RAPISCAN_RPM";
+            r1.driverModel = "Rapiscan TSA (Sandbox)";
+            r1.operationalView = "north-gate";
+            r1.gammaSampleCount = 3600L;
+            double ch4 = (h <= 18) ? 82.0 : 144.0;
+            r1.gammaChannelMeans = new double[]{145.0, 148.0, 146.0, ch4};
+            r1.gammaChannelMin = new double[]{132.0, 134.0, 133.0, ch4 - 10.0};
+            r1.gammaChannelMax = new double[]{160.0, 164.0, 162.0, ch4 + 12.0};
+            r1.gammaChannelFano = new double[]{1.04, 1.06, 1.05, 1.08};
+            r1.gammaBgMean = 145.0 + 148.0 + 146.0 + ch4;
+            r1.gammaBgP50 = r1.gammaBgMean;
+            r1.gammaBgP95 = r1.gammaBgMean + 24.0;
+            r1.gammaBgMin = r1.gammaBgMean - 20.0;
+            r1.gammaBgMax = r1.gammaBgMean + 38.0;
+            r1.gammaFanoRatio = 1.06;
+            r1.neutronSampleCount = 3600L;
+            r1.neutronBgMean = 14.2;
+            r1.neutronBgP50 = 14.0;
+            r1.neutronBgP95 = 18.0;
+            r1.neutronBgMax = 21.0;
+            r1.neutronFanoRatio = 1.02;
+            r1.occupancyCount = 12;
+            r1.speedSampleCount = 12;
+            r1.speedModeKph = 5.4;
+            if (h <= 6) {
+                r1.gammaHighCount = 1;
+                r1.gammaHighQuickRecoveryCount = 1;
+                r1.faultTicks = List.of(new FaultTick(hrIso, "GAMMA_HIGH", "ADVISORY"));
+            }
+            ingestLaneHourRollup(r1);
+
+            // DemoLane02 (south-gate): balanced gamma channels + RTSP camera disconnect churn (10 drops / 900s offline in 24h)
+            LaneHourRollup r2 = new LaneHourRollup();
+            r2.bucketHourEpochSec = hrSec;
+            r2.bucketHourUtc = hrIso;
+            r2.laneUid = lane2Uid;
+            r2.laneLabel = lane2Label;
+            r2.equipmentFamily = "RAPISCAN_RPM";
+            r2.driverModel = "Rapiscan TSA (Sandbox)";
+            r2.operationalView = "south-gate";
+            r2.gammaSampleCount = 3600L;
+            r2.gammaChannelMeans = new double[]{144.0, 146.0, 145.0, 143.0};
+            r2.gammaChannelMin = new double[]{131.0, 132.0, 132.0, 130.0};
+            r2.gammaChannelMax = new double[]{159.0, 161.0, 160.0, 158.0};
+            r2.gammaChannelFano = new double[]{1.03, 1.04, 1.03, 1.05};
+            r2.gammaBgMean = 578.0;
+            r2.gammaBgP50 = 577.0;
+            r2.gammaBgP95 = 602.0;
+            r2.gammaBgMin = 556.0;
+            r2.gammaBgMax = 615.0;
+            r2.gammaFanoRatio = 1.04;
+            r2.neutronSampleCount = 3600L;
+            r2.neutronBgMean = 13.8;
+            r2.neutronBgP50 = 14.0;
+            r2.neutronBgP95 = 17.5;
+            r2.neutronBgMax = 20.0;
+            r2.neutronFanoRatio = 1.01;
+            r2.occupancyCount = 10;
+            r2.speedSampleCount = 10;
+            r2.speedModeKph = 5.1;
+            if (h <= 5) {
+                r2.cameraDisconnectCount = 2;
+                r2.cameraOfflineSeconds = 180;
+                r2.faultTicks = List.of(new FaultTick(hrIso, "CAMERA_DISCONNECT", "MAINTENANCE"));
+            }
+            ingestLaneHourRollup(r2);
+        }
+
+        try {
+            EvaluationResult eval = evaluateAndFlushNow();
+            return eval != null && eval.indicators() != null ? eval.indicators().size() : 0;
+        } catch (IOException e) {
+            logger.warn("Sandbox supervisor demo health evaluation warning: {}", e.getMessage());
+            return 0;
         }
     }
 

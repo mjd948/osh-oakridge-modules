@@ -232,7 +232,7 @@ public final class SandboxRs350LoopbackServer implements Closeable {
     }
 
     private void emitTickSafely() {
-        if (!running.get()) {
+        if (!running.get() || clients.isEmpty()) {
             return;
         }
         try {

@@ -28,6 +28,7 @@ import java.awt.image.IndexColorModel;
 import java.awt.image.WritableRaster;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -75,6 +76,9 @@ public final class SandboxSampleAssets {
     private static final int PREVIEW_WIDTH = 820;
     private static final int PREVIEW_HEIGHT = 240;
 
+    private static volatile SoftReference<SynthesizedTruckRadiograph> cachedHighZRadiograph = new SoftReference<>(null);
+    private static volatile SoftReference<SynthesizedTruckRadiograph> cachedNormRadiograph = new SoftReference<>(null);
+
     public record SamplePayload(String fileName, String contentType, byte[] bytes) {}
 
     private SandboxSampleAssets() {
@@ -85,7 +89,7 @@ public final class SandboxSampleAssets {
                 Map.of(
                         "fileName", FILE_TUTORIAL_CSV,
                         "label", "1-Lane Tutorial Configuration CSV",
-                        "usedIn", "Track 3 — Bulk Lane Configuration Import (/sensorhub/admin)"),
+                        "usedIn", "Track 3 — Bulk Lane Configuration Import (/admin/)"),
                 Map.of(
                         "fileName", FILE_SAMPLE_N42,
                         "label", "Cs-137 + Co-60 Secondary Spectrum (.n42)",
@@ -1004,6 +1008,21 @@ public final class SandboxSampleAssets {
      * matching the official OSCAR WCO UFF 3.0 truck dataset geometry.
      */
     private static SynthesizedTruckRadiograph synthesizeFullTruckRadiographAndHemd(boolean includeHighZAnomaly) throws IOException {
+        SoftReference<SynthesizedTruckRadiograph> ref = includeHighZAnomaly ? cachedHighZRadiograph : cachedNormRadiograph;
+        SynthesizedTruckRadiograph cached = ref != null ? ref.get() : null;
+        if (cached != null) {
+            return cached;
+        }
+        SynthesizedTruckRadiograph synthesized = synthesizeFullTruckRadiographAndHemdUncached(includeHighZAnomaly);
+        if (includeHighZAnomaly) {
+            cachedHighZRadiograph = new SoftReference<>(synthesized);
+        } else {
+            cachedNormRadiograph = new SoftReference<>(synthesized);
+        }
+        return synthesized;
+    }
+
+    private static SynthesizedTruckRadiograph synthesizeFullTruckRadiographAndHemdUncached(boolean includeHighZAnomaly) throws IOException {
         final int W = XRAY_WIDTH;
         final int H = XRAY_HEIGHT;
         float[] tau = new float[W * H];

@@ -15,6 +15,7 @@
 
 package com.botts.impl.service.oscar.diagnostics;
 
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -33,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Inspects the read-only host UPS telemetry snapshot mounted at
@@ -193,6 +195,7 @@ public final class UpsStatusInspector {
     private final Path statusPath;
     private final Clock clock;
     private final long staleThresholdSeconds;
+    private volatile Supplier<UpsStatus> sandboxOverrideSupplier;
 
     public UpsStatusInspector() {
         this(resolveConfiguredStatusPath(), Clock.systemUTC(), DEFAULT_STALE_THRESHOLD_SECONDS);
@@ -223,7 +226,25 @@ public final class UpsStatusInspector {
         return DEFAULT_STATUS_PATH;
     }
 
+    /**
+     * Registers an optional in-memory UPS telemetry override active strictly inside
+     * {@code OSCAR_SANDBOX_MODE=true} for Lab S.9 power-loss drills. Completely inert
+     * on operational deployments ({@link TrainingSandboxEnvironment#isSandboxMode()} == {@code false}).
+     */
+    public void setSandboxOverrideSupplier(Supplier<UpsStatus> supplier) {
+        this.sandboxOverrideSupplier = supplier;
+    }
+
     public UpsStatus inspect() {
+        if (TrainingSandboxEnvironment.isSandboxMode()) {
+            Supplier<UpsStatus> supplier = this.sandboxOverrideSupplier;
+            if (supplier != null) {
+                UpsStatus simulated = supplier.get();
+                if (simulated != null) {
+                    return simulated;
+                }
+            }
+        }
         Instant checkedAt = clock.instant();
         if (statusPath == null) {
             return UpsStatus.unconfigured(checkedAt, staleThresholdSeconds);

@@ -7,6 +7,8 @@ package com.botts.impl.service.oscar.sandbox;
 import com.botts.api.service.bucket.IBucketStore;
 import com.botts.impl.service.oscar.Constants;
 import com.botts.impl.service.oscar.OSCARServiceModule;
+import com.botts.impl.service.oscar.diagnostics.UpsStatusInspector;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
 import com.botts.impl.service.oscar.reports.helpers.PdfDocumentBuilder;
 import com.botts.impl.service.oscar.reports.helpers.TableGenerator;
@@ -36,7 +38,12 @@ import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.datastore.obs.ObsFilter;
 import org.sensorhub.api.module.ModuleEvent;
+import org.sensorhub.api.security.ISecurityManager;
+import org.sensorhub.api.security.IUserInfo;
+import org.sensorhub.api.security.IUserRegistry;
 import org.sensorhub.api.sensor.PositionConfig;
+import org.sensorhub.impl.security.session.BasicSessionAuthenticator;
+import org.sensorhub.impl.security.session.OscarIdentityStore;
 import org.sensorhub.impl.system.CommandStreamTransactionHandler;
 import org.sensorhub.impl.system.SystemDatabaseTransactionHandler;
 import org.sensorhub.impl.utils.rad.RADHelper;
@@ -55,7 +62,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -94,9 +105,48 @@ public final class TrainingSandboxManager implements Closeable {
     public static final String TRACK_OPERATOR = "operator";
     public static final String TRACK_SUPERVISOR = "supervisor";
     public static final String TRACK_ADMINISTRATOR = "administrator";
+    public static final String TRACK_SPECIALTY = "specialty";
     public static final int MAX_PRESENCE_ENTRIES = 128;
     public static final int MAX_PRESENCE_PARTICIPANTS = 8;
-    static final String FALLBACK_OSCAR_VERSION = "4.3.9";
+    static final String FALLBACK_OSCAR_VERSION = "4.6.4";
+
+    private static final Map<String, String> CANONICAL_LAB_TITLES = Map.ofEntries(
+            Map.entry("op-0", "OSCAR Fundamentals, Roles, Sign-In & Shift Ergonomics"),
+            Map.entry("op-1", "Live Lane Monitoring, Status of Health & Fault Triage"),
+            Map.entry("op-lane-map", "Live Lane Waveforms, Accessibility Plots, Site Map & Mobile Patrols"),
+            Map.entry("op-2", "Priority Alarm Queue, Shared Read State & Disposition Codes (1-11)"),
+            Map.entry("op-3", "NORM (Code 9999), Extended Occupancy (Code 9998) & Neutron Safety"),
+            Map.entry("sup-1", "Operational Views (north-gate / south-gate) & Multi-Pass Correlation"),
+            Map.entry("sup-audit", "Deep Event Auditing, Bulk Adjudication, Spectroscopy & Legal Holds"),
+            Map.entry("sup-2", "All 9 Report Types, 3 Scopes & UpSet SNM Co-Occurrence Analytics"),
+            Map.entry("sup-health", "Predictive Subsystem Health, Bulk Maintenance Triage & Fleet Diagnostics"),
+            Map.entry("adm-1", "Manual Lane, Rapiscan RPM, Site Diagram & Loopback RTSP Setup"),
+            Map.entry("adm-2", "1-Click Bulk Lane Spreadsheet Import (config.csv)"),
+            Map.entry("adm-3", "Users, RBAC View Scoping, Bulk QR Invites, Passkeys & SSO"),
+            Map.entry("adm-backup-dr", "Zero-Downtime USB NVMe Backups, Restore & Hardware Replacement"),
+            Map.entry("adm-lifecycle", "Zero-Login Updates, Release Channels, UPS Protection & 10-Year Storage"),
+            Map.entry("op-5", "16-Bit WCO UFF Cargo X-Ray & HEMD Material Inspection"),
+            Map.entry("op-4", "Container OCR, Secondary Spectroscopy (.n42) & Offline QR Transfer"),
+            Map.entry("adm-mobile-detectors", "Configure & Monitor Mobile Radiation Detectors (RS-350 & OSCAR-MIKE Phone)"),
+            Map.entry("adm-5", "Per-Lane Physical RPM Lights & Sound (WebRelay-Quad)"),
+            Map.entry("adm-eml-ocr", "EML Plugins, Per-Lane OCR, Extended Occupancy & CAS RPM Proxy"),
+            Map.entry("sup-federation", "Multi-Node Federation & Cross-Site Vehicle Investigation"),
+            Map.entry("adm-4", "Runtime Extensions (.pmtiles Maps, Policy Packs, Org SOP, Cargo NII & Predictive Maintenance)"),
+            Map.entry("op-custom-dashboards", "Custom Widget Dashboards & Low-Bandwidth Tablet/Mobile Video (ABR)"),
+            Map.entry("spec-ups-offline", "UPS Power-Loss Alerts, Controlled Shutdown & Offline Fail-Safe Drill")
+    );
+
+    public record CertificateReceipt(byte[] pdfBytes, String sha256Digest, Map<String, Object> receiptJson) {}
+
+    private record MysteryDrillState(
+            String drillId,
+            String scenario,
+            int laneSlot,
+            List<Integer> acceptedCodes,
+            boolean secondaryInspectionRecommended,
+            String rationale,
+            long startedEpochMs
+    ) {}
 
     private static final Pattern PRESENCE_TAB_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
     private static final Pattern CHANGELOG_HEADING_PATTERN = Pattern.compile(
@@ -123,6 +173,8 @@ public final class TrainingSandboxManager implements Closeable {
 
     private Path workDir;
     private Path uffShareDir;
+    private final Object uffInitLock = new Object();
+    private volatile boolean uffSharePopulated = false;
     private SandboxRapiscanLoopbackServer rapiscan1;
     private SandboxRapiscanLoopbackServer rapiscan2;
     private SandboxWebRelayLoopbackServer webrelay1;
@@ -133,6 +185,16 @@ public final class TrainingSandboxManager implements Closeable {
     private volatile String activeTrack = TRACK_OPERATOR;
     private volatile String stageStatusMessage = "Ready";
     private volatile boolean stagingInProgress = false;
+    private volatile Set<String> initialLocalUserIds = Set.of();
+
+    // Strictly in-memory sandbox drills (zero DB writes, zero host mutations, zero prod overhead)
+    private volatile UpsStatusInspector.UpsStatus simulatedUpsStatus = null;
+    private volatile String simulatedUpsState = "unconfigured";
+    private volatile boolean upsDrillTriggered = false;
+    private final Object mysteryLock = new Object();
+    private volatile MysteryDrillState activeMysteryDrill = null;
+    private volatile String lastMysteryScenario = null;
+    private final AtomicLong mysteryDrillsCompleted = new AtomicLong(0L);
 
     public TrainingSandboxManager(
             ISensorHub hub,
@@ -193,6 +255,8 @@ public final class TrainingSandboxManager implements Closeable {
             this.rs350Walker = new SandboxRs350LoopbackServer(rs350Port, "PatrolRS350", log);
             this.rs350Walker.start();
 
+            this.initialLocalUserIds = snapshotLocalUserIds();
+
             boolean skipRtsp = Boolean.getBoolean("oscar.sandbox.skipRtsp");
             if (!skipRtsp) {
                 int rtspPort = Integer.getInteger("oscar.sandbox.rtspPort", TrainingSandboxEnvironment.DEFAULT_RTSP_PORT);
@@ -200,7 +264,9 @@ public final class TrainingSandboxManager implements Closeable {
                 this.cameraStreamer.start();
             }
 
-            this.uffShareDir = SandboxSampleAssets.populateLocalUffSampleShare(workDir);
+            // Defer heavy 3x 2048x600 Beer-Lambert UFF 3.0 synthesis off synchronous start()
+            // into backgroundSeeder right before enableSandboxUffSampleShare() so HTTP readiness is faster.
+            this.uffShareDir = workDir.resolve("uff-share");
 
             this.backgroundSeeder = Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "oscar-sandbox-track-stager");
@@ -215,7 +281,7 @@ public final class TrainingSandboxManager implements Closeable {
                         : TRACK_OPERATOR;
                 backgroundSeeder.submit(() -> {
                     try {
-                        Thread.sleep(1_200L);
+                        Thread.sleep(100L);
                         stageTrack(targetTrack);
                     } catch (Exception e) {
                         log.warn("Initial sandbox track staging encountered an issue: {}", e.getMessage());
@@ -562,10 +628,51 @@ public final class TrainingSandboxManager implements Closeable {
         String norm = rawTrack.trim().toLowerCase(Locale.ROOT);
         if (TRACK_OPERATOR.equals(norm)
                 || TRACK_SUPERVISOR.equals(norm)
-                || TRACK_ADMINISTRATOR.equals(norm)) {
+                || TRACK_ADMINISTRATOR.equals(norm)
+                || TRACK_SPECIALTY.equals(norm)) {
             return norm;
         }
         return null;
+    }
+
+    /**
+     * Returns the current in-memory sandbox UPS simulation status for Lab S.9 ({@code spec-ups-offline}),
+     * or {@code null} when no UPS simulation drill is active or outside sandbox mode.
+     */
+    public UpsStatusInspector.UpsStatus getSimulatedUpsStatus() {
+        if (!TrainingSandboxEnvironment.isSandboxMode()) {
+            return null;
+        }
+        UpsStatusInspector.UpsStatus current = this.simulatedUpsStatus;
+        if (current == null) {
+            return null;
+        }
+        String nowIso = Instant.now().toString();
+        return new UpsStatusInspector.UpsStatus(
+                current.configured(),
+                current.available(),
+                false,
+                current.staleThresholdSeconds(),
+                0L,
+                current.status(),
+                current.driver(),
+                current.upsName(),
+                current.model(),
+                current.rawStatus(),
+                current.onBattery(),
+                current.lowBattery(),
+                current.replaceBattery(),
+                current.overload(),
+                current.shutdownInProgress(),
+                current.batteryChargePct(),
+                current.batteryRuntimeSeconds(),
+                current.loadPct(),
+                current.inputVoltage(),
+                current.shutdownPolicy(),
+                nowIso,
+                nowIso,
+                current.message()
+        );
     }
 
     public Map<String, Object> injectScenario(String scenario, Integer laneSlot) {
@@ -573,6 +680,17 @@ public final class TrainingSandboxManager implements Closeable {
         String normScenario = scenario == null ? "" : scenario.trim().toLowerCase(Locale.ROOT);
         if ("stage_webrelay_demo".equals(normScenario)) {
             return stageLoopbackWebRelayDemoLane();
+        }
+        if ("ups_on_battery".equals(normScenario)
+                || "ups_low_battery".equals(normScenario)
+                || "ups_restore".equals(normScenario)) {
+            return injectUpsSimulationScenario(normScenario);
+        }
+        if ("seed_health_demo".equals(normScenario)) {
+            return injectSupervisorHealthDemo();
+        }
+        if ("mystery_triage".equals(normScenario)) {
+            return injectMysteryTriageScenario(laneSlot);
         }
         int slot = (laneSlot != null && laneSlot == 2) ? 2 : 1;
         SandboxRapiscanLoopbackServer target = (slot == 2) ? rapiscan2 : rapiscan1;
@@ -657,10 +775,222 @@ public final class TrainingSandboxManager implements Closeable {
         }
     }
 
+    private Map<String, Object> injectUpsSimulationScenario(String normScenario) {
+        Instant now = Instant.now();
+        String nowIso = now.toString();
+        UpsStatusInspector.ShutdownPolicy policy = new UpsStatusInspector.ShutdownPolicy(true, 20, 300, false);
+        UpsStatusInspector.UpsStatus next;
+        String message;
+        switch (normScenario) {
+            case "ups_on_battery" -> {
+                next = new UpsStatusInspector.UpsStatus(
+                        true, true, false, UpsStatusInspector.DEFAULT_STALE_THRESHOLD_SECONDS, 0L,
+                        UpsStatusInspector.STATUS_ON_BATTERY,
+                        "sandbox-ups-sim", "oscar-sandbox-ups", "OSCAR Virtual Smart-UPS 1500VA (Training Drill)",
+                        "OB DISCHRG", true, false, false, false, false,
+                        74.0, 1080L, 28.0, 0.0, policy, nowIso, nowIso,
+                        "Training Sandbox drill: simulated AC mains power loss (running on battery backup)."
+                );
+                this.simulatedUpsState = "on_battery";
+                this.upsDrillTriggered = true;
+                message = "Simulated UPS AC power loss (ON_BATTERY, 74% charge, 18 min runtime).";
+            }
+            case "ups_low_battery" -> {
+                next = new UpsStatusInspector.UpsStatus(
+                        true, true, false, UpsStatusInspector.DEFAULT_STALE_THRESHOLD_SECONDS, 0L,
+                        UpsStatusInspector.STATUS_LOW_BATTERY,
+                        "sandbox-ups-sim", "oscar-sandbox-ups", "OSCAR Virtual Smart-UPS 1500VA (Training Drill)",
+                        "OB LB DISCHRG", true, true, false, false, true,
+                        14.0, 165L, 31.0, 0.0, policy, nowIso, nowIso,
+                        "Training Sandbox drill: simulated critical low battery — controlled PostgreSQL CHECKPOINT & graceful shutdown countdown active (non-destructive simulation)."
+                );
+                this.simulatedUpsState = "low_battery";
+                this.upsDrillTriggered = true;
+                message = "Simulated UPS critical low battery (LOW_BATTERY, 14% charge, graceful shutdown countdown active).";
+            }
+            default -> {
+                next = new UpsStatusInspector.UpsStatus(
+                        true, true, false, UpsStatusInspector.DEFAULT_STALE_THRESHOLD_SECONDS, 0L,
+                        UpsStatusInspector.STATUS_ONLINE,
+                        "sandbox-ups-sim", "oscar-sandbox-ups", "OSCAR Virtual Smart-UPS 1500VA (Training Drill)",
+                        "OL CHRG", false, false, false, false, false,
+                        98.0, 2640L, 24.0, 120.4, policy, nowIso, nowIso,
+                        "Training Sandbox drill: simulated AC utility power restored (UPS online & recharging)."
+                );
+                this.simulatedUpsState = "online";
+                this.upsDrillTriggered = true;
+                message = "Simulated UPS AC power restored (ONLINE, 98% charge, 120.4 V input).";
+            }
+        }
+        this.simulatedUpsStatus = next;
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("ok", true);
+        res.put("scenario", normScenario);
+        res.put("upsStatus", next.toMap());
+        res.put("message", message);
+        return res;
+    }
+
+    private Map<String, Object> injectSupervisorHealthDemo() {
+        SubsystemHealthManager healthMgr = oscarModule != null ? oscarModule.getSubsystemHealthManager() : null;
+        if (healthMgr == null) {
+            throw new IllegalStateException("Predictive Subsystem Health Manager is not initialized.");
+        }
+        LaneSystem lane1 = findLoadedLaneByName("DemoLane01");
+        LaneSystem lane2 = findLoadedLaneByName("DemoLane02");
+        int count = healthMgr.seedSandboxSupervisorDemoHealth(lane1, lane2);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("ok", true);
+        res.put("scenario", "seed_health_demo");
+        res.put("indicatorCount", count);
+        res.put("message", "Seeded synthetic 24-hour subsystem health telemetry (" + count
+                + " active diagnostic indicators across DemoLane01 and DemoLane02).");
+        return res;
+    }
+
+    private Map<String, Object> injectMysteryTriageScenario(Integer laneSlot) {
+        int slot = (laneSlot != null && laneSlot == 2) ? 2 : 1;
+        SandboxRapiscanLoopbackServer target = (slot == 2) ? rapiscan2 : rapiscan1;
+        if (target == null) {
+            throw new IllegalStateException("Sandbox Rapiscan loopback emulator is not started.");
+        }
+        List<String> pool = List.of("gamma_alarm", "medical_alarm", "norm_eml", "neutron_alarm");
+        List<String> candidates = new ArrayList<>();
+        for (String s : pool) {
+            if (!s.equals(lastMysteryScenario)) {
+                candidates.add(s);
+            }
+        }
+        String chosen = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+        lastMysteryScenario = chosen;
+
+        List<Integer> acceptedCodes;
+        boolean secRec;
+        String rationale;
+        switch (chosen) {
+            case "medical_alarm" -> {
+                acceptedCodes = List.of(3);
+                secRec = true;
+                rationale = "Medical Isotope (Code 3): Passenger vehicle carrying a recent radiopharmaceutical patient (Tc-99m/I-131). Confirm documentation during secondary screening.";
+            }
+            case "norm_eml" -> {
+                acceptedCodes = List.of(5, 9999);
+                secRec = false;
+                rationale = "NORM / EML Non-Threat (Code 5 or 9999): Homogeneous bulk mineral/granite cargo matching naturally occurring radioactive material energy ratios.";
+            }
+            case "neutron_alarm" -> {
+                acceptedCodes = List.of(1);
+                secRec = true;
+                rationale = "Contraband / SNM Alert (Code 1): Concurrent neutron + gamma detection requires immediate secondary inspection and supervisor escalation per SOP.";
+            }
+            default -> {
+                acceptedCodes = List.of(1, 2, 4);
+                secRec = true;
+                rationale = "Gamma Alarm / High-Z Container Anomaly (Code 1, 2, or 4): Inspect NII radiograph, container OCR, and RIID secondary spectrum before final release.";
+            }
+        }
+
+        SandboxRtspCameraStreamer.VehicleProfile vehicleProfile =
+                SandboxRtspCameraStreamer.resolveVehicleProfileForScenario(chosen);
+        if (cameraStreamer != null && !target.isBusyOccupancy()) {
+            cameraStreamer.triggerLaneTransit(slot, vehicleProfile, false);
+        }
+        target.injectScenarioAsync(chosen);
+
+        String drillId = "mys-" + UUID.randomUUID().toString().substring(0, 8);
+        synchronized (mysteryLock) {
+            activeMysteryDrill = new MysteryDrillState(
+                    drillId, chosen, slot, acceptedCodes, secRec, rationale, System.currentTimeMillis());
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("ok", true);
+        res.put("scenario", "mystery_triage");
+        res.put("drillId", drillId);
+        res.put("laneSlot", slot);
+        res.put("hidden", true);
+        res.put("message", "Blind Mystery Alarm injected on DemoLane0" + slot
+                + " — review live telemetry, video, and cargo indicators, adjudicate, then check your grade.");
+        return res;
+    }
+
+    /**
+     * Grades the trainee's chosen Disposition Code and Secondary Inspection status against
+     * the currently active blind Mystery Alarm Triage Drill (strictly in-memory, zero DB/LMS).
+     */
+    public Map<String, Object> gradeMysteryTriage(
+            String drillId,
+            Integer chosenCode,
+            String secondaryInspectionStatus
+    ) {
+        requireSandboxActive();
+        MysteryDrillState drill;
+        synchronized (mysteryLock) {
+            drill = activeMysteryDrill;
+            if (drill == null) {
+                throw new IllegalStateException("No active Mystery Alarm Triage drill. Inject one first.");
+            }
+            if (drillId != null && !drillId.isBlank() && !drill.drillId().equals(drillId.trim())) {
+                throw new IllegalArgumentException("Mystery drill ID mismatch; start a fresh drill.");
+            }
+            activeMysteryDrill = null;
+        }
+        if (chosenCode == null) {
+            throw new IllegalArgumentException("adjudicationCode is required to grade the Mystery Alarm drill.");
+        }
+        boolean codeMatch = drill.acceptedCodes().contains(chosenCode);
+        String normSec = secondaryInspectionStatus == null ? "" : secondaryInspectionStatus.trim().toUpperCase(Locale.ROOT);
+        boolean performedSec = "REQUESTED".equals(normSec) || "COMPLETED".equals(normSec) || "REQUIRED".equals(normSec);
+        boolean secondaryMatch = !drill.secondaryInspectionRecommended() || performedSec;
+        boolean passed = codeMatch && secondaryMatch;
+        mysteryDrillsCompleted.incrementAndGet();
+
+        String sopOrg = "Standard Radiation Portal SOP";
+        if (extensionsManager != null && extensionsManager.getSopPackManager() != null) {
+            Object orgObj = extensionsManager.getSopPackManager().getSummaryJson().get("organizationName");
+            if (orgObj != null && !String.valueOf(orgObj).isBlank()) {
+                sopOrg = String.valueOf(orgObj);
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("drillId", drill.drillId());
+        out.put("revealedScenario", drill.scenario());
+        out.put("chosenCode", chosenCode);
+        out.put("acceptedCodes", drill.acceptedCodes());
+        out.put("codeMatch", codeMatch);
+        out.put("secondaryInspectionRecommended", drill.secondaryInspectionRecommended());
+        out.put("secondaryInspectionStatus", normSec.isEmpty() ? "NONE" : normSec);
+        out.put("secondaryMatch", secondaryMatch);
+        out.put("passed", passed);
+        out.put("sopOrganization", sopOrg);
+        out.put("rationale", drill.rationale());
+        out.put("completedCount", mysteryDrillsCompleted.get());
+        return out;
+    }
+
+    private LaneSystem findLoadedLaneByName(String name) {
+        if (hub == null || hub.getModuleRegistry() == null || name == null) {
+            return null;
+        }
+        var loaded = hub.getModuleRegistry().getLoadedModules(LaneSystem.class);
+        if (loaded == null) {
+            return null;
+        }
+        for (LaneSystem lane : loaded) {
+            if (lane != null && !(lane instanceof MobileDetectorSystem)
+                    && name.equalsIgnoreCase(lane.getName())) {
+                return lane;
+            }
+        }
+        return null;
+    }
+
     public Map<String, Object> stageTrack(String rawTrack) throws Exception {
         requireSandboxActive();
         String track = rawTrack == null ? TRACK_OPERATOR : rawTrack.trim().toLowerCase(Locale.ROOT);
-        if (!Set.of(TRACK_OPERATOR, TRACK_SUPERVISOR, TRACK_ADMINISTRATOR).contains(track)) {
+        if (!Set.of(TRACK_OPERATOR, TRACK_SUPERVISOR, TRACK_ADMINISTRATOR, TRACK_SPECIALTY).contains(track)) {
             throw new IllegalArgumentException("Unsupported training track: " + rawTrack);
         }
 
@@ -736,7 +1066,31 @@ public final class TrainingSandboxManager implements Closeable {
                         waitForRpmClientConnected(rapiscan1, 6_000L);
                         waitForRpmClientConnected(rapiscan2, 6_000L);
                         seedSupervisorMultiCategoryDataset(lane1, lane2);
-                        stageStatusMessage = "Supervisor & Analyst track staged: 2 Operational View lanes (`north-gate`, `south-gate`) with multi-category SNM/Medical/NORM/EML history.";
+                        SubsystemHealthManager healthMgr = oscarModule != null
+                                ? oscarModule.getSubsystemHealthManager()
+                                : null;
+                        if (healthMgr != null) {
+                            healthMgr.seedSandboxSupervisorDemoHealth(lane1, lane2);
+                        }
+                        stageStatusMessage = "Supervisor & Analyst track staged: 2 Operational View lanes (`north-gate`, `south-gate`) with multi-category SNM/Medical/NORM/EML history and predictive health indicators.";
+                    }
+                    case TRACK_SPECIALTY -> {
+                        enableSandboxUffSampleShare();
+                        if (findLoadedLaneByName("DemoLane01") == null) {
+                            LaneSystem lane1 = ensureSandboxLaneLoaded(
+                                    "DemoLane01",
+                                    "demo-lane-01",
+                                    List.of("north-gate"),
+                                    35.9312,
+                                    -84.3100,
+                                    getRapiscanPort1(),
+                                    "/tutorial-cam",
+                                    true);
+                            if (lane1 != null) {
+                                waitForRpmClientConnected(rapiscan1, 6_000L);
+                            }
+                        }
+                        stageStatusMessage = "Specialty & Site Extensions track ready: DemoLane01, loopback WebRelay, RS-350, Cargo NII, and UPS drills available.";
                     }
                 }
             } finally {
@@ -746,7 +1100,25 @@ public final class TrainingSandboxManager implements Closeable {
         return getSandboxActiveStatus();
     }
 
+    private void ensureLocalUffSampleSharePopulated() {
+        if (uffSharePopulated || workDir == null) {
+            return;
+        }
+        synchronized (uffInitLock) {
+            if (uffSharePopulated) {
+                return;
+            }
+            try {
+                this.uffShareDir = SandboxSampleAssets.populateLocalUffSampleShare(workDir);
+                this.uffSharePopulated = true;
+            } catch (Exception e) {
+                log.debug("Unable to populate sandbox local UFF sample share: {}", e.getMessage());
+            }
+        }
+    }
+
     private void enableSandboxUffSampleShare() {
+        ensureLocalUffSampleSharePopulated();
         if (extensionsManager == null || extensionsManager.getCargoUffManager() == null || uffShareDir == null) {
             return;
         }
@@ -826,6 +1198,9 @@ public final class TrainingSandboxManager implements Closeable {
             String camPath,
             boolean enableOcr
     ) throws Exception {
+        if (hub == null || hub.getModuleRegistry() == null) {
+            return null;
+        }
         var reg = hub.getModuleRegistry();
         for (LaneSystem existing : reg.getLoadedModules(LaneSystem.class)) {
             if (uniqueId.equals(existing.getConfiguration().uniqueID)) {
@@ -1334,6 +1709,16 @@ public final class TrainingSandboxManager implements Closeable {
         boolean activeFaultOrTamper = (rapiscan1 != null && rapiscan1.hasActiveFaultOrTamper())
                 || (rapiscan2 != null && rapiscan2.hasActiveFaultOrTamper());
 
+        int practiceUserOrTokenCount = countPracticeUsersAndTokens();
+        int healthActiveIndicatorCount = 0;
+        int healthAcknowledgedCount = 0;
+        if (oscarModule != null && oscarModule.getSubsystemHealthManager() != null) {
+            int[] counts = oscarModule.getSubsystemHealthManager().getSandboxIndicatorCounts();
+            healthActiveIndicatorCount = counts[0];
+            healthAcknowledgedCount = counts[1];
+        }
+        boolean upsConfigured = upsDrillTriggered || simulatedUpsStatus != null;
+
         v.put("configuredLaneCount", configuredLanes);
         v.put("onlineLaneCount", startedLanes);
         v.put("lanesWithCameraCount", lanesWithCamera);
@@ -1361,7 +1746,57 @@ public final class TrainingSandboxManager implements Closeable {
         v.put("mobileDetectorCount", mobileDetectorCount);
         v.put("onlineMobileDetectorCount", onlineMobileDetectorCount);
         v.put("mobileDetectorConfigured", onlineMobileDetectorCount > 0);
+        v.put("practiceUserOrTokenCount", practiceUserOrTokenCount);
+        v.put("upsConfigured", upsConfigured);
+        v.put("upsDrillTriggered", upsDrillTriggered);
+        v.put("simulatedUpsState", simulatedUpsState);
+        v.put("healthActiveIndicatorCount", healthActiveIndicatorCount);
+        v.put("healthAcknowledgedCount", healthAcknowledgedCount);
+        v.put("mysteryDrillsCompletedCount", mysteryDrillsCompleted.get());
+        v.put("mysteryDrillActive", activeMysteryDrill != null);
         return v;
+    }
+
+    private Set<String> snapshotLocalUserIds() {
+        Set<String> ids = new HashSet<>();
+        try {
+            ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
+            IUserRegistry reg = sm != null ? sm.getUserRegistry() : null;
+            if (reg != null) {
+                for (IUserInfo u : reg.values()) {
+                    if (u != null && u.getId() != null && !u.getId().isBlank()) {
+                        ids.add(u.getId().trim().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return Set.copyOf(ids);
+    }
+
+    private int countPracticeUsersAndTokens() {
+        int count = 0;
+        try {
+            Set<String> baseline = initialLocalUserIds != null ? initialLocalUserIds : Set.of();
+            for (String current : snapshotLocalUserIds()) {
+                if (!baseline.contains(current)) {
+                    count++;
+                }
+            }
+            OscarIdentityStore idStore = hub != null ? BasicSessionAuthenticator.activeIdentityStoreForHub(hub) : null;
+            if (idStore != null) {
+                var fedTokens = idStore.listFederationTokens();
+                if (fedTokens != null) {
+                    count += fedTokens.size();
+                }
+                var mobTokens = idStore.listMobileTokens();
+                if (mobTokens != null) {
+                    count += mobTokens.size();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return count;
     }
 
     /**
@@ -1386,7 +1821,23 @@ public final class TrainingSandboxManager implements Closeable {
             String authenticatedUser,
             List<CompletedLabRecord> completedLabs
     ) throws IOException {
-        String safeTrainee = resolveTraineeName(traineeName, authenticatedUser).replace("`", "").trim();
+        return buildCompletionCertificateReceipt(traineeName, authenticatedUser, completedLabs).pdfBytes();
+    }
+
+    /**
+     * Builds the canonical PDFBox Training Completion Record alongside a tamper-evident
+     * SHA-256 verification digest and JSON provenance receipt. Uses Noto-Sans-safe
+     * canonical English lab titles when non-Latin/non-European scripts (e.g., zh/hi/ar/bn/ur)
+     * are submitted so PDFBox never produces {@code ???????} placeholders while keeping the
+     * JAR free of 25+ MiB CJK/Indic/Arabic fonts.
+     */
+    public CertificateReceipt buildCompletionCertificateReceipt(
+            String traineeName,
+            String authenticatedUser,
+            List<CompletedLabRecord> completedLabs
+    ) throws IOException {
+        String rawTrainee = resolveTraineeName(traineeName, authenticatedUser).replace("`", "").trim();
+        String safeTrainee = isPdfBoxNotoSansSafe(rawTrainee) ? rawTrainee : "OSCAR Trainee";
         if (safeTrainee.isEmpty()) {
             safeTrainee = "OSCAR Trainee";
         }
@@ -1400,33 +1851,96 @@ public final class TrainingSandboxManager implements Closeable {
                 ? oscarModule.getConfiguration().nodeId
                 : "oscar-sandbox";
 
+        Map<String, Object> snap = buildVerificationSnapshot();
+        long verifiedLabs = rows.stream()
+                .filter(r -> "verified".equalsIgnoreCase(r.status()))
+                .count();
+        int visibleLabCount = Math.max(rows.size(), 1);
+        long serverVerifiedSignals = countServerVerifiedLabs(rows, snap);
+
+        String orgSopName = "Standard Radiation Portal SOP (Default)";
+        String orgSopRevision = "1.0";
+        String trainingFlowSummary = "Standard 23-lab curriculum";
+        if (extensionsManager != null && extensionsManager.getSopPackManager() != null) {
+            try {
+                Map<String, Object> sopSummary = extensionsManager.getSopPackManager().getSummaryJson();
+                String candidateOrg = sanitizePdfLabText(String.valueOf(sopSummary.getOrDefault("organizationName", orgSopName)));
+                if (isPdfBoxNotoSansSafe(candidateOrg) && !"-".equals(candidateOrg)) {
+                    orgSopName = candidateOrg;
+                }
+                String candidateRev = sanitizePdfLabText(String.valueOf(sopSummary.getOrDefault("revision", orgSopRevision)));
+                if (isPdfBoxNotoSansSafe(candidateRev) && !"-".equals(candidateRev)) {
+                    orgSopRevision = candidateRev;
+                }
+                if (Boolean.TRUE.equals(sopSummary.get("trainingFlowCustomized"))) {
+                    Object hidden = sopSummary.getOrDefault("hiddenLabCount", 0);
+                    Object promoted = sopSummary.getOrDefault("promotedLabCount", 0);
+                    trainingFlowSummary = "Custom SOP flow (" + hidden + " hidden, " + promoted + " promoted)";
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        Instant startedAt = Instant.ofEpochSecond(TrainingSandboxEnvironment.getStartedEpochSeconds());
+        Instant now = Instant.now();
+
+        List<List<String>> tableRows = new ArrayList<>();
+        StringBuilder digestInput = new StringBuilder(512);
+        digestInput.append("oscar=").append(liveVersion)
+                .append("|node=").append(nodeId)
+                .append("|trainee=").append(safeTrainee)
+                .append("|started=").append(startedAt.getEpochSecond())
+                .append("|generated=").append(now.getEpochSecond())
+                .append("|verified=").append(verifiedLabs).append('/').append(visibleLabCount)
+                .append("|serverCrossChecked=").append(serverVerifiedSignals)
+                .append("|sop=").append(orgSopName).append('@').append(orgSopRevision)
+                .append("|occ=").append(snap.getOrDefault("totalOccupancies", 0))
+                .append("|adj=").append(snap.getOrDefault("operatorAdjudicatedCount", 0))
+                .append("|rep=").append(snap.getOrDefault("generatedReportCount", 0));
+
+        if (rows.isEmpty()) {
+            tableRows.add(List.of(
+                    activeTrack.toUpperCase(Locale.ROOT),
+                    "SANDBOX-SESSION",
+                    "Interactive Sandbox Exploration",
+                    "COMPLETED"));
+            digestInput.append("|row=SANDBOX-SESSION:COMPLETED");
+        } else {
+            for (CompletedLabRecord r : rows) {
+                String trackCell = sanitizePdfTrackOrId(r.trackId());
+                String labIdCell = sanitizePdfTrackOrId(r.labId());
+                String titleCell = resolvePdfSafeLabTitle(labIdCell, r.labTitle());
+                String statusCell = sanitizePdfStatus(r.status());
+                tableRows.add(List.of(trackCell, labIdCell, titleCell, statusCell));
+                digestInput.append("|row=").append(labIdCell).append(':').append(statusCell);
+            }
+        }
+
+        String sha256Digest = computeSha256Hex(digestInput.toString());
+        String shortDigest = sha256Digest.substring(0, 16);
+
         ByteArrayOutputStream out = new ByteArrayOutputStream(32_768);
         try (PdfDocumentBuilder pdf = new PdfDocumentBuilder(
                 recordTitle,
                 nodeId,
                 PdfDocumentBuilder.Orientation.PORTRAIT)) {
 
-            Instant now = Instant.now();
             pdf.drawReportBanner(new PdfDocumentBuilder.HeaderMetadata(
                     recordTitle,
                     nodeId,
-                    "Trainee: " + safeTrainee,
-                    TrainingSandboxEnvironment.WATERMARK_TEXT + "  |  Zero Production Database / Parquet Impact",
-                    Instant.ofEpochSecond(TrainingSandboxEnvironment.getStartedEpochSeconds()),
+                    "Trainee: " + safeTrainee + "  |  SOP: " + orgSopName + " (rev " + orgSopRevision + ")",
+                    TrainingSandboxEnvironment.WATERMARK_TEXT + "  |  SHA-256: " + shortDigest,
+                    startedAt,
                     now
             ));
-
-            Map<String, Object> snap = buildVerificationSnapshot();
-            long verifiedLabs = rows.stream()
-                    .filter(r -> "verified".equalsIgnoreCase(r.status()))
-                    .count();
-            int visibleLabCount = Math.max(rows.size(), 1);
 
             pdf.drawKpiCards(List.of(
                     new PdfDocumentBuilder.KpiCard(
                             "Verified Labs",
                             verifiedLabs + " / " + visibleLabCount,
-                            "Hands-On Academy Modules",
+                            serverVerifiedSignals > 0
+                                    ? ("Server-verified telemetry: " + serverVerifiedSignals + " labs")
+                                    : trainingFlowSummary,
                             PdfDocumentBuilder.ACCENT_GREEN),
                     new PdfDocumentBuilder.KpiCard(
                             "Practice Occupancies",
@@ -1448,27 +1962,9 @@ public final class TrainingSandboxManager implements Closeable {
 
             pdf.drawSectionHeader(
                     "Completed Training Modules & Outcome Verification",
-                    "Automatically verified against live OpenSensorHub ConSys, REST, and Runtime Extension APIs",
+                    "SOP: " + orgSopName + " (rev " + orgSopRevision + ") · " + trainingFlowSummary
+                            + " · Digest: sha256:" + sha256Digest,
                     72f);
-
-            List<List<String>> tableRows = new ArrayList<>();
-            if (rows.isEmpty()) {
-                tableRows.add(List.of(
-                        activeTrack.toUpperCase(Locale.ROOT),
-                        "SANDBOX-SESSION",
-                        "Interactive Sandbox Exploration",
-                        "COMPLETED"));
-            } else {
-                for (CompletedLabRecord r : rows) {
-                    tableRows.add(List.of(
-                            sanitizePdfLabText(r.trackId()),
-                            sanitizePdfLabText(r.labId()),
-                            sanitizePdfLabText(r.labTitle()),
-                            r.status() != null && !r.status().isBlank()
-                                    ? sanitizePdfLabText(r.status()).toUpperCase(Locale.ROOT)
-                                    : "COMPLETED"));
-                }
-            }
 
             new TableGenerator().drawTable(
                     pdf,
@@ -1483,7 +1979,131 @@ public final class TrainingSandboxManager implements Closeable {
 
             pdf.finishAndSave(out);
         }
-        return out.toByteArray();
+
+        Map<String, Object> receiptJson = new LinkedHashMap<>();
+        receiptJson.put("schema", "org.oscar.training-completion-receipt");
+        receiptJson.put("schemaVersion", "1.0");
+        receiptJson.put("oscarVersion", liveVersion);
+        receiptJson.put("nodeId", nodeId);
+        receiptJson.put("traineeName", safeTrainee);
+        receiptJson.put("startedAt", startedAt.toString());
+        receiptJson.put("generatedAt", now.toString());
+        receiptJson.put("verifiedLabs", verifiedLabs);
+        receiptJson.put("visibleLabCount", visibleLabCount);
+        receiptJson.put("serverCrossCheckedLabs", serverVerifiedSignals);
+        receiptJson.put("orgSopName", orgSopName);
+        receiptJson.put("orgSopRevision", orgSopRevision);
+        receiptJson.put("trainingFlowSummary", trainingFlowSummary);
+        receiptJson.put("sha256", sha256Digest);
+        receiptJson.put("verification", snap);
+        return new CertificateReceipt(out.toByteArray(), sha256Digest, receiptJson);
+    }
+
+    private static long countServerVerifiedLabs(List<CompletedLabRecord> rows, Map<String, Object> snap) {
+        if (rows == null || rows.isEmpty() || snap == null) {
+            return 0L;
+        }
+        long matched = 0L;
+        for (CompletedLabRecord r : rows) {
+            if (r == null || !"verified".equalsIgnoreCase(r.status())) {
+                continue;
+            }
+            String id = sanitizePdfTrackOrId(r.labId()).toLowerCase(Locale.ROOT);
+            boolean confirmed = switch (id) {
+                case "op-1", "op-lane-map" -> longVal(snap, "onlineLaneCount") >= 1;
+                case "op-2" -> longVal(snap, "operatorAdjudicatedCount") >= 1;
+                case "op-3" -> longVal(snap, "emlCode9999Count") >= 1 || longVal(snap, "extendedCode9998Count") >= 1;
+                case "op-4" -> longVal(snap, "adjudicatedWithEvidenceCount") >= 1 || longVal(snap, "lanesWithOcrCount") >= 1;
+                case "op-5" -> Boolean.TRUE.equals(snap.get("cargoUffEnabled")) && longVal(snap, "cargoUffIndexedCount") >= 1;
+                case "sup-1" -> longVal(snap, "operationalViewCount") >= 2 || longVal(snap, "multiPassVehicleCount") >= 1;
+                case "sup-2" -> longVal(snap, "generatedReportCount") >= 1;
+                case "sup-health" -> longVal(snap, "healthAcknowledgedCount") >= 1 || longVal(snap, "healthActiveIndicatorCount") >= 1;
+                case "adm-1", "adm-2" -> longVal(snap, "configuredLaneCount") >= 1;
+                case "adm-3" -> longVal(snap, "practiceUserOrTokenCount") >= 1;
+                case "adm-4" -> Boolean.TRUE.equals(snap.get("offlineMapActive"))
+                        || Boolean.TRUE.equals(snap.get("policyPackActive"))
+                        || Boolean.TRUE.equals(snap.get("sopPackActive"));
+                case "adm-5" -> longVal(snap, "webRelayConfiguredCount") >= 1;
+                case "adm-mobile-detectors" -> Boolean.TRUE.equals(snap.get("mobileDetectorConfigured"));
+                case "spec-ups-offline" -> Boolean.TRUE.equals(snap.get("upsDrillTriggered"));
+                default -> false;
+            };
+            if (confirmed) {
+                matched++;
+            }
+        }
+        return matched;
+    }
+
+    private static long longVal(Map<String, Object> snap, String key) {
+        Object val = snap.get(key);
+        return val instanceof Number n ? n.longValue() : 0L;
+    }
+
+    static boolean isPdfBoxNotoSansSafe(String text) {
+        if (text == null || text.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp < 0x20 || cp == 0x7F) {
+                continue;
+            }
+            // NotoSans-Regular.ttf embedded in PdfDocumentBuilder supports Latin, Greek, Cyrillic,
+            // and general punctuation/symbols; non-European scripts (Arabic, Devanagari, Bengali, CJK)
+            // fall back to '?' in PDFBox, so detect them cleanly and substitute canonical English titles.
+            boolean supported = (cp <= 0x052F) // Basic Latin, Latin-1/Ext, Greek, Cyrillic
+                    || (cp >= 0x1E00 && cp <= 0x2BFF); // Latin Extended Additional, General Punctuation, Arrows, Symbols
+            if (!supported) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static String resolvePdfSafeLabTitle(String cleanLabId, String rawTitle) {
+        String cleaned = sanitizePdfLabText(rawTitle);
+        if (!"-".equals(cleaned) && isPdfBoxNotoSansSafe(cleaned)) {
+            return cleaned;
+        }
+        String key = cleanLabId == null ? "" : cleanLabId.trim().toLowerCase(Locale.ROOT);
+        String canonical = CANONICAL_LAB_TITLES.get(key);
+        if (canonical != null) {
+            return canonical;
+        }
+        return key.isEmpty() || "-".equals(key)
+                ? "OSCAR Hands-On Training Module"
+                : "OSCAR Hands-On Training Module (" + key + ")";
+    }
+
+    private static String sanitizePdfTrackOrId(String raw) {
+        String cleaned = sanitizePdfLabText(raw);
+        if (isPdfBoxNotoSansSafe(cleaned)) {
+            return cleaned;
+        }
+        String ascii = cleaned.replaceAll("[^A-Za-z0-9._:/ -]", "").trim();
+        return ascii.isEmpty() ? "-" : ascii;
+    }
+
+    private static String sanitizePdfStatus(String raw) {
+        String cleaned = sanitizePdfLabText(raw);
+        if ("-".equals(cleaned)) {
+            return "COMPLETED";
+        }
+        if (isPdfBoxNotoSansSafe(cleaned)) {
+            return cleaned.toUpperCase(Locale.ROOT);
+        }
+        return "COMPLETED";
+    }
+
+    private static String computeSha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     /**
