@@ -236,7 +236,7 @@ public final class SandboxSampleAssets {
         lane.laneOptionsConfig.ffmpegConfig = List.of(cam);
 
         SpreadsheetParser parser = new SpreadsheetParser();
-        parser.getRetentionPolicyConfig().archiveEnabled = false;
+        parser.getRetentionPolicyConfig().archiveEnabled = true;
         return parser.serialize(List.of(lane));
     }
 

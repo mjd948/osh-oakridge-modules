@@ -3841,7 +3841,21 @@ public final class SubsystemHealthBackfillWorker {
 
             if (hub != null && hub.getModuleRegistry() != null) {
                 for (IModule<?> mod : hub.getModuleRegistry().getLoadedModules()) {
-                    if (mod instanceof LaneSystem lane && lane.getUniqueIdentifier() != null) {
+                    if (mod instanceof MobileDetectorSystem mob && mob.getUniqueIdentifier() != null) {
+                        String uid = mob.getUniqueIdentifier().trim();
+                        String label = nonBlankOr(mob.getName(), uid);
+                        String model = detectMobileModelFromMembers(mob.getMembers().values());
+                        String family = inferMobileFamilyFromModel(model);
+                        liveTargetsByUid.put(uid, new LiveTargetMeta(uid, label, family, model, "", true));
+                        mobileSystemUids.add(uid);
+                        for (Object member : mob.getMembers().values()) {
+                            if (member instanceof org.sensorhub.api.system.ISystemDriver drv && drv.getUniqueIdentifier() != null) {
+                                String mUid = drv.getUniqueIdentifier().trim();
+                                memberToParentUid.put(mUid, uid);
+                                mobileSystemUids.add(mUid);
+                            }
+                        }
+                    } else if (mod instanceof LaneSystem lane && lane.getUniqueIdentifier() != null) {
                         String uid = lane.getUniqueIdentifier().trim();
                         String label = nonBlankOr(lane.getName(), uid);
                         String family = detectLaneFamilyFromMembers(lane.getMembers().values());
@@ -3854,20 +3868,6 @@ public final class SubsystemHealthBackfillWorker {
                                 if (member instanceof FFMPEGSensorBase<?>) {
                                     cameraSystemUids.add(mUid);
                                 }
-                            }
-                        }
-                    } else if (mod instanceof MobileDetectorSystem mob && mob.getUniqueIdentifier() != null) {
-                        String uid = mob.getUniqueIdentifier().trim();
-                        String label = nonBlankOr(mob.getName(), uid);
-                        String model = detectMobileModelFromMembers(mob.getMembers().values());
-                        String family = inferMobileFamilyFromModel(model);
-                        liveTargetsByUid.put(uid, new LiveTargetMeta(uid, label, family, model, "", true));
-                        mobileSystemUids.add(uid);
-                        for (Object member : mob.getMembers().values()) {
-                            if (member instanceof org.sensorhub.api.system.ISystemDriver drv && drv.getUniqueIdentifier() != null) {
-                                String mUid = drv.getUniqueIdentifier().trim();
-                                memberToParentUid.put(mUid, uid);
-                                mobileSystemUids.add(mUid);
                             }
                         }
                     }
@@ -4202,6 +4202,7 @@ public final class SubsystemHealthBackfillWorker {
                 if (member == null) continue;
                 String cls = member.getClass().getName().toLowerCase(Locale.ROOT);
                 if (cls.contains("rs350")) return "RS-350";
+                if (cls.contains("phone")) return "OSCAR-MIKE Phone";
                 if (cls.contains("d5")) return "Kromek D5";
                 if (cls.contains("d3s")) return "Kromek D3S";
             }

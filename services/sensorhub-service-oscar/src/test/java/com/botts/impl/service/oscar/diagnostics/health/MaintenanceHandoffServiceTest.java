@@ -613,6 +613,41 @@ public class MaintenanceHandoffServiceTest {
                 true, "alice", new Object(), store, knownTargets, null));
     }
 
+    @Test
+    public void lab24SampleOscarSr1ReceiptDecodesAndResolvesDemoLane01GammaAlignment() throws Exception {
+        String sampleFrame = "OSCAR-SR:1:1/1/A49502E3:NCF9Y5U/PLC09Q1C1CPRPIY8BTT-MBSR27%MWUA MF5KFQEHT:AKNA4EGUC4D.NIUR4076TF/:6Z$TCO41MND-TIJNTGS0E8QDI/1H9G4D1BMJQO%SKE7AQVNW85ZQ7KP%KSP0PV67%KNX:P0$O5UUD 5O3M/HC/XOY9UB/AP6L2:IK*H58N2OLSSO6%Q9GNTAJQI2V$7.GN6H1PJMJBE:64T*KU4U9MSM/MN:E6X3.CN7YTT+D44SX1LR9R77OO2PCWHP5H9-I76P/09C.NL:T$2SDIDI6V2IDBW2B7T+6D8IJ-MRC+FX836FW2:V30H7 PUGEE+CLOVJ-939HKXIDMT4L6TBW8YGSOGWYIZ*GES4LI8P88GM5%MG 667H0459RALU7WZAWUU6J-E";
+        byte[] decodedBytes = MaintenanceHandoffService.decodeQrFrames(
+                MaintenanceHandoffService.RECEIPT_QR_PREFIX, List.of(sampleFrame));
+        JsonObject receiptJson = JsonParser.parseString(new String(decodedBytes, StandardCharsets.UTF_8)).getAsJsonObject();
+
+        Path stateDir = tempFolder.newFolder("lab24-sample-receipt").toPath();
+        Instant now = Instant.parse("2026-12-29T12:00:00Z");
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        SubsystemHealthStore store = new SubsystemHealthStore(
+                stateDir, 90, clock, LoggerFactory.getLogger(MaintenanceHandoffServiceTest.class));
+        DiagnosticIndicator ind = new DiagnosticIndicator();
+        ind.indicatorId = "ind-demo-align";
+        ind.ruleId = "oscar.builtin.gamma.channel-alignment";
+        ind.dtcCode = "DIAG-GAMMA-ALIGNMENT";
+        ind.targetUid = "urn:osh:system:lane:demo-lane-01";
+        ind.targetLabel = "DemoLane01";
+        ind.state = IndicatorState.ACTIVE.name();
+        store.saveIndicators(List.of(ind));
+
+        MaintenanceHandoffService svc = new MaintenanceHandoffService(
+                store.rootDir(), clock, LoggerFactory.getLogger(MaintenanceHandoffServiceTest.class));
+        KnownTargetDirectory known = new KnownTargetDirectory();
+        known.register("urn:osh:system:lane:demo-lane-01", "DemoLane01", AnnotationScopeType.LANE);
+
+        Map<String, Object> preview = svc.importServiceReceipt(receiptJson, true, "supervisor", new Object(), store, known, null);
+        assertEquals(1, ((Number) preview.get("wouldApplyEntries")).intValue());
+        assertEquals(0, ((Number) preview.get("unmatchedEntries")).intValue());
+
+        Map<String, Object> applied = svc.importServiceReceipt(receiptJson, false, "supervisor", new Object(), store, known, null);
+        assertEquals(1, ((Number) applied.get("indicatorsUpdated")).intValue());
+        assertEquals(1, ((Number) applied.get("annotationsCreated")).intValue());
+    }
+
     // =========================================================================
     // 5. REST Endpoints & RBAC Enforcement via SystemDiagnosticsServlet
     // =========================================================================

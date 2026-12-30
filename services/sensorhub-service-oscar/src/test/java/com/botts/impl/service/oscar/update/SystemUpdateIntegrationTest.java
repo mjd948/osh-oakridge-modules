@@ -4,6 +4,7 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.update;
 
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
@@ -50,6 +51,7 @@ public class SystemUpdateIntegrationTest {
             mockGitHub = null;
         }
         System.clearProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION);
+        System.clearProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
         if (tempDir != null && Files.exists(tempDir)) {
             try (var walk = Files.walk(tempDir)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(p -> {
@@ -588,6 +590,35 @@ public class SystemUpdateIntegrationTest {
         assertEquals(200, secondApply.status);
         assertFalse("Fresh upgrade request must clear stale cancel-wait.json",
                 Files.exists(tempDir.resolve("cancel-wait.json")));
+    }
+
+    @Test
+    public void sandboxModeReturnsSimulated200CheckWithoutReachingGitHub() throws Exception {
+        tempDir = Files.createTempDirectory("oscar-system-update-sandbox-test");
+        System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "4.6.5");
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+
+        var logger = LoggerFactory.getLogger(SystemUpdateIntegrationTest.class);
+        SystemUpdateHostBridge bridge = new SystemUpdateHostBridge(tempDir, logger);
+        // Unreachable port proves POST /check never performs an external network call in sandbox mode
+        SystemUpdateReleaseChecker checker = new SystemUpdateReleaseChecker("http://127.0.0.1:1/ORNL/oscar", logger);
+        SystemUpdateServlet servlet = new SystemUpdateServlet(null, bridge, checker, logger);
+
+        MockResponse resp = invokeServlet(
+                servlet, "POST", "/check", "admin", true, "XMLHttpRequest",
+                "{\"force\":true,\"channel\":\"stable\"}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(200, resp.status);
+        JsonObject body = JsonParser.parseString(resp.bodyString()).getAsJsonObject();
+        assertTrue(body.get("ok").getAsBoolean());
+        assertTrue(body.get("simulated").getAsBoolean());
+        assertTrue(body.get("sandboxMode").getAsBoolean());
+        assertEquals("4.6.5", body.get("currentVersion").getAsString());
+        assertEquals("4.6.5", body.get("latestVersion").getAsString());
+        assertFalse(body.get("updateAvailable").getAsBoolean());
+        assertEquals("stable", body.get("channel").getAsString());
+        assertTrue(body.get("message").getAsString().contains("network-isolated"));
+        assertTrue(body.has("latestRelease"));
+        assertTrue(body.getAsJsonObject("latestRelease").get("upToDate").getAsBoolean());
     }
 
     private static final class MockResponse {

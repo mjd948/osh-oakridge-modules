@@ -19,6 +19,7 @@ import com.botts.api.service.bucket.IBucketStore;
 import com.botts.impl.service.oscar.IFileHandler;
 import com.botts.impl.service.oscar.OSCARServiceConfig;
 import com.botts.impl.service.oscar.OSCARServiceModule;
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.botts.impl.system.lane.LaneSystem;
 import com.botts.impl.system.lane.config.LaneConfig;
 import org.sensorhub.api.common.SensorHubException;
@@ -361,22 +362,25 @@ public class SpreadsheetHandler implements IFileHandler {
     void syncRetentionPolicyFromModules() {
         SpreadsheetParser.RetentionPolicyConfig retention = parser.getRetentionPolicyConfig();
         retention.readFromOscarConfig(resolveOscarConfig());
-        if (reg == null)
-            return;
-        for (IModule<?> module : reg.getLoadedModules()) {
-            Object cfg = module.getConfiguration();
-            if (cfg == null)
-                continue;
-            String className = cfg.getClass().getName();
-            if ("com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig".equals(className)) {
-                readDailyFileConfig(cfg, retention);
-            } else if ("org.sensorhub.impl.database.system.SystemDriverDatabaseConfig".equals(className)) {
-                Object dbConfig = getFieldValue(cfg, "dbConfig");
-                if (dbConfig != null)
-                    readArchiveConfig(getFieldValue(dbConfig, "archive"), retention);
-            } else if ("org.sensorhub.impl.datastore.postgis.database.OscarTieredObsSystemDatabaseConfig".equals(className)) {
-                readArchiveConfig(getFieldValue(cfg, "archive"), retention);
+        if (reg != null) {
+            for (IModule<?> module : reg.getLoadedModules()) {
+                Object cfg = module.getConfiguration();
+                if (cfg == null)
+                    continue;
+                String className = cfg.getClass().getName();
+                if ("com.botts.impl.service.dailyfile.DailyFileJournalServiceConfig".equals(className)) {
+                    readDailyFileConfig(cfg, retention);
+                } else if ("org.sensorhub.impl.database.system.SystemDriverDatabaseConfig".equals(className)) {
+                    Object dbConfig = getFieldValue(cfg, "dbConfig");
+                    if (dbConfig != null)
+                        readArchiveConfig(getFieldValue(dbConfig, "archive"), retention);
+                } else if ("org.sensorhub.impl.datastore.postgis.database.OscarTieredObsSystemDatabaseConfig".equals(className)) {
+                    readArchiveConfig(getFieldValue(cfg, "archive"), retention);
+                }
             }
+        }
+        if (TrainingSandboxEnvironment.isSandboxMode()) {
+            retention.archiveEnabled = true;
         }
     }
 
@@ -467,7 +471,8 @@ public class SpreadsheetHandler implements IFileHandler {
     private static void writeArchiveConfig(Object archive, SpreadsheetParser.RetentionPolicyConfig retention) {
         if (archive == null)
             return;
-        setFieldValue(archive, "enabled", retention.archiveEnabled);
+        boolean effectiveEnabled = !TrainingSandboxEnvironment.isSandboxMode() && retention.archiveEnabled;
+        setFieldValue(archive, "enabled", effectiveEnabled);
         setEnumFieldValue(archive, "storageMode", retention.archiveStorageMode);
         setFieldValue(archive, "hotRetentionDays", retention.archiveHotRetentionDays);
         setFieldValue(archive, "parquetPrimaryArchiveDelayMinutes", retention.archiveParquetPrimaryDelayMinutes);

@@ -2,6 +2,7 @@ package org.sensorhub.impl.security.session;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -47,8 +48,33 @@ final class UsbBackupControlBridge {
     private static final Pattern WINDOWS_DRIVE = Pattern.compile("^[A-Za-z]:?$");
     private static final Pattern UUID_TOKEN = Pattern.compile("^[A-Za-z0-9-]{4,64}$");
 
+    static final String SANDBOX_PRACTICE_BACKUP_KEY =
+            "# OSCAR TRAINING SANDBOX — SIMULATED NON-OPERATIONAL RECOVERY KEY\n"
+                    + "# DO NOT USE FOR PRODUCTION BACKUPS\n"
+                    + "OSCAR-SANDBOX-PRACTICE-KEY-0000-0000-0000-0000\n";
+    private static final String SANDBOX_DRIVE_ID = "OSCAR-SANDBOX-NVME";
+    private static final String SANDBOX_MOUNT_PATH = "/srv/oscar-sandbox-nvme";
+
     private final Path controlDir;
     private final Logger log;
+    private final Object sandboxLock = new Object();
+    private boolean sandboxConfigured = true;
+    private String sandboxMode = "continual";
+    private int sandboxIntervalMinutes = 15;
+    private String sandboxFilesystem = "ntfs";
+    private String sandboxDriveState = "ATTACHED";
+    private int sandboxSnapshotSeq = 1;
+    private String sandboxLastSnapshotAt = Instant.now().toString();
+    private JsonObject sandboxActiveJob = null;
+
+    static boolean isSandboxMode() {
+        String prop = System.getProperty("oscar.sandbox.mode");
+        if (prop != null && !prop.isBlank()) {
+            return "true".equalsIgnoreCase(prop.trim()) || "1".equals(prop.trim());
+        }
+        String env = System.getenv("OSCAR_SANDBOX_MODE");
+        return env != null && ("true".equalsIgnoreCase(env.trim()) || "1".equals(env.trim()));
+    }
 
     UsbBackupControlBridge(Path identityStoreFile, Logger log) {
         Path legacyFallback = (identityStoreFile != null && identityStoreFile.getParent() != null)
@@ -90,6 +116,9 @@ final class UsbBackupControlBridge {
     }
 
     JsonObject readStatus() {
+        if (isSandboxMode()) {
+            return readSandboxStatus();
+        }
         Path statusFile = controlDir.resolve("status.json");
         if (Files.isRegularFile(statusFile)) {
             try {
@@ -120,6 +149,9 @@ final class UsbBackupControlBridge {
     }
 
     synchronized JsonObject submitAction(JsonObject body, String adminUsername) throws IOException {
+        if (isSandboxMode()) {
+            return submitSandboxAction(body, adminUsername);
+        }
         if (body == null) {
             throw new IllegalArgumentException("Request body is required.");
         }
@@ -251,6 +283,9 @@ final class UsbBackupControlBridge {
     }
 
     synchronized String exportBackupKey(String adminUsername) throws IOException {
+        if (isSandboxMode()) {
+            return SANDBOX_PRACTICE_BACKUP_KEY;
+        }
         String requestId = UUID.randomUUID().toString();
         Path escrowFile = controlDir.resolve("escrow-" + requestId + ".key");
         Files.deleteIfExists(escrowFile);
@@ -287,6 +322,167 @@ final class UsbBackupControlBridge {
         }
         throw new IllegalStateException(
                 "Host USB backup agent did not supply backup-key.txt within 8 seconds. Confirm the host agent is active.");
+    }
+
+    private JsonObject readSandboxStatus() {
+        synchronized (sandboxLock) {
+            boolean attached = "ATTACHED".equals(sandboxDriveState);
+            JsonObject status = new JsonObject();
+            status.addProperty("agentActive", true);
+            status.addProperty("sandboxSimulated", true);
+            status.addProperty("hostPlatform", "linux");
+            status.addProperty("updatedAt", Instant.now().toString());
+            status.addProperty("configured", sandboxConfigured);
+            status.addProperty("mode", sandboxMode);
+            status.addProperty("intervalMinutes", sandboxIntervalMinutes);
+            status.addProperty("mountPath", attached ? SANDBOX_MOUNT_PATH : "");
+            status.addProperty("filesystem", sandboxFilesystem);
+            status.addProperty("fsUuid", SANDBOX_DRIVE_ID);
+            status.addProperty("driveLabel", SANDBOX_DRIVE_ID);
+            status.addProperty("timerActive", "continual".equals(sandboxMode));
+            status.addProperty("driveState", sandboxDriveState);
+            status.addProperty("backupKeyPresent", true);
+            status.addProperty("driveTotalBytes", 2_000_398_934_016L);
+            status.addProperty("driveFreeBytes", 1_864_000_000_000L);
+            status.addProperty("backupUsedBytes", 136_398_934_016L);
+
+            JsonObject snapshot = new JsonObject();
+            snapshot.addProperty("snapshotId", "sandbox-snap-" + sandboxSnapshotSeq);
+            snapshot.addProperty("oscarVersion", "4.6.5");
+            snapshot.addProperty("backupMode", sandboxMode);
+            snapshot.addProperty("createdAt", sandboxLastSnapshotAt);
+            snapshot.addProperty("postgresLsn", "0/1A00000" + (sandboxSnapshotSeq % 10));
+            snapshot.addProperty("archivePackCount", 12 + sandboxSnapshotSeq);
+            snapshot.addProperty("statePackCount", 4);
+            snapshot.addProperty("immutableStateFileCount", 64);
+            status.add("latestSnapshot", snapshot);
+
+            JsonObject carrier = new JsonObject();
+            carrier.addProperty("device", "/dev/nvme0n1");
+            carrier.addProperty("partition", "/dev/nvme0n1p1");
+            carrier.addProperty("model", "OSCAR Virtual USB NVMe (Training Sandbox)");
+            carrier.addProperty("transport", "usb");
+            carrier.addProperty("sizeBytes", 2_000_398_934_016L);
+            carrier.addProperty("sizeHuman", "2.0 TB");
+            carrier.addProperty("fstype", sandboxFilesystem);
+            carrier.addProperty("label", SANDBOX_DRIVE_ID);
+            carrier.addProperty("uuid", SANDBOX_DRIVE_ID);
+            carrier.addProperty("mountpoint", attached ? SANDBOX_MOUNT_PATH : "");
+            carrier.addProperty("isConfiguredCarrier", true);
+            JsonArray drives = new JsonArray();
+            drives.add(carrier);
+            status.add("candidateDrives", drives);
+
+            if (sandboxActiveJob != null) {
+                status.add("activeJob", sandboxActiveJob.deepCopy());
+            }
+            return status;
+        }
+    }
+
+    private JsonObject submitSandboxAction(JsonObject body, String adminUsername) {
+        if (body == null) {
+            throw new IllegalArgumentException("Request body is required.");
+        }
+        String rawAction = optString(body, "action").toLowerCase(Locale.ROOT);
+        String action = switch (rawAction) {
+            case "backup-now" -> "sync";
+            case "reconnect" -> "attach";
+            case "mode" -> "set-mode";
+            default -> rawAction;
+        };
+        if (!ALLOWED_ACTIONS.contains(action)) {
+            throw new IllegalArgumentException("Unsupported USB backup action: " + rawAction);
+        }
+
+        String nowIso = Instant.now().toString();
+        String actor = (adminUsername == null || adminUsername.isBlank()) ? "admin" : adminUsername;
+        String message;
+        synchronized (sandboxLock) {
+            switch (action) {
+                case "eject" -> {
+                    sandboxDriveState = "SAFE_TO_UNPLUG";
+                    message = "SAFE TO UNPLUG: Simulated USB NVMe (" + SANDBOX_DRIVE_ID
+                            + ") has been flushed and cleanly unmounted (in-memory sandbox simulation).";
+                }
+                case "attach" -> {
+                    sandboxDriveState = "ATTACHED";
+                    sandboxSnapshotSeq++;
+                    sandboxLastSnapshotAt = nowIso;
+                    message = "Reconnected simulated USB NVMe (" + SANDBOX_DRIVE_ID
+                            + ") and completed incremental sync (in-memory sandbox simulation).";
+                }
+                case "set-mode" -> {
+                    String mode = optString(body, "mode").toLowerCase(Locale.ROOT);
+                    int interval = optInt(body, "intervalMinutes", sandboxIntervalMinutes);
+                    if (!ALLOWED_MODES.contains(mode)) {
+                        throw new IllegalArgumentException("Mode must be continual, occasional, or disabled.");
+                    }
+                    if (interval < 5 || interval > 1440) {
+                        throw new IllegalArgumentException("Interval minutes must be between 5 and 1440.");
+                    }
+                    sandboxMode = mode;
+                    sandboxIntervalMinutes = interval;
+                    message = "Updated simulated USB backup mode to " + mode + " (interval " + interval + " min).";
+                }
+                case "sync" -> {
+                    if (!"ATTACHED".equals(sandboxDriveState)) {
+                        throw new IllegalArgumentException(
+                                "Simulated USB NVMe drive is currently ejected; reconnect/attach the drive before running a backup.");
+                    }
+                    sandboxSnapshotSeq++;
+                    sandboxLastSnapshotAt = nowIso;
+                    message = "Completed simulated incremental backup snapshot sandbox-snap-" + sandboxSnapshotSeq
+                            + " to " + SANDBOX_DRIVE_ID + ".";
+                }
+                case "verify" -> {
+                    boolean deep = optBoolean(body, "deep", false);
+                    message = deep
+                            ? "Deep simulated SHA-256 verification passed across all backup packs on " + SANDBOX_DRIVE_ID + "."
+                            : "Quick simulated manifest verification passed on " + SANDBOX_DRIVE_ID + ".";
+                }
+                case "prepare-drive" -> {
+                    String fs = optString(body, "filesystem").isEmpty()
+                            ? sandboxFilesystem
+                            : optString(body, "filesystem").toLowerCase(Locale.ROOT);
+                    String mode = optString(body, "mode").isEmpty()
+                            ? sandboxMode
+                            : optString(body, "mode").toLowerCase(Locale.ROOT);
+                    int interval = optInt(body, "intervalMinutes", sandboxIntervalMinutes);
+                    if (!ALLOWED_FILESYSTEMS.contains(fs)) {
+                        throw new IllegalArgumentException("Filesystem must be ntfs or ext4.");
+                    }
+                    if (!"continual".equals(mode) && !"occasional".equals(mode)) {
+                        throw new IllegalArgumentException("Initial mode must be continual or occasional.");
+                    }
+                    if (interval < 5 || interval > 1440) {
+                        throw new IllegalArgumentException("Interval minutes must be between 5 and 1440.");
+                    }
+                    sandboxConfigured = true;
+                    sandboxFilesystem = fs;
+                    sandboxMode = mode;
+                    sandboxIntervalMinutes = interval;
+                    sandboxDriveState = "ATTACHED";
+                    sandboxSnapshotSeq++;
+                    sandboxLastSnapshotAt = nowIso;
+                    message = "Prepared simulated USB NVMe carrier " + SANDBOX_DRIVE_ID
+                            + " (mode=" + mode + ", filesystem=" + fs + ").";
+                }
+                case "refresh-status" -> message = "Refreshed simulated USB NVMe inventory (" + SANDBOX_DRIVE_ID + ").";
+                default -> throw new IllegalArgumentException("Unsupported USB backup action: " + rawAction);
+            }
+
+            JsonObject job = new JsonObject();
+            job.addProperty("requestId", UUID.randomUUID().toString());
+            job.addProperty("action", rawAction);
+            job.addProperty("state", "SUCCEEDED");
+            job.addProperty("startedAt", nowIso);
+            job.addProperty("finishedAt", nowIso);
+            job.addProperty("requestedBy", actor);
+            job.addProperty("message", message);
+            sandboxActiveJob = job;
+        }
+        return readSandboxStatus();
     }
 
     private void writeRequestAtomically(Map<String, Object> req) throws IOException {

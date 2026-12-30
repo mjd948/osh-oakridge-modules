@@ -8,6 +8,7 @@ import com.botts.impl.service.oscar.OSCARServiceConfig;
 import com.botts.impl.service.oscar.eml.EmlPluginHandler;
 import com.botts.impl.service.oscar.extensions.PmTilesHeader;
 import com.botts.impl.service.oscar.extensions.RuntimeExtensionsManager;
+import com.botts.impl.service.oscar.spreadsheet.SpreadsheetHandler;
 import com.botts.impl.service.oscar.spreadsheet.SpreadsheetParser;
 import com.botts.impl.service.oscar.update.SystemUpdateHostBridge;
 import com.botts.impl.service.oscar.uff.UffSeekableSource;
@@ -35,7 +36,9 @@ import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.module.ModuleEvent;
 import org.sensorhub.api.security.ISecurityManager;
 import org.sensorhub.api.security.IUserInfo;
+import org.sensorhub.api.security.IUserRegistry;
 import org.sensorhub.impl.SensorHub;
+import org.sensorhub.impl.security.session.OscarIdentityStore;
 import org.sensorhub.impl.utils.rad.RADHelper;
 import org.sensorhub.impl.utils.rad.eml.EmlEvaluationResult;
 import org.sensorhub.impl.utils.rad.eml.EmlLaneParameters;
@@ -249,7 +252,7 @@ public class TrainingSandboxIntegrationTest {
         assertEquals("SWT03", TrainingSandboxEnvironment.PLATE_1);
         assertEquals("M50M1", TrainingSandboxEnvironment.PLATE_2);
 
-        // 1. Tutorial 1-lane CSV parses cleanly with archiveEnabled=false
+        // 1. Tutorial 1-lane CSV parses cleanly with archiveEnabled=true and passes strict retention validation
         SandboxSampleAssets.SamplePayload csvPayload = SandboxSampleAssets.buildSample(
                 SandboxSampleAssets.FILE_TUTORIAL_CSV, 10099, 8554);
         assertNotNull(csvPayload);
@@ -258,7 +261,8 @@ public class TrainingSandboxIntegrationTest {
         assertEquals(1, parsedLanes.size());
         assertEquals("DemoLane01", parsedLanes.get(0).name);
         assertTrue(parsedLanes.get(0).name.length() <= 12);
-        assertFalse(parser.getRetentionPolicyConfig().archiveEnabled);
+        assertTrue(parser.getRetentionPolicyConfig().archiveEnabled);
+        SpreadsheetHandler.validateRetentionPolicy(parser.getRetentionPolicyConfig(), null, true);
 
         // 1b. JNI H.264 synthetic moving tractor-trailer MP4 encodes cleanly with zero external CLI ffmpeg binary
         Path testMp4 = tempRoot.resolve("jni-container-test.mp4");
@@ -632,6 +636,19 @@ public class TrainingSandboxIntegrationTest {
                             startedVer.get("mobileDetectorConfigured").getAsBoolean());
                     assertEquals(1, startedVer.get("onlineMobileDetectorCount").getAsInt());
                     assertEquals(rs350Port, startedJson.getAsJsonObject("loopbackEndpoints").get("rs350Port").getAsInt());
+
+                    // 6. SubsystemHealthManager immediately includes newly loaded MobileDetectorSystem in mobileUnits
+                    Path healthStateDir = tempRoot.resolve("mobile-health-state");
+                    Files.createDirectories(healthStateDir);
+                    var mobileHealthMgr = new com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager(
+                            realHub, cfg, healthStateDir, logger);
+                    Map<String, Object> healthPayload = mobileHealthMgr.getSubsystemsPayload(null, null, false, 30);
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> mobileUnits = (List<Map<String, Object>>) healthPayload.get("mobileUnits");
+                    assertNotNull(mobileUnits);
+                    assertEquals("Expected newly loaded PatrolRS350 immediately in mobileUnits", 1, mobileUnits.size());
+                    assertEquals("PatrolRS350", mobileUnits.get(0).get("label"));
+                    assertEquals("RS-350", mobileUnits.get(0).get("deviceModel"));
                 }
             } finally {
                 realHub.stop();
@@ -870,7 +887,7 @@ public class TrainingSandboxIntegrationTest {
             if ((envVer == null || envVer.isBlank() || "local".equalsIgnoreCase(envVer.trim()))
                     && !Files.isRegularFile(java.nio.file.Paths.get("/opt/oscar/changelog.md"))
                     && !Files.isRegularFile(java.nio.file.Paths.get("changelog.md"))) {
-                assertEquals("4.6.4", resolvedDefaultVersion);
+                assertEquals("4.6.5", resolvedDefaultVersion);
             }
 
             System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "v4.4.2");
@@ -1130,6 +1147,183 @@ public class TrainingSandboxIntegrationTest {
             assertTrue("Expected DIAG-GAMMA-ALIGNMENT in seeded health", jsonDump.contains("DIAG-GAMMA-ALIGNMENT"));
             assertTrue("Expected DIAG-GAMMA-HIGH-REPEAT in seeded health", jsonDump.contains("DIAG-GAMMA-HIGH-REPEAT"));
             assertTrue("Expected DIAG-CAM-OPTICS-OCR in seeded health", jsonDump.contains("DIAG-CAM-OPTICS-OCR"));
+        }
+    }
+
+    @Test
+    public void phase0FixesVerifyMysteryCodes4And5CanonicalCertificateOfflineMapSsoUsersAndInjectDuration() throws Exception {
+        tempRoot = Files.createTempDirectory("oscar-sandbox-phase0-test-");
+        System.setProperty(TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        System.setProperty(TrainingSandboxEnvironment.PROP_ACADEMY_MODE, "true");
+        System.setProperty(TrainingSandboxEnvironment.PROP_ACADEMY_OWNER, "academy.trainee");
+        System.setProperty(TrainingSandboxManager.PROP_WORK_DIR, tempRoot.resolve("work").toString());
+        System.setProperty("oscar.sandbox.rapiscanPort1", "0");
+        System.setProperty("oscar.sandbox.rapiscanPort2", "0");
+        System.setProperty("oscar.sandbox.webRelayPort1", "0");
+        System.setProperty("oscar.sandbox.webRelayPort2", "0");
+        System.setProperty("oscar.sandbox.rs350Port", "0");
+        System.setProperty("oscar.sandbox.skipRtsp", "true");
+        System.setProperty("oscar.sandbox.skipAutoStage", "true");
+
+        var logger = LoggerFactory.getLogger(TrainingSandboxIntegrationTest.class);
+        Map<String, IUserInfo> liveUsers = new LinkedHashMap<>();
+        liveUsers.put("admin", buildUserInfo("admin", List.of("admin")));
+        liveUsers.put("operator1", buildUserInfo("operator1", List.of("operator")));
+
+        IUserRegistry mockUserReg = (IUserRegistry) Proxy.newProxyInstance(
+                TrainingSandboxIntegrationTest.class.getClassLoader(),
+                new Class<?>[]{IUserRegistry.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "values" -> new ArrayList<>(liveUsers.values());
+                    case "get" -> liveUsers.get(args[0]);
+                    case "containsKey" -> liveUsers.containsKey(args[0]);
+                    case "size" -> liveUsers.size();
+                    default -> null;
+                });
+
+        ISecurityManager mockSec = (ISecurityManager) Proxy.newProxyInstance(
+                TrainingSandboxIntegrationTest.class.getClassLoader(),
+                new Class<?>[]{ISecurityManager.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getUserInfo" -> liveUsers.get(args[0]);
+                    case "getUserRegistry" -> mockUserReg;
+                    default -> null;
+                });
+
+        ISensorHub hub = (ISensorHub) Proxy.newProxyInstance(
+                TrainingSandboxIntegrationTest.class.getClassLoader(),
+                new Class<?>[]{ISensorHub.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getSecurityManager" -> mockSec;
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    case "toString" -> "MockPhase0Hub";
+                    default -> null;
+                });
+
+        OSCARServiceConfig cfg = new OSCARServiceConfig();
+        cfg.nodeId = "sandbox-phase0-node";
+        RuntimeExtensionsManager extMgr = new RuntimeExtensionsManager(
+                hub,
+                cfg,
+                new EmlPluginHandler(hub, logger, cfg, tempRoot.resolve("eml")),
+                logger,
+                tempRoot.resolve("ext"),
+                tempRoot.resolve("maps"),
+                () -> {});
+        OscarIdentityStore idStore = new OscarIdentityStore(hub, mockSec, tempRoot.resolve("identity.json"), false, logger);
+
+        try (TrainingSandboxManager manager = new TrainingSandboxManager(hub, null, extMgr, logger)) {
+            manager.start();
+            TrainingSandboxServlet servlet = new TrainingSandboxServlet(hub, manager, logger);
+
+            // 1. Lab 3.3 phantom pre-verification: @academy-system, academyOwner, and external SSO users are excluded;
+            //    only genuinely added local practice users increment practiceUserOrTokenCount.
+            liveUsers.put("@academy-system", buildUserInfo("@academy-system", List.of("admin")));
+            liveUsers.put("academy.trainee", buildUserInfo("academy.trainee", List.of("admin")));
+            liveUsers.put("sso.trusted", buildUserInfo("sso.trusted", List.of("operator")));
+            idStore.ensureProfile("sso.trusted").authSource = "trusted-header";
+            liveUsers.put("sso.oidc", buildUserInfo("sso.oidc", List.of("operator")));
+            idStore.ensureProfile("sso.oidc").authSource = "oidc";
+            liveUsers.put("sso.academy", buildUserInfo("sso.academy", List.of("operator")));
+            idStore.ensureProfile("sso.academy").authSource = "academy";
+            liveUsers.put("sso.header", buildUserInfo("sso.header", List.of("operator")));
+            idStore.ensureProfile("sso.header").authSource = "header";
+            assertEquals("Academy & external SSO accounts must not pre-verify Lab 3.3",
+                    0, manager.countPracticeUsersAndTokens(idStore));
+
+            liveUsers.put("practice_op2", buildUserInfo("practice_op2", List.of("operator")));
+            idStore.ensureProfile("practice_op2").authSource = "local";
+            assertEquals("Locally created practice user must verify Lab 3.3",
+                    1, manager.countPracticeUsersAndTokens(idStore));
+
+            // 2. Lab S.7 offlineMapActive uses mapInfo.get("active") (not stale "available")
+            assertEquals(Boolean.FALSE, manager.buildVerificationSnapshot().get("offlineMapActive"));
+            SandboxSampleAssets.SamplePayload pmPayload = SandboxSampleAssets.buildSample(
+                    SandboxSampleAssets.FILE_SAMPLE_PMTILES, 10099, 8554);
+            extMgr.getOfflineMapManager().uploadAndActivate(
+                    SandboxSampleAssets.FILE_SAMPLE_PMTILES,
+                    "Sandbox Map",
+                    true,
+                    new ByteArrayInputStream(pmPayload.bytes()),
+                    "/sensorhub/oscar/extensions");
+            assertEquals(Boolean.TRUE, manager.buildVerificationSnapshot().get("offlineMapActive"));
+
+            // 3. P0 #3 Mystery Triage disposition codes 4 & 5 fixed:
+            //    norm_eml accepts 4 & 9999 (rejects 5); gamma_alarm accepts 1, 2, 5 (rejects 4).
+            String normDrillId1 = (String) manager.injectMysteryTriageScenarioForTesting("norm_eml", 1).get("drillId");
+            Map<String, Object> normCode4 = manager.gradeMysteryTriage(normDrillId1, 4, "NONE");
+            assertEquals(Boolean.TRUE, normCode4.get("passed"));
+            assertEquals(List.of(4, 9999), normCode4.get("acceptedCodes"));
+
+            String normDrillId2 = (String) manager.injectMysteryTriageScenarioForTesting("norm_eml", 1).get("drillId");
+            Map<String, Object> normCode5 = manager.gradeMysteryTriage(normDrillId2, 5, "NONE");
+            assertEquals(Boolean.FALSE, normCode5.get("passed"));
+
+            for (int validGammaCode : List.of(1, 2, 5)) {
+                String gId = (String) manager.injectMysteryTriageScenarioForTesting("gamma_alarm", 1).get("drillId");
+                Map<String, Object> gRes = manager.gradeMysteryTriage(gId, validGammaCode, "REQUESTED");
+                assertEquals("Expected gamma_alarm to accept Code " + validGammaCode, Boolean.TRUE, gRes.get("passed"));
+                assertEquals(List.of(1, 2, 5), gRes.get("acceptedCodes"));
+                assertFalse("gamma_alarm rationale must not mention non-existent NII radiograph",
+                        String.valueOf(gRes.get("rationale")).contains("NII radiograph"));
+            }
+            String gId4 = (String) manager.injectMysteryTriageScenarioForTesting("gamma_alarm", 1).get("drillId");
+            Map<String, Object> gammaCode4 = manager.gradeMysteryTriage(gId4, 4, "REQUESTED");
+            assertEquals("Expected gamma_alarm to reject Code 4 (NORM)", Boolean.FALSE, gammaCode4.get("passed"));
+
+            // 4. Lab 1.5 injectScenario returns estimatedDurationSeconds + busyOccupancy for vehicle passes
+            manager.quiesceLoopbackServersForTesting();
+            Map<String, Object> gammaInject = manager.injectScenario("gamma_alarm", 1);
+            assertEquals(4, gammaInject.get("estimatedDurationSeconds"));
+            assertEquals(Boolean.TRUE, gammaInject.get("busyOccupancy"));
+            manager.quiesceLoopbackServersForTesting();
+            Map<String, Object> extInject = manager.injectScenario("extended_9998", 1);
+            assertEquals(10, extInject.get("estimatedDurationSeconds"));
+            assertEquals(Boolean.TRUE, extInject.get("busyOccupancy"));
+            manager.quiesceLoopbackServersForTesting();
+            Map<String, Object> faultInject = manager.injectScenario("fault_gamma_high", 1);
+            assertFalse(faultInject.containsKey("estimatedDurationSeconds"));
+
+            // 5. Certificate carries display labId + canonicalId, cross-checks server signals via canonicalId,
+            //    resolves non-Latin titles via canonicalId, honors totalVisibleLabs, and avoids header overlap.
+            manager.injectScenario("ups_on_battery", 1);
+            String certJsonReq = """
+                    {
+                      "traineeName": "Port Operator",
+                      "totalVisibleLabs": 23,
+                      "format": "json",
+                      "completedLabs": [
+                        {"trackId": "specialty", "labId": "S.7", "canonicalId": "adm-4", "title": "运行时扩展地图", "status": "verified"},
+                        {"trackId": "specialty", "labId": "S.9", "canonicalId": "spec-ups-offline", "title": "UPS 断电演练", "status": "verified"}
+                      ]
+                    }
+                    """;
+            MockResp jsonReceipt = invoke(servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    certJsonReq.getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, jsonReceipt.status);
+            JsonObject receiptObj = JsonParser.parseString(jsonReceipt.bodyString()).getAsJsonObject();
+            assertEquals(2L, receiptObj.get("verifiedLabs").getAsLong());
+            assertEquals(23, receiptObj.get("visibleLabCount").getAsInt());
+            assertEquals(2L, receiptObj.get("serverCrossCheckedLabs").getAsLong());
+
+            String certPdfReq = certJsonReq.replace("\"format\": \"json\",", "");
+            MockResp pdfResp = invoke(servlet, "POST", "/certificate", "operator1",
+                    Map.of("X-Requested-With", "XMLHttpRequest"),
+                    certPdfReq.getBytes(StandardCharsets.UTF_8));
+            assertEquals(200, pdfResp.status);
+            try (PDDocument doc = Loader.loadPDF(pdfResp.body.toByteArray())) {
+                String text = new PDFTextStripper().getText(doc);
+                assertTrue("Expected '2 / 23' visible labs denominator:\n" + text, text.contains("2 / 23"));
+                assertTrue("Expected display labId S.7:\n" + text, text.contains("S.7"));
+                assertTrue("Expected canonical title for adm-4:\n" + text, text.contains("Runtime Extensions"));
+                assertTrue("Expected canonical title for spec-ups-offline:\n" + text, text.contains("UPS Power-Loss Alerts"));
+                assertTrue("Expected unbroken single-line title:\n" + text,
+                        text.contains("Hands-On Training Completion Record"));
+                assertTrue("Expected Generated timestamp on dedicated line:\n" + text, text.contains("Generated:"));
+                assertFalse("Must never contain missing-glyph corruption:\n" + text, text.contains("???"));
+            }
         }
     }
 

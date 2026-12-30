@@ -2805,7 +2805,7 @@ public final class SubsystemHealthManager {
             outageMaps.add(g.toMap());
         }
         List<Map<String, Object>> mobileMaps = new ArrayList<>();
-        for (var m : eval.mobileUnits()) {
+        for (var m : mergeLoadedMobileUnits(eval.mobileUnits())) {
             mobileMaps.add(m.toMap());
         }
         List<Map<String, Object>> annotationMaps = new ArrayList<>();
@@ -3947,7 +3947,7 @@ public final class SubsystemHealthManager {
         }
         m.put("activeIndicators", active);
         m.put("correlatedOutageGroupCount", eval.correlatedOutageGroups().size());
-        m.put("mobileUnitCount", eval.mobileUnits().size());
+        m.put("mobileUnitCount", mergeLoadedMobileUnits(eval.mobileUnits()).size());
         ActiveDiagnosticsExtensionState ext = this.activeExtensionState;
         m.put("rules", ext.ruleRegistry().buildSupportBundleSummary(effectiveConfig(ext)));
         m.put("backfill", getBackfillStatus().toMap());
@@ -4372,13 +4372,78 @@ public final class SubsystemHealthManager {
         return "GENERIC_RPM";
     }
 
+    private List<MobileUnitSummary> mergeLoadedMobileUnits(List<MobileUnitSummary> evaluatedUnits) {
+        List<MobileUnitSummary> merged = new ArrayList<>();
+        Set<String> seenUids = new LinkedHashSet<>();
+        if (evaluatedUnits != null) {
+            for (MobileUnitSummary m : evaluatedUnits) {
+                if (m == null) {
+                    continue;
+                }
+                merged.add(m);
+                if (m.deviceUid() != null && !m.deviceUid().isBlank()) {
+                    seenUids.add(m.deviceUid().trim());
+                }
+            }
+        }
+        if (hub != null && hub.getModuleRegistry() != null) {
+            Collection<IModule<?>> loaded = hub.getModuleRegistry().getLoadedModules();
+            if (loaded != null) {
+                for (IModule<?> mod : loaded) {
+                    if (!(mod instanceof MobileDetectorSystem mobile)) {
+                        continue;
+                    }
+                    String uid = mobile.getUniqueIdentifier();
+                    if ((uid == null || uid.isBlank()) && mobile.getConfiguration() != null) {
+                        uid = LaneSystem.resolveConfiguredUniqueIdentifier(mobile.getConfiguration());
+                    }
+                    if (uid == null || uid.isBlank()) {
+                        uid = mobile.getLocalID();
+                    }
+                    if (uid == null || uid.isBlank() || !seenUids.add(uid.trim())) {
+                        continue;
+                    }
+                    String label = BuiltInRuleHelpers.safeLabel(mobile.getName(), uid);
+                    String model = detectMobileModel(mobile);
+                    String status = mobile.getCurrentError() != null
+                            ? Severity.CRITICAL.name()
+                            : (mobile.isStarted() ? Severity.OK.name() : Severity.ADVISORY.name());
+                    merged.add(new MobileUnitSummary(
+                            uid.trim(),
+                            label,
+                            model,
+                            "live",
+                            status,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            0.0,
+                            0.0,
+                            List.of()
+                    ));
+                }
+            }
+        }
+        return merged;
+    }
+
     private static String detectMobileModel(MobileDetectorSystem mobile) {
-        for (Object member : mobile.getMembers().values()) {
-            if (member == null) continue;
-            String cls = member.getClass().getName().toLowerCase(Locale.ROOT);
-            if (cls.contains("rs350")) return "RS-350";
-            if (cls.contains("d5")) return "Kromek D5";
-            if (cls.contains("d3s")) return "Kromek D3S";
+        if (mobile.getMembers() != null) {
+            for (Object member : mobile.getMembers().values()) {
+                if (member == null) continue;
+                String cls = member.getClass().getName().toLowerCase(Locale.ROOT);
+                if (cls.contains("rs350")) return "RS-350";
+                if (cls.contains("phone")) return "OSCAR-MIKE Phone";
+                if (cls.contains("d5")) return "Kromek D5";
+                if (cls.contains("d3s")) return "Kromek D3S";
+            }
+        }
+        if (mobile.getConfiguration() instanceof com.botts.impl.system.lane.mobile.config.MobileDetectorConfig mcfg
+                && mcfg.detectorConfig instanceof com.botts.impl.system.lane.config.PhoneRPMConfig) {
+            return "OSCAR-MIKE Phone";
         }
         return "RS-350";
     }

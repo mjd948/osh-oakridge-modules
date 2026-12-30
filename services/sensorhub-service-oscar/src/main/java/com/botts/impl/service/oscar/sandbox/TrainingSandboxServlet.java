@@ -229,12 +229,22 @@ public final class TrainingSandboxServlet extends HttpServlet {
                     } else if (body.has("labs") && body.get("labs").isJsonArray()) {
                         labsArr = body.getAsJsonArray("labs");
                     }
+                    int totalVisibleLabs = 0;
+                    if (body.has("totalVisibleLabs") && body.get("totalVisibleLabs").isJsonPrimitive()) {
+                        try {
+                            totalVisibleLabs = Math.max(0, body.get("totalVisibleLabs").getAsInt());
+                        } catch (Exception ignored) {
+                            totalVisibleLabs = 0;
+                        }
+                    }
                     if (labsArr != null) {
                         for (JsonElement el : labsArr) {
                             if (el != null && el.isJsonObject()) {
                                 JsonObject o = el.getAsJsonObject();
                                 String rawLabId = optStr(o, "labId");
                                 String rawCanonicalId = optStr(o, "canonicalId");
+                                String displayLabId = !rawLabId.isEmpty() ? rawLabId : rawCanonicalId;
+                                String effectiveCanonicalId = !rawCanonicalId.isEmpty() ? rawCanonicalId : displayLabId;
                                 String rawTitle = optStr(o, "title");
                                 String rawCanonicalTitle = optStr(o, "canonicalTitle");
                                 String effectiveTitle = (!rawTitle.isEmpty() && TrainingSandboxManager.isPdfBoxNotoSansSafe(rawTitle))
@@ -242,7 +252,8 @@ public final class TrainingSandboxServlet extends HttpServlet {
                                         : (!rawCanonicalTitle.isEmpty() ? rawCanonicalTitle : rawTitle);
                                 records.add(new TrainingSandboxManager.CompletedLabRecord(
                                         optStr(o, "trackId"),
-                                        !rawLabId.isEmpty() ? rawLabId : rawCanonicalId,
+                                        displayLabId,
+                                        effectiveCanonicalId,
                                         effectiveTitle,
                                         optStr(o, "status")));
                             }
@@ -250,7 +261,7 @@ public final class TrainingSandboxServlet extends HttpServlet {
                     }
                     String authenticatedUser = OscarServletSecurity.resolveUsername(req);
                     TrainingSandboxManager.CertificateReceipt receipt =
-                            manager.buildCompletionCertificateReceipt(traineeName, authenticatedUser, records);
+                            manager.buildCompletionCertificateReceipt(traineeName, authenticatedUser, records, totalVisibleLabs);
                     resp.setHeader("X-OSCAR-Certificate-SHA256", receipt.sha256Digest());
                     if ("json".equalsIgnoreCase(requestedFormat)) {
                         sendJson(resp, HttpServletResponse.SC_OK, receipt.receiptJson());

@@ -264,8 +264,15 @@ public class PdfDocumentBuilder implements Closeable {
             metaLines.addAll(wrapText(regularFont, 8.5f, windowLine, innerWidth));
         }
 
+        String reportTitle = meta.reportTitle() != null ? meta.reportTitle() : "";
+        String generatedText = "Generated: " + UTC_TIMESTAMP_FMT.format(generatedAt);
+        float titleWidth = measureTextWidth(boldFont, 15.5f, reportTitle);
+        float genWidth = measureTextWidth(regularFont, 8f, generatedText);
+        boolean stackGeneratedLine = (titleWidth + genWidth + 16f) > (width - 26f);
+        float extraHeaderHeight = stackGeneratedLine ? 11f : 0f;
+
         float lineStep = 12f;
-        float bannerHeight = 36f + metaLines.size() * lineStep + 10f;
+        float bannerHeight = 36f + extraHeaderHeight + metaLines.size() * lineStep + 10f;
         ensureSpace(bannerHeight + 10f);
 
         float topY = cursorY;
@@ -281,17 +288,23 @@ public class PdfDocumentBuilder implements Closeable {
         contentStream.addRect(MARGIN_X, bottomY, 4.5f, bannerHeight);
         contentStream.fill();
 
-        // Report Title (exact string preserved for semantic extraction)
+        // Report Title (exact single-line string preserved for semantic extraction)
         float titleBaselineY = topY - 22f;
-        drawText(boldFont, 15.5f, Color.WHITE, MARGIN_X + 14f, titleBaselineY, meta.reportTitle());
+        drawText(boldFont, 15.5f, Color.WHITE, MARGIN_X + 14f, titleBaselineY, reportTitle);
 
-        // Top-right badge & generation timestamp
-        String generatedText = "Generated: " + UTC_TIMESTAMP_FMT.format(generatedAt);
-        float genWidth = measureTextWidth(regularFont, 8f, generatedText);
-        drawText(regularFont, 8f, SLATE_300, MARGIN_X + width - 12f - genWidth, titleBaselineY + 1f, generatedText);
+        // Generation timestamp: draw top-right when it fits cleanly, or stack directly
+        // beneath the title baseline so long report titles never overlap the timestamp.
+        float dividerY;
+        if (stackGeneratedLine) {
+            float genBaselineY = titleBaselineY - 11f;
+            drawText(regularFont, 8f, SLATE_300, MARGIN_X + 14f, genBaselineY, generatedText);
+            dividerY = genBaselineY - 8f;
+        } else {
+            drawText(regularFont, 8f, SLATE_300, MARGIN_X + width - 12f - genWidth, titleBaselineY + 1f, generatedText);
+            dividerY = titleBaselineY - 8f;
+        }
 
         // Subtle divider line inside banner
-        float dividerY = titleBaselineY - 8f;
         contentStream.setStrokingColor(new Color(30, 41, 59));
         contentStream.setLineWidth(0.6f);
         contentStream.moveTo(MARGIN_X + 14f, dividerY);

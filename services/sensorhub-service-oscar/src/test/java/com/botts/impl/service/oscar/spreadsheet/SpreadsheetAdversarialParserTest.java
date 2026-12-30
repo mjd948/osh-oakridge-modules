@@ -244,4 +244,28 @@ public class SpreadsheetAdversarialParserTest {
         assertEquals(30, liveConfig.videoRetentionConfig.secondaryFrameRetentionDays);
         assertEquals(30, handler.getParser().getRetentionPolicyConfig().secondaryFrameRetentionDays);
     }
+
+    @Test
+    public void sandboxExportForcesValidArchiveEnabledWhileProductionValidatorStaysStrict() throws Exception {
+        FileSystemBucketStore store = new FileSystemBucketStore(tmp.newFolder("sandbox-csv-rt").toPath());
+        SpreadsheetHandler handler = new SpreadsheetHandler(null, store,
+                LoggerFactory.getLogger(SpreadsheetAdversarialParserTest.class), new OSCARServiceConfig());
+        handler.getParser().getRetentionPolicyConfig().archiveEnabled = false;
+
+        System.setProperty(com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment.PROP_SANDBOX_MODE, "true");
+        try {
+            handler.syncRetentionPolicyFromModules();
+            assertTrue("Sandbox CSV export must emit archiveEnabled=true for valid round-trip",
+                    handler.getParser().getRetentionPolicyConfig().archiveEnabled);
+            SpreadsheetHandler.validateRetentionPolicy(handler.getParser().getRetentionPolicyConfig(), null, true);
+
+            // Production safety invariant in validateRetentionPolicy() remains strictly enforced
+            SpreadsheetParser.RetentionPolicyConfig disabled = new SpreadsheetParser.RetentionPolicyConfig();
+            disabled.archiveEnabled = false;
+            assertThrows(IllegalArgumentException.class,
+                    () -> SpreadsheetHandler.validateRetentionPolicy(disabled, null, true));
+        } finally {
+            System.clearProperty(com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment.PROP_SANDBOX_MODE);
+        }
+    }
 }

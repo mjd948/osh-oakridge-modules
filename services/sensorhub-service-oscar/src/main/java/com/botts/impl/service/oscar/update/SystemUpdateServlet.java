@@ -4,6 +4,7 @@
  *******************************************************************************/
 package com.botts.impl.service.oscar.update;
 
+import com.botts.impl.service.oscar.sandbox.TrainingSandboxEnvironment;
 import com.botts.impl.service.oscar.security.OscarServletSecurity;
 import org.sensorhub.impl.security.session.OscarSettingsAuditLog;
 import com.google.gson.Gson;
@@ -18,6 +19,7 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
 /**
  * Administrator-only HTTP servlet mounted at {@code /sensorhub/oscar/system-update/*}.
@@ -109,6 +111,40 @@ public final class SystemUpdateServlet extends HttpServlet {
                             ? bridge.getReleaseChannel()
                             : SystemUpdateReleaseChecker.normalizeChannel(requestedChannel);
                     String cur = bridge.resolveCurrentVersion();
+                    if (TrainingSandboxEnvironment.isSandboxMode()) {
+                        String simMsg = "Training Sandbox is network-isolated from GitHub Releases; showing simulated current-release check.";
+                        JsonObject simLatest = new JsonObject();
+                        simLatest.addProperty("checkedAt", Instant.now().toString());
+                        simLatest.addProperty("requiresGitHubLogin", false);
+                        simLatest.addProperty("channel", channel);
+                        simLatest.addProperty("isPrerelease", "dev".equals(channel) || cur.contains("-"));
+                        simLatest.addProperty("latestVersion", cur);
+                        simLatest.addProperty("currentVersion", cur);
+                        simLatest.addProperty("tagName", "v" + cur);
+                        simLatest.addProperty("releaseTitle", "OSCAR v" + cur + " (Training Sandbox)");
+                        simLatest.addProperty("notesSummary", simMsg);
+                        simLatest.addProperty("releasePageUrl", "https://github.com/ORNL/oscar/releases");
+                        simLatest.addProperty("assetFileName", "oscar-" + cur + ".zip");
+                        simLatest.addProperty("downloadUrl", "");
+                        simLatest.addProperty("assetAvailable", false);
+                        simLatest.addProperty("comparison", 0);
+                        simLatest.addProperty("updateAvailable", false);
+                        simLatest.addProperty("upToDate", true);
+                        simLatest.addProperty("inPlaceCompatible", true);
+                        simLatest.addProperty("simulated", true);
+
+                        JsonObject simResp = bridge.readStatus(simLatest);
+                        simResp.addProperty("ok", true);
+                        simResp.addProperty("simulated", true);
+                        simResp.addProperty("sandboxMode", true);
+                        simResp.addProperty("currentVersion", cur);
+                        simResp.addProperty("latestVersion", cur);
+                        simResp.addProperty("updateAvailable", false);
+                        simResp.addProperty("channel", channel);
+                        simResp.addProperty("message", simMsg);
+                        sendJson(resp, HttpServletResponse.SC_OK, simResp);
+                        break;
+                    }
                     try {
                         JsonObject release = checker.checkLatestRelease(cur, channel, force);
                         sendJson(resp, HttpServletResponse.SC_OK, bridge.readStatus(release));

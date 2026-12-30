@@ -860,19 +860,7 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
             var loaded = hub.getModuleRegistry().getLoadedModules();
             if (loaded != null) {
                 for (var mod : loaded) {
-                    if (mod instanceof LaneSystem lane) {
-                        String uid = lane.getUniqueIdentifier();
-                        if ((uid == null || uid.isBlank()) && lane.getConfiguration() != null) {
-                            uid = LaneSystem.resolveConfiguredUniqueIdentifier(lane.getConfiguration());
-                        }
-                        if (uid != null && !uid.isBlank()) {
-                            activeUids.add(uid);
-                        }
-                        String name = lane.getName();
-                        if (name != null && !name.isBlank()) {
-                            activeNames.add(name);
-                        }
-                    } else if (mod instanceof MobileDetectorSystem mobile) {
+                    if (mod instanceof MobileDetectorSystem mobile) {
                         String uid = mobile.getUniqueIdentifier();
                         if ((uid == null || uid.isBlank()) && mobile.getConfiguration() != null) {
                             uid = LaneSystem.resolveConfiguredUniqueIdentifier(mobile.getConfiguration());
@@ -881,6 +869,18 @@ public final class SystemDiagnosticsServlet extends HttpServlet {
                             activeUids.add(uid);
                         }
                         String name = mobile.getName();
+                        if (name != null && !name.isBlank()) {
+                            activeNames.add(name);
+                        }
+                    } else if (mod instanceof LaneSystem lane) {
+                        String uid = lane.getUniqueIdentifier();
+                        if ((uid == null || uid.isBlank()) && lane.getConfiguration() != null) {
+                            uid = LaneSystem.resolveConfiguredUniqueIdentifier(lane.getConfiguration());
+                        }
+                        if (uid != null && !uid.isBlank()) {
+                            activeUids.add(uid);
+                        }
+                        String name = lane.getName();
                         if (name != null && !name.isBlank()) {
                             activeNames.add(name);
                         }

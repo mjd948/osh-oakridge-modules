@@ -210,8 +210,10 @@ public class ModuleI18nParityTest {
                 ModuleI18nResolver.trConfigExact(Locale.FRENCH, LaneConfig.class, "autoDelete.label", null));
         assertEquals("Activar análisis EML",
                 ModuleI18nResolver.trConfigExact(SPANISH, RapiscanRPMConfig.EMLConfig.class, "emlEnabled.label", null));
-        assertEquals("Personnalisée",
+        assertEquals("Personnalisée (RTSP / FFmpeg)",
                 ModuleI18nResolver.trConfigExact(Locale.FRENCH, CustomCameraConfig.class, "type.name", null));
+        assertEquals("Custom (RTSP / FFmpeg)",
+                ModuleI18nResolver.trConfigExact(Locale.ENGLISH, CustomCameraConfig.class, "type.name", null));
         assertEquals("Σύστημα λωρίδας",
                 ModuleI18nResolver.trConfigExact(GREEK, LaneConfig.class, "module.name", null));
         assertEquals("OSCAR-MIKE Phone",

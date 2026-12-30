@@ -36,7 +36,7 @@ public class RapiscanRPMConfig extends RPMConfig {
         public boolean isCollimated = false;
 
         @DisplayInfo(label = "Lane Width (m)", desc = "Width of the lane in meters")
-        public double laneWidth = 4.82f;
+        public double laneWidth = 4.82;
 
     }
 

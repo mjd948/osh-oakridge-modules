@@ -55,6 +55,7 @@ import org.slf4j.Logger;
 
 import java.awt.Color;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -108,7 +109,7 @@ public final class TrainingSandboxManager implements Closeable {
     public static final String TRACK_SPECIALTY = "specialty";
     public static final int MAX_PRESENCE_ENTRIES = 128;
     public static final int MAX_PRESENCE_PARTICIPANTS = 8;
-    static final String FALLBACK_OSCAR_VERSION = "4.6.4";
+    static final String FALLBACK_OSCAR_VERSION = "4.6.5";
 
     private static final Map<String, String> CANONICAL_LAB_TITLES = Map.ofEntries(
             Map.entry("op-0", "OSCAR Fundamentals, Roles, Sign-In & Shift Ergonomics"),
@@ -153,7 +154,21 @@ public final class TrainingSandboxManager implements Closeable {
             "^##\\s+([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\\b");
     private static final Map<String, Object> INACTIVE_SANDBOX_STATUS = Map.of("sandboxMode", Boolean.FALSE);
 
-    public record CompletedLabRecord(String trackId, String labId, String labTitle, String status) {}
+    public record CompletedLabRecord(
+            String trackId,
+            String labId,
+            String canonicalId,
+            String labTitle,
+            String status
+    ) {
+        public CompletedLabRecord(String trackId, String labId, String labTitle, String status) {
+            this(trackId, labId, labId, labTitle, status);
+        }
+
+        public String effectiveCanonicalId() {
+            return (canonicalId != null && !canonicalId.isBlank()) ? canonicalId : labId;
+        }
+    }
     public record PresenceRecord(String tabId, String username, String activeTrack, long lastSeenEpochMs) {}
 
     private final ISensorHub hub;
@@ -713,6 +728,8 @@ public final class TrainingSandboxManager implements Closeable {
         res.put("laneSlot", slot);
         if (!isFaultOnly) {
             res.put("vehicleProfile", vehicleProfile.name());
+            res.put("estimatedDurationSeconds", extendedHold ? 10 : 4);
+            res.put("busyOccupancy", true);
         }
         res.put("message", message);
         return res;
@@ -864,6 +881,38 @@ public final class TrainingSandboxManager implements Closeable {
         String chosen = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
         lastMysteryScenario = chosen;
 
+        return startMysteryTriageDrill(chosen, slot, target);
+    }
+
+    Map<String, Object> injectMysteryTriageScenarioForTesting(String forcedScenario, Integer laneSlot) {
+        requireSandboxActive();
+        int slot = (laneSlot != null && laneSlot == 2) ? 2 : 1;
+        SandboxRapiscanLoopbackServer target = (slot == 2) ? rapiscan2 : rapiscan1;
+        if (target == null) {
+            throw new IllegalStateException("Sandbox Rapiscan loopback emulator is not started.");
+        }
+        target.quiesceAndResetSilently();
+        String chosen = (forcedScenario == null || forcedScenario.isBlank())
+                ? "gamma_alarm"
+                : forcedScenario.trim().toLowerCase(Locale.ROOT);
+        lastMysteryScenario = chosen;
+        return startMysteryTriageDrill(chosen, slot, target);
+    }
+
+    void quiesceLoopbackServersForTesting() {
+        if (rapiscan1 != null) {
+            rapiscan1.quiesceAndResetSilently();
+        }
+        if (rapiscan2 != null) {
+            rapiscan2.quiesceAndResetSilently();
+        }
+    }
+
+    private Map<String, Object> startMysteryTriageDrill(
+            String chosen,
+            int slot,
+            SandboxRapiscanLoopbackServer target
+    ) {
         List<Integer> acceptedCodes;
         boolean secRec;
         String rationale;
@@ -874,9 +923,9 @@ public final class TrainingSandboxManager implements Closeable {
                 rationale = "Medical Isotope (Code 3): Passenger vehicle carrying a recent radiopharmaceutical patient (Tc-99m/I-131). Confirm documentation during secondary screening.";
             }
             case "norm_eml" -> {
-                acceptedCodes = List.of(5, 9999);
+                acceptedCodes = List.of(4, 9999);
                 secRec = false;
-                rationale = "NORM / EML Non-Threat (Code 5 or 9999): Homogeneous bulk mineral/granite cargo matching naturally occurring radioactive material energy ratios.";
+                rationale = "NORM / EML Non-Threat (Code 4 or 9999) — distributed naturally occurring radiation cleared by EML or verified as NORM.";
             }
             case "neutron_alarm" -> {
                 acceptedCodes = List.of(1);
@@ -884,9 +933,9 @@ public final class TrainingSandboxManager implements Closeable {
                 rationale = "Contraband / SNM Alert (Code 1): Concurrent neutron + gamma detection requires immediate secondary inspection and supervisor escalation per SOP.";
             }
             default -> {
-                acceptedCodes = List.of(1, 2, 4);
+                acceptedCodes = List.of(1, 2, 5);
                 secRec = true;
-                rationale = "Gamma Alarm / High-Z Container Anomaly (Code 1, 2, or 4): Inspect NII radiograph, container OCR, and RIID secondary spectrum before final release.";
+                rationale = "Gamma Alarm / High-Z Container Anomaly (Code 1, 2, or 5) — inspect telemetry, waveform, and secondary findings before release.";
             }
         }
 
@@ -1308,6 +1357,8 @@ public final class TrainingSandboxManager implements Closeable {
             IdEncoder obsEncoder = hub.getIdEncoders().getObsIdEncoder();
             List<UnadjudicatedAlarmRef> pending = findUnadjudicatedAlarms(db, obsEncoder);
 
+            List<String> idx0FilePaths = seedSupervisorSampleN42Attachment();
+
             int idx = 0;
             for (UnadjudicatedAlarmRef ref : pending) {
                 LaneSystem owner = (lane2 != null
@@ -1321,6 +1372,7 @@ public final class TrainingSandboxManager implements Closeable {
                             1,
                             List.of("U-235", "Cs-137"),
                             Adjudication.SecondaryInspectionStatus.COMPLETED,
+                            idx0FilePaths,
                             TrainingSandboxEnvironment.CONTAINER_1,
                             "Training seed: Confirmed shielded SNM + Industrial co-occurrence at North Gate.");
                 } else if (idx == 1) {
@@ -1330,6 +1382,7 @@ public final class TrainingSandboxManager implements Closeable {
                             1,
                             List.of("Pu"),
                             Adjudication.SecondaryInspectionStatus.COMPLETED,
+                            List.of(),
                             TrainingSandboxEnvironment.CONTAINER_1,
                             "Training seed: Secondary gate confirmation pass for multi-pass vehicle correlation.");
                 } else if (idx == 2) {
@@ -1339,19 +1392,55 @@ public final class TrainingSandboxManager implements Closeable {
                             3,
                             List.of("Tc"),
                             Adjudication.SecondaryInspectionStatus.COMPLETED,
+                            List.of(),
                             TrainingSandboxEnvironment.PLATE_2,
                             "Training seed: Verified radiopharmaceutical outpatient passenger.");
                 }
                 idx++;
             }
 
-            // Leave 1 fresh un-adjudicated alarm on Lane 1 so queue/adjudication demos remain active too
+            // Leave 2 fresh un-adjudicated alarms (1 on DemoLane01/north-gate, 1 on DemoLane02/south-gate)
+            // so Bulk Adjudication (Lab 2.2) and priority queue demos have >= 2 live alarms ready
             if (cameraStreamer != null) {
                 cameraStreamer.triggerLaneTransit(1, false);
+                if (rapiscan2 != null) {
+                    cameraStreamer.triggerLaneTransit(2, false);
+                }
             }
             rapiscan1.injectScenarioAsync("gamma_alarm");
+            if (rapiscan2 != null) {
+                rapiscan2.injectScenarioAsync("gamma_alarm");
+            }
         } catch (Exception e) {
             log.debug("Supervisor dataset seeding completed with warning: {}", e.getMessage());
+        }
+    }
+
+    private List<String> seedSupervisorSampleN42Attachment() {
+        if (oscarModule == null || oscarModule.getBucketService() == null
+                || oscarModule.getBucketService().getBucketStore() == null) {
+            return List.of();
+        }
+        try {
+            IBucketStore store = oscarModule.getBucketService().getBucketStore();
+            if (!store.bucketExists(Constants.ADJUDICATION_BUCKET)) {
+                store.createBucket(Constants.ADJUDICATION_BUCKET);
+            }
+            String key = "sandbox-seed-cs137-co60.n42";
+            byte[] n42Bytes = SandboxSampleAssets.buildSampleN42Xml().getBytes(StandardCharsets.UTF_8);
+            store.putObject(
+                    Constants.ADJUDICATION_BUCKET,
+                    key,
+                    new ByteArrayInputStream(n42Bytes),
+                    Map.of("Content-Type", "application/xml"));
+            String relUri = store.getRelativeResourceURI(Constants.ADJUDICATION_BUCKET, key);
+            if (relUri != null && !relUri.isBlank()) {
+                return List.of(relUri);
+            }
+            return List.of(Constants.ADJUDICATION_BUCKET + "/" + key);
+        } catch (Exception e) {
+            log.debug("Failed seeding sandbox .n42 spectrum attachment: {}", e.getMessage());
+            return List.of();
         }
     }
 
@@ -1392,6 +1481,7 @@ public final class TrainingSandboxManager implements Closeable {
             int code,
             List<String> isotopes,
             Adjudication.SecondaryInspectionStatus secStatus,
+            List<String> filePaths,
             String vehicleId,
             String feedback
     ) {
@@ -1407,7 +1497,7 @@ public final class TrainingSandboxManager implements Closeable {
                     .adjudicationCode(code)
                     .isotopes(isotopes)
                     .secondaryInspectionStatus(secStatus)
-                    .filePaths(List.of())
+                    .filePaths(filePaths != null ? filePaths : List.of())
                     .occupancyObsId(encodedObsId)
                     .vehicleId(vehicleId)
                     .feedback(feedback)
@@ -1683,7 +1773,7 @@ public final class TrainingSandboxManager implements Closeable {
         if (extensionsManager != null) {
             try {
                 Map<String, Object> mapInfo = extensionsManager.getOfflineMapManager().getPublicActiveMapInfo("/sensorhub/oscar/extensions");
-                offlineMapActive = Boolean.TRUE.equals(mapInfo.get("available"));
+                offlineMapActive = Boolean.TRUE.equals(mapInfo.get("active"));
             } catch (Exception ignored) {
             }
             try {
@@ -1775,15 +1865,60 @@ public final class TrainingSandboxManager implements Closeable {
     }
 
     private int countPracticeUsersAndTokens() {
+        OscarIdentityStore idStore = hub != null ? BasicSessionAuthenticator.activeIdentityStoreForHub(hub) : null;
+        return countPracticeUsersAndTokens(idStore);
+    }
+
+    int countPracticeUsersAndTokens(OscarIdentityStore idStore) {
         int count = 0;
         try {
-            Set<String> baseline = initialLocalUserIds != null ? initialLocalUserIds : Set.of();
-            for (String current : snapshotLocalUserIds()) {
-                if (!baseline.contains(current)) {
+            Set<String> excludedIds = new HashSet<>(initialLocalUserIds != null ? initialLocalUserIds : Set.of());
+            excludedIds.add("@academy-system");
+            String academyOwner = TrainingSandboxEnvironment.getAcademyOwner();
+            if (academyOwner != null && !academyOwner.isBlank()) {
+                excludedIds.add(academyOwner.trim().toLowerCase(Locale.ROOT));
+            }
+
+            Map<String, String> authSourceByLowerUser = new HashMap<>();
+            if (idStore != null) {
+                List<OscarIdentityStore.UserProfileRecord> humanUsers = idStore.listHumanUsers();
+                if (humanUsers != null) {
+                    for (OscarIdentityStore.UserProfileRecord rec : humanUsers) {
+                        if (rec != null && rec.userId != null && !rec.userId.isBlank() && rec.authSource != null) {
+                            authSourceByLowerUser.put(rec.userId.trim().toLowerCase(Locale.ROOT), rec.authSource);
+                        }
+                    }
+                }
+            }
+
+            ISecurityManager sm = hub != null ? hub.getSecurityManager() : null;
+            IUserRegistry reg = sm != null ? sm.getUserRegistry() : null;
+            if (reg != null) {
+                for (IUserInfo u : reg.values()) {
+                    if (u == null || u.getId() == null || u.getId().isBlank()) {
+                        continue;
+                    }
+                    String rawId = u.getId().trim();
+                    String normId = rawId.toLowerCase(Locale.ROOT);
+                    if (excludedIds.contains(normId)) {
+                        continue;
+                    }
+                    String authSource = authSourceByLowerUser.get(normId);
+                    if (authSource == null && idStore != null) {
+                        OscarIdentityStore.UserProfileRecord prof = idStore.getProfile(rawId);
+                        if (prof == null) {
+                            prof = idStore.getProfile(normId);
+                        }
+                        if (prof != null) {
+                            authSource = prof.authSource;
+                        }
+                    }
+                    if (isExcludedExternalSsoAuthSource(authSource)) {
+                        continue;
+                    }
                     count++;
                 }
             }
-            OscarIdentityStore idStore = hub != null ? BasicSessionAuthenticator.activeIdentityStoreForHub(hub) : null;
             if (idStore != null) {
                 var fedTokens = idStore.listFederationTokens();
                 if (fedTokens != null) {
@@ -1797,6 +1932,20 @@ public final class TrainingSandboxManager implements Closeable {
         } catch (Exception ignored) {
         }
         return count;
+    }
+
+    static boolean isExcludedExternalSsoAuthSource(String authSource) {
+        if (authSource == null || authSource.isBlank()) {
+            return false;
+        }
+        if (OscarIdentityStore.isExternalSsoAuthSource(authSource)) {
+            return true;
+        }
+        String norm = authSource.trim().toLowerCase(Locale.ROOT);
+        return "trusted-header".equals(norm)
+                || "oidc".equals(norm)
+                || "academy".equals(norm)
+                || "header".equals(norm);
     }
 
     /**
@@ -1836,6 +1985,22 @@ public final class TrainingSandboxManager implements Closeable {
             String authenticatedUser,
             List<CompletedLabRecord> completedLabs
     ) throws IOException {
+        return buildCompletionCertificateReceipt(traineeName, authenticatedUser, completedLabs, 0);
+    }
+
+    /**
+     * Builds the canonical PDFBox Training Completion Record alongside a tamper-evident
+     * SHA-256 verification digest and JSON provenance receipt. Uses Noto-Sans-safe
+     * canonical English lab titles when non-Latin/non-European scripts (e.g., zh/hi/ar/bn/ur)
+     * are submitted so PDFBox never produces {@code ???????} placeholders while keeping the
+     * JAR free of 25+ MiB CJK/Indic/Arabic fonts.
+     */
+    public CertificateReceipt buildCompletionCertificateReceipt(
+            String traineeName,
+            String authenticatedUser,
+            List<CompletedLabRecord> completedLabs,
+            int totalVisibleLabs
+    ) throws IOException {
         String rawTrainee = resolveTraineeName(traineeName, authenticatedUser).replace("`", "").trim();
         String safeTrainee = isPdfBoxNotoSansSafe(rawTrainee) ? rawTrainee : "OSCAR Trainee";
         if (safeTrainee.isEmpty()) {
@@ -1855,7 +2020,13 @@ public final class TrainingSandboxManager implements Closeable {
         long verifiedLabs = rows.stream()
                 .filter(r -> "verified".equalsIgnoreCase(r.status()))
                 .count();
-        int visibleLabCount = Math.max(rows.size(), 1);
+        long manualLabs = rows.stream()
+                .filter(r -> "completed".equalsIgnoreCase(r.status()))
+                .count();
+        long completedLabCount = verifiedLabs + manualLabs;
+        int visibleLabCount = totalVisibleLabs > 0
+                ? Math.max(totalVisibleLabs, rows.size())
+                : Math.max(rows.size(), 1);
         long serverVerifiedSignals = countServerVerifiedLabs(rows, snap);
 
         String orgSopName = "Standard Radiation Portal SOP (Default)";
@@ -1900,16 +2071,17 @@ public final class TrainingSandboxManager implements Closeable {
 
         if (rows.isEmpty()) {
             tableRows.add(List.of(
-                    activeTrack.toUpperCase(Locale.ROOT),
+                    formatPdfTrackLabel(activeTrack),
                     "SANDBOX-SESSION",
                     "Interactive Sandbox Exploration",
                     "COMPLETED"));
             digestInput.append("|row=SANDBOX-SESSION:COMPLETED");
         } else {
             for (CompletedLabRecord r : rows) {
-                String trackCell = sanitizePdfTrackOrId(r.trackId());
+                String trackCell = formatPdfTrackLabel(r.trackId());
                 String labIdCell = sanitizePdfTrackOrId(r.labId());
-                String titleCell = resolvePdfSafeLabTitle(labIdCell, r.labTitle());
+                String canonicalKey = sanitizePdfTrackOrId(r.effectiveCanonicalId());
+                String titleCell = resolvePdfSafeLabTitle(canonicalKey, r.labTitle());
                 String statusCell = sanitizePdfStatus(r.status());
                 tableRows.add(List.of(trackCell, labIdCell, titleCell, statusCell));
                 digestInput.append("|row=").append(labIdCell).append(':').append(statusCell);
@@ -1934,13 +2106,22 @@ public final class TrainingSandboxManager implements Closeable {
                     now
             ));
 
+            String completedLabsSubtitle;
+            if (manualLabs > 0) {
+                completedLabsSubtitle = verifiedLabs + " auto-verified | " + manualLabs + " completed";
+            } else if (serverVerifiedSignals > 0) {
+                completedLabsSubtitle = verifiedLabs + " auto-verified | " + serverVerifiedSignals + " server-checked";
+            } else if (verifiedLabs > 0) {
+                completedLabsSubtitle = verifiedLabs + " auto-verified";
+            } else {
+                completedLabsSubtitle = trainingFlowSummary;
+            }
+
             pdf.drawKpiCards(List.of(
                     new PdfDocumentBuilder.KpiCard(
-                            "Verified Labs",
-                            verifiedLabs + " / " + visibleLabCount,
-                            serverVerifiedSignals > 0
-                                    ? ("Server-verified telemetry: " + serverVerifiedSignals + " labs")
-                                    : trainingFlowSummary,
+                            "Completed Labs",
+                            completedLabCount + " / " + visibleLabCount,
+                            completedLabsSubtitle,
                             PdfDocumentBuilder.ACCENT_GREEN),
                     new PdfDocumentBuilder.KpiCard(
                             "Practice Occupancies",
@@ -1988,6 +2169,7 @@ public final class TrainingSandboxManager implements Closeable {
         receiptJson.put("traineeName", safeTrainee);
         receiptJson.put("startedAt", startedAt.toString());
         receiptJson.put("generatedAt", now.toString());
+        receiptJson.put("completedLabs", completedLabCount);
         receiptJson.put("verifiedLabs", verifiedLabs);
         receiptJson.put("visibleLabCount", visibleLabCount);
         receiptJson.put("serverCrossCheckedLabs", serverVerifiedSignals);
@@ -2008,7 +2190,7 @@ public final class TrainingSandboxManager implements Closeable {
             if (r == null || !"verified".equalsIgnoreCase(r.status())) {
                 continue;
             }
-            String id = sanitizePdfTrackOrId(r.labId()).toLowerCase(Locale.ROOT);
+            String id = sanitizePdfTrackOrId(r.effectiveCanonicalId()).toLowerCase(Locale.ROOT);
             boolean confirmed = switch (id) {
                 case "op-1", "op-lane-map" -> longVal(snap, "onlineLaneCount") >= 1;
                 case "op-2" -> longVal(snap, "operatorAdjudicatedCount") >= 1;
@@ -2075,6 +2257,17 @@ public final class TrainingSandboxManager implements Closeable {
         return key.isEmpty() || "-".equals(key)
                 ? "OSCAR Hands-On Training Module"
                 : "OSCAR Hands-On Training Module (" + key + ")";
+    }
+
+    private static String formatPdfTrackLabel(String rawTrackId) {
+        String key = sanitizePdfTrackOrId(rawTrackId).toLowerCase(Locale.ROOT);
+        return switch (key) {
+            case "operator" -> "Operator Core";
+            case "supervisor" -> "Supervisor Core";
+            case "administrator" -> "Admin Core";
+            case "specialty" -> "Optional Specialty";
+            default -> sanitizePdfTrackOrId(rawTrackId);
+        };
     }
 
     private static String sanitizePdfTrackOrId(String raw) {

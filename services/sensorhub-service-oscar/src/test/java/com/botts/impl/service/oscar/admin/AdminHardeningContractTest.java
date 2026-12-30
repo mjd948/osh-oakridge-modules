@@ -17,6 +17,8 @@ import com.botts.impl.service.oscar.webid.WebIdResourceHandler;
 import com.botts.impl.system.lane.config.CustomCameraConfig;
 import com.botts.impl.system.lane.config.LaneConfig;
 import com.botts.impl.system.lane.config.LaneOptionsConfig;
+import com.botts.impl.system.lane.config.RapiscanRPMConfig;
+import com.botts.impl.system.lane.mobile.config.MobileDetectorConfig;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.Rule;
@@ -122,6 +124,60 @@ public class AdminHardeningContractTest {
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().contains("Variable expansion"));
         }
+    }
+
+    @Test
+    public void laneAndMobileUniqueIdAreAllowedAtCreateLockedOnEditAndLaneWidthUsesExactDouble() {
+        // 1. uniqueID is NOT locked at create time (not an infrastructure-locked field)
+        assertFalse(AdminModuleService.isLockedInfrastructureField(LaneConfig.class.getName(), "uniqueID"));
+        assertFalse(AdminModuleService.isLockedInfrastructureField(MobileDetectorConfig.class.getName(), "uniqueID"));
+
+        // 2. Edit summary lockedFields includes uniqueID for both LaneConfig and MobileDetectorConfig
+        assertTrue(AdminModuleService.lockedEditFieldsFor(LaneConfig.class.getName()).contains("uniqueID"));
+        assertTrue(AdminModuleService.lockedEditFieldsFor(MobileDetectorConfig.class.getName()).contains("uniqueID"));
+
+        // 3. Update allows unchanged uniqueID (and omits uniqueID cleanly) while rejecting mutations
+        LaneConfig existingLane = new LaneConfig();
+        existingLane.id = "lane-1";
+        existingLane.name = "DemoLane01";
+        existingLane.uniqueID = "demo-lane-01";
+        JsonObject existingLaneRaw = AdminConfigJsonCodec.toJsonObject(existingLane);
+
+        JsonObject unchangedLane = existingLaneRaw.deepCopy();
+        unchangedLane.addProperty("name", "DemoLane02");
+        AdminModuleService.enforceImmutableAfterCreateFields(
+                existingLaneRaw, unchangedLane, LaneConfig.class.getName());
+        assertEquals("demo-lane-01", unchangedLane.get("uniqueID").getAsString());
+
+        JsonObject modifiedLane = existingLaneRaw.deepCopy();
+        modifiedLane.addProperty("uniqueID", "mutated-lane-99");
+        IllegalArgumentException laneErr = assertThrows(IllegalArgumentException.class,
+                () -> AdminModuleService.enforceImmutableAfterCreateFields(
+                        existingLaneRaw, modifiedLane, LaneConfig.class.getName()));
+        assertTrue(laneErr.getMessage().contains("uniqueID"));
+
+        MobileDetectorConfig existingMob = new MobileDetectorConfig();
+        existingMob.id = "mob-1";
+        existingMob.name = "PatrolRS350";
+        existingMob.uniqueID = "patrol-rs350";
+        JsonObject existingMobRaw = AdminConfigJsonCodec.toJsonObject(existingMob);
+
+        JsonObject unchangedMob = existingMobRaw.deepCopy();
+        unchangedMob.addProperty("name", "PatrolUnit2");
+        AdminModuleService.enforceImmutableAfterCreateFields(
+                existingMobRaw, unchangedMob, MobileDetectorConfig.class.getName());
+        assertEquals("patrol-rs350", unchangedMob.get("uniqueID").getAsString());
+
+        JsonObject modifiedMob = existingMobRaw.deepCopy();
+        modifiedMob.addProperty("uniqueID", "mutated-mob-99");
+        IllegalArgumentException mobErr = assertThrows(IllegalArgumentException.class,
+                () -> AdminModuleService.enforceImmutableAfterCreateFields(
+                        existingMobRaw, modifiedMob, MobileDetectorConfig.class.getName()));
+        assertTrue(mobErr.getMessage().contains("uniqueID"));
+
+        // 4. Default EML laneWidth is exact double 4.82 (no float32 widening 4.820000171661377)
+        assertEquals("4.82", Double.toString(new RapiscanRPMConfig.EMLConfig().laneWidth));
+        assertEquals("4.82", Double.toString(new com.botts.impl.sensor.rapiscan.EMLConfig().laneWidth));
     }
 
     @Test

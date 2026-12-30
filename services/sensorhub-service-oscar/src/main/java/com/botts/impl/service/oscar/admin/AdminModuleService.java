@@ -50,6 +50,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -157,6 +158,11 @@ public final class AdminModuleService {
             ))
     );
 
+    private static final Map<String, Set<String>> IMMUTABLE_AFTER_CREATE_FIELDS = Map.of(
+            LaneConfig.class.getName(), Set.of("uniqueID"),
+            MobileDetectorConfig.class.getName(), Set.of("uniqueID")
+    );
+
     static boolean isLockedInfrastructureField(String configClassName, String fieldName) {
         if (configClassName == null || fieldName == null) {
             return false;
@@ -176,6 +182,22 @@ public final class AdminModuleService {
         List<String> sorted = new ArrayList<>(locked);
         sorted.sort(String::compareTo);
         return sorted;
+    }
+
+    static List<String> lockedEditFieldsFor(String configClassName) {
+        if (configClassName == null) {
+            return List.of();
+        }
+        Set<String> combined = new TreeSet<>();
+        Set<String> infra = LOCKED_INFRASTRUCTURE_FIELDS.get(configClassName);
+        if (infra != null) {
+            combined.addAll(infra);
+        }
+        Set<String> immutable = IMMUTABLE_AFTER_CREATE_FIELDS.get(configClassName);
+        if (immutable != null) {
+            combined.addAll(immutable);
+        }
+        return combined.isEmpty() ? List.of() : new ArrayList<>(combined);
     }
 
     static String classifyCautionTier(IModule<?> mod, String modClassName, String cfgClassName) {
@@ -403,6 +425,10 @@ public final class AdminModuleService {
         // Server-side lock filesystem and security-critical infrastructure fields while keeping
         // benign fields (name, autoStart, tuning/timeouts) editable.
         enforceLockedInfrastructureFields(existingRaw, safeIncoming, configClassName);
+
+        // Enforce fields that may be set at module creation time (e.g. Lane/Mobile uniqueID)
+        // but must remain immutable on subsequent updates so datastreams stay correlated.
+        enforceImmutableAfterCreateFields(existingRaw, safeIncoming, configClassName);
 
         // For BasicSessionConfig, strip any incoming secret mutations so OIDC/session secrets stay exclusively in /users.
         if (AdminConfigSecretGuard.isSessionSecurityConfigClass(configClassName)) {
@@ -864,7 +890,7 @@ public final class AdminModuleService {
         map.put("isProtectedSecurityModule", AdminConfigSecretGuard.isProtectedSecurityConfigClass(cfgClassName));
         map.put("isProtectedCoreModule", AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName));
         map.put("cautionTier", classifyCautionTier(mod, modClassName, cfgClassName));
-        map.put("lockedFields", lockedInfrastructureFieldsFor(cfgClassName));
+        map.put("lockedFields", lockedEditFieldsFor(cfgClassName));
         map.put("canStop", !NON_STOPPABLE_RUNTIME_MODULES.contains(modClassName)
                 && !(mod instanceof OSCARServiceModule));
         map.put("canDelete", !AdminConfigSecretGuard.isProtectedCoreSingletonModule(modClassName)
@@ -1646,6 +1672,44 @@ public final class AdminModuleService {
                     throw new IllegalArgumentException(
                             "Host-managed configuration section '" + key + "' cannot be cleared via the web console");
                 }
+            }
+        }
+    }
+
+    static void enforceImmutableAfterCreateFields(
+            JsonObject existingObj,
+            JsonObject incomingObj,
+            String defaultClassName
+    ) {
+        if (incomingObj == null) {
+            return;
+        }
+        String effectiveClass = extractObjClass(existingObj);
+        if (effectiveClass == null || effectiveClass.isBlank()) {
+            effectiveClass = defaultClassName;
+        }
+        if (effectiveClass == null) {
+            return;
+        }
+        Set<String> immutableKeys = IMMUTABLE_AFTER_CREATE_FIELDS.get(effectiveClass);
+        if (immutableKeys == null || immutableKeys.isEmpty()) {
+            return;
+        }
+        for (String immutableKey : immutableKeys) {
+            JsonElement prevVal = existingObj != null ? existingObj.get(immutableKey) : null;
+            if (incomingObj.has(immutableKey)) {
+                JsonElement inVal = incomingObj.get(immutableKey);
+                if (!jsonValuesEquivalentForLockedField(immutableKey, prevVal, inVal)) {
+                    String simpleName = effectiveClass.substring(effectiveClass.lastIndexOf('.') + 1);
+                    throw new IllegalArgumentException(
+                            "Field '" + immutableKey + "' on " + simpleName
+                                    + " is immutable after creation and cannot be modified via the web console");
+                }
+            }
+            if (prevVal != null) {
+                incomingObj.add(immutableKey, prevVal.deepCopy());
+            } else {
+                incomingObj.remove(immutableKey);
             }
         }
     }
