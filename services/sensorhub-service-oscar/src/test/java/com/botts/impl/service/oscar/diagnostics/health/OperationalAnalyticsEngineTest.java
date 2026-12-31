@@ -21,6 +21,7 @@ import com.botts.impl.service.oscar.diagnostics.SystemDiagnosticsServlet;
 import com.botts.impl.service.oscar.diagnostics.UpsStatusInspector;
 import com.botts.impl.service.oscar.diagnostics.health.OperationalAnalyticsEngine.OperationalAnalyticsSnapshot;
 import com.botts.impl.service.oscar.diagnostics.health.OperationalAnalyticsEngine.SpeedBin;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.BackfillStatus;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.FaultTick;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneHourRollup;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.LaneMonthOperationalSummary;
@@ -30,6 +31,9 @@ import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
 import com.botts.impl.service.oscar.reports.types.OperationalAnalyticsReport;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
@@ -906,6 +910,160 @@ public class OperationalAnalyticsEngineTest {
             pool.shutdownNow();
             pool.awaitTermination(5, TimeUnit.SECONDS);
         }
+    }
+
+    @Test
+    public void explicitMidnightBoundaryExcludesNextMonthAndTrimsPartialEdgeMonthsWithoutAffectingSlidingCache() throws Exception {
+        Instant now = Instant.parse("2026-06-15T12:00:00Z");
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        Path stateDir = tempFolder.newFolder("explicit-boundary-ops").toPath();
+        SubsystemHealthStore store = new SubsystemHealthStore(
+                stateDir, 90, clock, LoggerFactory.getLogger(OperationalAnalyticsEngineTest.class));
+
+        // Seed 37 closed months: 2023-01 through 2026-01 (48 hours on day 1-2 of each month, 100 occ/hr)
+        YearMonth firstYm = YearMonth.of(2023, 1);
+        for (int m = 0; m < 37; m++) {
+            YearMonth ym = firstYm.plusMonths(m);
+            long baseEpoch = ym.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+            List<LaneHourRollup> batch = new ArrayList<>();
+            for (int h = 0; h < 48; h++) {
+                LaneHourRollup r = new LaneHourRollup();
+                r.bucketHourEpochSec = baseEpoch + h * 3600L;
+                r.bucketHourUtc = SubsystemHealthModels.hourIso(r.bucketHourEpochSec);
+                r.laneUid = "urn:osh:system:lane:b01";
+                r.laneLabel = "Lane-B01";
+                r.equipmentFamily = "RAPISCAN_RPM";
+                r.occupancyCount = 100;
+                r.gammaAlarmCount = 2;
+                r.speedSampleCount = 50;
+                r.speedAbove8KphCount = 5;
+                r.speedModeKph = 7.0;
+                batch.add(r);
+            }
+            upsertAndFlushLanes(store, batch);
+        }
+
+        // Warm closed-month cache once, then reload cold store
+        OperationalAnalyticsEngine.evaluate(store, null, now, 3650, "monthly", Set.of(), null, now);
+        SubsystemHealthStore reloaded = new SubsystemHealthStore(
+                stateDir, 90, clock, LoggerFactory.getLogger(OperationalAnalyticsEngineTest.class));
+
+        // 1. Sliding window (startUtc == null) MUST still do 0 shard disk reads
+        OperationalAnalyticsSnapshot sliding = OperationalAnalyticsEngine.evaluate(
+                reloaded, null, now, 3650, "monthly", Set.of(), null, now);
+        assertEquals(0L, reloaded.operationalMonthDiskReadCount());
+        assertEquals(37, sliding.monthsCovered());
+
+        // 2. Exact UTC midnight exclusive end [2023-01-01T00:00:00Z, 2026-01-01T00:00:00Z) MUST exclude 2026-01
+        Instant start2023 = Instant.parse("2023-01-01T00:00:00Z");
+        Instant end2026Midnight = Instant.parse("2026-01-01T00:00:00Z");
+        assertEquals(36, OperationalAnalyticsEngine.countRequestedUtcMonths(start2023, end2026Midnight));
+        OperationalAnalyticsSnapshot exact3yr = OperationalAnalyticsEngine.evaluate(
+                reloaded, start2023, end2026Midnight, 365, "monthly", Set.of(), null, now);
+        assertEquals(36, exact3yr.monthsCovered());
+        assertEquals("2023-01", exact3yr.series().get(0).bucketKey());
+        assertEquals("2025-12", exact3yr.series().get(exact3yr.series().size() - 1).bucketKey());
+        assertEquals(36L * 48L * 100L, exact3yr.siteSummary().totalOccupancies());
+
+        // 3. Explicit custom window spilling 5 hours into 2026-01 trims 2026-01 to hours 00..04 (500 occ, NOT 4,800!)
+        Instant startEstMidnight = Instant.parse("2023-01-01T05:00:00Z");
+        Instant endEstYearEnd = Instant.parse("2026-01-01T04:59:22Z");
+        OperationalAnalyticsSnapshot trimmed = OperationalAnalyticsEngine.evaluate(
+                reloaded, startEstMidnight, endEstYearEnd, 365, "monthly", Set.of(), null, now);
+        assertEquals(37, trimmed.monthsCovered());
+        // 2023-01 trimmed from 48h -> 43h (hours 05..47), 35 full interior months * 48h, 2026-01 trimmed to 5h (hours 00..04)
+        long expectedTrimmedOcc = (43L + 35L * 48L + 5L) * 100L;
+        assertEquals(expectedTrimmedOcc, trimmed.siteSummary().totalOccupancies());
+        assertEquals(500L, trimmed.series().get(trimmed.series().size() - 1).occupancies());
+    }
+
+    @Test
+    public void operationalAnalyticsPdfShowsPartialCoverageWarningAndFriendlyLabelsWhilePreservingJsonEnum() throws Exception {
+        Instant now = Instant.parse("2026-06-15T12:00:00Z");
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        Path stateDir = tempFolder.newFolder("ops-pdf-warning").toPath();
+        Path absent = tempFolder.getRoot().toPath().resolve("absent");
+
+        OSCARServiceConfig cfg = new OSCARServiceConfig();
+        cfg.nodeId = "default";
+        cfg.nodeName = "Oak Ridge North Portal";
+        SubsystemHealthManager mgr = new SubsystemHealthManager(
+                null, cfg, new SubsystemDiagnosticsConfig(), stateDir,
+                new HostHealthStatusInspector(absent, clock),
+                new UpsStatusInspector(absent, clock),
+                new GatewayTlsCertInspector(absent, clock),
+                new EquipmentDiagnosticAdvisorRegistry(),
+                clock,
+                LoggerFactory.getLogger(OperationalAnalyticsEngineTest.class)
+        );
+
+        // Seed only 2 months (2025-11 and 2025-12) for a requested 12-month window (2025-01..2025-12)
+        for (YearMonth ym : List.of(YearMonth.of(2025, 11), YearMonth.of(2025, 12))) {
+            long base = ym.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+            List<LaneHourRollup> batch = new ArrayList<>();
+            for (int h = 0; h < 24; h++) {
+                LaneHourRollup r = new LaneHourRollup();
+                r.bucketHourEpochSec = base + h * 3600L;
+                r.bucketHourUtc = SubsystemHealthModels.hourIso(r.bucketHourEpochSec);
+                r.laneUid = "urn:osh:system:lane:l01";
+                r.laneLabel = "Lane-01";
+                r.equipmentFamily = "RAPISCAN_RPM";
+                r.occupancyCount = 1200;
+                r.gammaAlarmCount = 90;
+                r.neutronAlarmCount = 12;
+                r.gammaAndNeutronAlarmCount = 4;
+                r.speedSampleCount = 1000;
+                r.speedAbove8KphCount = 120;
+                r.speedModeKph = 7.0;
+                batch.add(r);
+            }
+            upsertAndFlushLanes(mgr.getStore(), batch);
+        }
+
+        Instant reqStart = Instant.parse("2025-01-01T00:00:00Z");
+        Instant reqEnd = Instant.parse("2026-01-01T00:00:00Z");
+
+        // 1. Partial-coverage PDF via SubsystemHealthManager (2 of 12 requested months)
+        ByteArrayOutputStream partialPdfOut = new ByteArrayOutputStream();
+        new OperationalAnalyticsReport(partialPdfOut, reqStart, reqEnd, null, ReportFormat.PDF, null, mgr).generate();
+        try (PDDocument doc = Loader.loadPDF(partialPdfOut.toByteArray())) {
+            String pdfText = new PDFTextStripper().getText(doc);
+            assertTrue("PDF must display partial coverage notice when monthsCovered < requestedMonths",
+                    pdfText.contains("Partial Window Coverage Notice"));
+            assertTrue("PDF must cite covered span and month ratio",
+                    pdfText.contains("2 of 12") && pdfText.contains("2025-11 to 2025-12"));
+            assertTrue("PDF must display friendly site name", pdfText.contains("Oak Ridge North Portal"));
+            assertTrue("PDF must show human-readable speed method", pdfText.contains("Exact sample count"));
+            assertFalse("PDF must not leak raw enum name", pdfText.contains("EXACT_SAMPLE_COUNT"));
+            assertFalse("PDF must not leak internal DuckDB jargon", pdfText.contains("zero DuckDB scans"));
+            assertFalse("PDF must not leak internal O(1) jargon", pdfText.contains("O(1)"));
+        }
+
+        // 2. Active RUNNING backfill warning callout rendered directly from evaluated snapshot
+        BackfillStatus running = new BackfillStatus();
+        running.state = SubsystemHealthModels.BackfillState.RUNNING.name();
+        running.monthsCompleted = 18;
+        running.monthsTotal = 120;
+        running.currentMonth = "2025-10";
+        OperationalAnalyticsSnapshot runningSnap = OperationalAnalyticsEngine.evaluate(
+                mgr.getStore(), reqStart, reqEnd, 365, "monthly", Set.of(), running, now);
+        ByteArrayOutputStream runningPdfOut = new ByteArrayOutputStream();
+        OperationalAnalyticsReport.writePdfSnapshot(runningPdfOut, runningSnap, "Oak Ridge North Portal", null);
+        try (PDDocument doc = Loader.loadPDF(runningPdfOut.toByteArray())) {
+            String pdfText = new PDFTextStripper().getText(doc);
+            assertTrue("PDF must display active backfill warning",
+                    pdfText.contains("Historical Archive Backfill In Progress"));
+            assertTrue("PDF must cite indexed months, currentMonth, and covered span",
+                    pdfText.contains("18 of 120") && pdfText.contains("2025-10")
+                            && pdfText.contains("2025-11 to 2025-12") && pdfText.contains("2 of 12"));
+        }
+
+        // 3. JSON/CSV contracts MUST preserve raw speedComplianceMethod enum unchanged
+        ByteArrayOutputStream jsonOut = new ByteArrayOutputStream();
+        new OperationalAnalyticsReport(jsonOut, reqStart, reqEnd, null, ReportFormat.JSON, null, mgr).generate();
+        JsonObject json = JsonParser.parseString(jsonOut.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(OperationalAnalyticsEngine.SPEED_METHOD_EXACT,
+                json.getAsJsonObject("siteSummary").get("speedComplianceMethod").getAsString());
     }
 
     private static LaneHourRollup buildRichRollup(

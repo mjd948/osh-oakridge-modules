@@ -887,7 +887,7 @@ public class TrainingSandboxIntegrationTest {
             if ((envVer == null || envVer.isBlank() || "local".equalsIgnoreCase(envVer.trim()))
                     && !Files.isRegularFile(java.nio.file.Paths.get("/opt/oscar/changelog.md"))
                     && !Files.isRegularFile(java.nio.file.Paths.get("changelog.md"))) {
-                assertEquals("4.6.5", resolvedDefaultVersion);
+                assertEquals("4.6.7", resolvedDefaultVersion);
             }
 
             System.setProperty(SystemUpdateHostBridge.PROP_CURRENT_VERSION, "v4.4.2");

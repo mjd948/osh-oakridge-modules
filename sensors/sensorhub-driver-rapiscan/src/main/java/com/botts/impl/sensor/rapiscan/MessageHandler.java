@@ -61,6 +61,7 @@ public class MessageHandler {
 
     int neutronMax;
     int gammaMax;
+    private volatile double latestNeutronBackgroundCps = Double.NaN;
 
     private volatile long timeSinceLastMessage;
 
@@ -435,6 +436,7 @@ public class MessageHandler {
                     parentSensor.getLogger().warn("Ignoring malformed neutron background frame");
                     break;
                 }
+                latestNeutronBackgroundCps = parseAndSum4NonNegativeChannels(csvLine);
                 parentSensor.getNeutronOutput().onNewMessage(csvLine, System.currentTimeMillis(), BACKGROUND);
 
                 if (isEmlActive()) {
@@ -542,11 +544,17 @@ public class MessageHandler {
                     throw new IllegalArgumentException("Malformed GX frame: expected at least 3 fields");
                 }
                 int parsedOccCount = parseNonNegativeInt(csvLine[1]);
-                double rawNeutronBg = Double.parseDouble(csvLine[2].trim()) / 1000.0;
-                if (!Double.isFinite(rawNeutronBg) || rawNeutronBg < 0.0) {
-                    parentSensor.getLogger().warn("Clamping invalid GX neutron background value: {}", csvLine[2]);
-                    rawNeutronBg = 0.0;
+                // Per PNNL TSA VM-250 protocol, GX field 2 carries cumulative neutron counts
+                // since midnight (not neutron background rate). Validate/warn on negative or
+                // non-finite values, while populating Occupancy.neutronBackground from the
+                // latest 4-channel NB background count rate (cps), defaulting to 0.0 when no
+                // valid NB frame has been observed yet.
+                double gxCumulativeNeutron = Double.parseDouble(csvLine[2].trim());
+                if (!Double.isFinite(gxCumulativeNeutron) || gxCumulativeNeutron < 0.0) {
+                    parentSensor.getLogger().warn("Clamping invalid GX cumulative neutron count value: {}", csvLine[2]);
                 }
+                double cachedNb = latestNeutronBackgroundCps;
+                double rawNeutronBg = (Double.isFinite(cachedNb) && cachedNb >= 0.0) ? cachedNb : 0.0;
 
                 int gammaBatchSize = occupancyGammaBatch.size();
                 int neutronBatchSize = occupancyNeutronBatch.size();

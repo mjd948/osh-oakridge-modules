@@ -239,8 +239,8 @@ public class OccupancyExtended extends Occupancy {
                 .neutronBackground(occupancy.getNeutronBackground())
                 .gammaAlarm(occupancy.hasGammaAlarm())
                 .neutronAlarm(occupancy.hasNeutronAlarm())
-                .maxGammaCount(occupancy.getMaxGammaCount())
-                .maxNeutronCount(occupancy.getMaxNeutronCount())
+                .maxGammaValue(occupancy.getMaxGammaValue())
+                .maxNeutronValue(occupancy.getMaxNeutronValue())
                 .adjudicatedIds(occupancy.getAdjudicatedIds())
                 .videoPaths(occupancy.getVideoPaths())
                 .webIdObsIds(occupancy.getWebIdObsIds())
@@ -277,8 +277,8 @@ public class OccupancyExtended extends Occupancy {
         dataBlock.setDoubleValue(index++, occupancy.getNeutronBackground());
         dataBlock.setBooleanValue(index++, occupancy.hasGammaAlarm());
         dataBlock.setBooleanValue(index++, occupancy.hasNeutronAlarm());
-        dataBlock.setIntValue(index++, occupancy.getMaxGammaCount());
-        dataBlock.setIntValue(index++, occupancy.getMaxNeutronCount());
+        dataBlock.setDoubleValue(index++, occupancy.getMaxGammaValue());
+        dataBlock.setDoubleValue(index++, occupancy.getMaxNeutronValue());
 
         int adjCount = occupancy.getAdjudicatedIds().size();
         dataBlock.setDoubleValue(index++, adjCount);
@@ -347,8 +347,8 @@ public class OccupancyExtended extends Occupancy {
         var neutronBackground = dataBlock.getDoubleValue(index++);
         var gammaAlarm = dataBlock.getBooleanValue(index++);
         var neutronAlarm = dataBlock.getBooleanValue(index++);
-        var maxGammaCount = dataBlock.getIntValue(index++);
-        var maxNeutronCount = dataBlock.getIntValue(index++);
+        var maxGammaValue = dataBlock.getDoubleValue(index++);
+        var maxNeutronValue = dataBlock.getDoubleValue(index++);
 
         int adjCount = dataBlock.getIntValue(index++);
         List<String> adjIds = new ArrayList<>(Math.max(0, adjCount));
@@ -391,8 +391,8 @@ public class OccupancyExtended extends Occupancy {
                 .startTime(startTime)
                 .endTime(endTime)
                 .neutronBackground(neutronBackground)
-                .maxGammaCount(maxGammaCount)
-                .maxNeutronCount(maxNeutronCount)
+                .maxGammaValue(maxGammaValue)
+                .maxNeutronValue(maxNeutronValue)
                 .gammaAlarm(gammaAlarm)
                 .neutronAlarm(neutronAlarm)
                 .adjudicatedIds(adjIds)

@@ -481,6 +481,29 @@ public class ChartGenerator {
     }
 
     /**
+     * Estimates the exact vertical space (in PDF points, including bottom margin padding) required
+     * by {@link #drawHorizontalBarChart} for the given items and legend so callers can reserve
+     * {@code minFollowingSpace} on preceding section headers without leaving orphaned headings.
+     */
+    public static float estimateHorizontalBarChartHeight(
+            PdfDocumentBuilder pdf,
+            List<HorizontalBarItem> items,
+            List<LegendItem> groupLegend,
+            boolean compactRows
+    ) {
+        if (items == null || items.isEmpty()) {
+            return 34f;
+        }
+        float rowHeight = compactRows ? 11.4f : 18f;
+        float cardW = pdf.getContentWidth();
+        int legendRows = estimateLegendRows(pdf, groupLegend, cardW - 24f);
+        float headerBlockH = 22f + (legendRows > 0 ? legendRows * 12f + 4f : 0f);
+        float footerBlockH = 30f;
+        float plotH = items.size() * rowHeight + 6f;
+        return headerBlockH + plotH + footerBlockH + 10f;
+    }
+
+    /**
      * Draws a horizontal single-bar-per-category chart card (used for Disposition and Isotope Results).
      * Eliminates the legacy empty-series-slot hairline bug and renders direct end-of-bar value labels.
      */
@@ -507,11 +530,8 @@ public class ChartGenerator {
 
         // Estimate legend height before computing card height
         float cardW = pdf.getContentWidth();
-        int legendRows = estimateLegendRows(pdf, groupLegend, cardW - 24f);
-        float headerBlockH = 22f + (legendRows > 0 ? legendRows * 12f + 4f : 0f);
+        float cardHeight = estimateHorizontalBarChartHeight(pdf, items, groupLegend, compactRows) - 10f;
         float footerBlockH = 30f;
-        float plotH = items.size() * rowHeight + 6f;
-        float cardHeight = headerBlockH + plotH + footerBlockH;
 
         pdf.ensureSpace(cardHeight + 10f);
 
@@ -676,7 +696,7 @@ public class ChartGenerator {
         pdf.setCursorY(cardBottomY - 12f);
     }
 
-    private int estimateLegendRows(PdfDocumentBuilder pdf, List<LegendItem> items, float maxWidth) {
+    private static int estimateLegendRows(PdfDocumentBuilder pdf, List<LegendItem> items, float maxWidth) {
         if (items == null || items.isEmpty()) {
             return 0;
         }
@@ -917,6 +937,113 @@ public class ChartGenerator {
         return result;
     }
 
+    public record UpSetLayoutMetrics(
+            float leftCountPad,
+            float totalsBarW,
+            float yAxisClearance,
+            float yAxisLabelOffset,
+            float rightPad,
+            float matrixW,
+            float slotW,
+            float countFontSize,
+            boolean rotateBarCounts,
+            double barCountAngleRad,
+            float topLabelPad,
+            float cardH
+    ) {}
+
+    public static UpSetLayoutMetrics computeUpSetLayout(
+            PdfDocumentBuilder pdf,
+            List<ReportDataAggregator.UpSetSetTotal> displaySets,
+            List<DisplayedUpSetColumn> cols
+    ) {
+        PDType0Font regular = pdf.getRegularFont();
+        PDType0Font bold = pdf.getBoldFont();
+        NumberFormat intFmt = NumberFormat.getIntegerInstance(Locale.US);
+
+        int rowCount = displaySets.size();
+        int shownCols = cols.size();
+        float cardW = pdf.getContentWidth();
+
+        long maxSetTotal = 1L;
+        for (ReportDataAggregator.UpSetSetTotal s : displaySets) {
+            maxSetTotal = Math.max(maxSetTotal, s.count());
+        }
+        float maxSetCountW = pdf.measureTextWidth(bold, 6.7f, intFmt.format(maxSetTotal));
+        float leftCountPad = Math.max(36f, (float) Math.ceil(maxSetCountW + 10.5f));
+        float totalsBarW = Math.min(112f, Math.max(68f, cardW * 0.20f - Math.max(0f, leftCountPad - 36f)));
+        float labelZoneW = 54f;
+
+        long maxInterCount = 1L;
+        for (DisplayedUpSetColumn col : cols) {
+            maxInterCount = Math.max(maxInterCount, col.count());
+        }
+        long yStep = computeNiceIntegerStep(maxInterCount, 4, true);
+        long yAxisMax = Math.max(1L, yStep * 4L);
+        float maxTickW = pdf.measureTextWidth(regular, 6.8f, intFmt.format(yAxisMax));
+        float yAxisClearance = Math.max(34f, (float) Math.ceil(maxTickW + 18f));
+        float yAxisLabelOffset = Math.max(33f, maxTickW + 14f);
+
+        float baseRightPad = 14f;
+        float preliminaryMatrixW = Math.max(120f,
+                cardW - leftCountPad - totalsBarW - labelZoneW - yAxisClearance - baseRightPad);
+        float preliminarySlotW = preliminaryMatrixW / Math.max(1, shownCols);
+        float countFontSize = shownCols > 14 ? 6.3f : 7.0f;
+
+        float maxBarCountW = 0f;
+        boolean rotateBarCounts = false;
+        for (int c = 0; c < shownCols; c++) {
+            DisplayedUpSetColumn inter = cols.get(c);
+            PDType0Font cFont = inter.snmPresent() ? bold : regular;
+            float cw = pdf.measureTextWidth(cFont, countFontSize, intFmt.format(inter.count()));
+            if (cw > maxBarCountW) {
+                maxBarCountW = cw;
+            }
+            if (cw > preliminarySlotW - 2.0f) {
+                rotateBarCounts = true;
+            }
+            if (c == 0 && (preliminarySlotW * 0.5f - cw * 0.5f) < 2.0f) {
+                rotateBarCounts = true;
+            }
+        }
+
+        double barCountAngleRad = 0.0;
+        float rightPad = baseRightPad;
+        float topLabelPad = 12f;
+        if (rotateBarCounts) {
+            // Vertical (+90 deg) count labels guarantee zero horizontal overlap across all columns,
+            // zero Y-axis or right-border clipping, and preserve contiguous text extraction in PDF readers.
+            barCountAngleRad = Math.PI / 2.0;
+            topLabelPad = Math.max(16f, (float) Math.ceil(maxBarCountW + 7f));
+        }
+
+        float matrixW = Math.max(120f,
+                cardW - leftCountPad - totalsBarW - labelZoneW - yAxisClearance - rightPad);
+        float slotW = matrixW / Math.max(1, shownCols);
+
+        float rowH = 14.5f;
+        float matrixH = rowCount * rowH;
+        float barPlotDrawH = 96f;
+        float headerH = 24f;
+        float bottomAxisH = 30f;
+        float cardH = headerH + topLabelPad + barPlotDrawH + 10f + matrixH + bottomAxisH;
+
+        return new UpSetLayoutMetrics(
+                leftCountPad,
+                totalsBarW,
+                yAxisClearance,
+                yAxisLabelOffset,
+                rightPad,
+                matrixW,
+                slotW,
+                countFontSize,
+                rotateBarCounts,
+                barCountAngleRad,
+                topLabelPad,
+                cardH
+        );
+    }
+
     /**
      * Renders a pure vector UpSet co-occurrence intersection plot modeled after Lex et al. / Python upsetplot:
      * - Top-right vertical intersection cardinality bars sorted descending with exact count callouts
@@ -945,12 +1072,12 @@ public class ChartGenerator {
                 ? cols.get(cols.size() - 1)
                 : null;
 
+        UpSetLayoutMetrics layout = computeUpSetLayout(pdf, displaySets, cols);
         float rowH = 14.5f;
         float matrixH = rowCount * rowH;
-        float interPlotH = 108f;
         float headerH = 24f;
-        float bottomAxisH = 30f;
-        float cardH = headerH + interPlotH + 10f + matrixH + bottomAxisH;
+        float barPlotDrawH = 96f;
+        float cardH = layout.cardH();
 
         pdf.ensureSpace(cardH + 12f);
 
@@ -996,19 +1123,19 @@ public class ChartGenerator {
         pdf.drawFilledCircle(stdLegendX - 7f, titleY + 2.6f, 3.2f, inkDark, null, 0f);
         pdf.drawText(regular, 7.4f, PdfDocumentBuilder.SLATE_700, stdLegendX, titleY, stdLegend);
 
-        // Horizontal coordinate zones
-        float leftCountPad = 36f;
+        // Horizontal coordinate zones (leftCountPad & yAxisClearance dynamically sized to prevent clipping)
+        float leftCountPad = layout.leftCountPad();
         float totalsBarLeftX = cardX + leftCountPad;
-        float totalsBarW = Math.min(112f, Math.max(76f, cardW * 0.20f));
+        float totalsBarW = layout.totalsBarW();
         float totalsZeroX = totalsBarLeftX + totalsBarW;
         float labelZoneW = 54f;
-        float matrixLeftX = totalsZeroX + labelZoneW + 34f; // +34f reserves generous clearance for Y-axis ticks & label
-        float matrixRightX = cardX + cardW - 14f;
+        float matrixLeftX = totalsZeroX + labelZoneW + layout.yAxisClearance();
+        float matrixRightX = cardX + cardW - layout.rightPad();
         float matrixW = Math.max(120f, matrixRightX - matrixLeftX);
 
-        // Vertical coordinate zones
-        float interTopY = topY - headerH - 12f;
-        float interBaseY = interTopY - interPlotH + 12f;
+        // Vertical coordinate zones (topLabelPad leaves clean headroom for rotated count labels)
+        float interTopY = topY - headerH - layout.topLabelPad();
+        float interBaseY = interTopY - barPlotDrawH;
         float matrixTopY = interBaseY - 8f;
         float matrixBottomY = matrixTopY - matrixH;
 
@@ -1020,7 +1147,6 @@ public class ChartGenerator {
         int yIntervals = 4;
         long yStep = computeNiceIntegerStep(maxInterCount, yIntervals, true);
         long yAxisMax = Math.max(1L, yStep * yIntervals);
-        float barPlotDrawH = interTopY - interBaseY;
 
         // Vertical Y axis line + integer ticks + rotated "Occupancies" label
         cs.setStrokingColor(PdfDocumentBuilder.SLATE_600);
@@ -1051,7 +1177,8 @@ public class ChartGenerator {
         String yLabel = "Occupancies";
         float yLabelW = pdf.measureTextWidth(regular, 7.6f, yLabel);
         float yMid = interBaseY + (barPlotDrawH / 2f) - (yLabelW / 2f);
-        pdf.drawRotatedText(regular, 7.6f, PdfDocumentBuilder.SLATE_700, matrixLeftX - 33f, yMid, Math.PI / 2.0, yLabel);
+        pdf.drawRotatedText(regular, 7.6f, PdfDocumentBuilder.SLATE_700,
+                matrixLeftX - layout.yAxisLabelOffset(), yMid, Math.PI / 2.0, yLabel);
 
         // Alternating horizontal zebra bands + set labels + horizontal set-size bars
         long maxSetTotal = 1L;
@@ -1092,10 +1219,11 @@ public class ChartGenerator {
 
             // Exact set count label to the left of bar
             String setCountStr = intFmt.format(setInfo.count());
-            float scW = pdf.measureTextWidth(regular, 6.7f, setCountStr);
+            PDType0Font scFont = setInfo.snm() ? bold : regular;
+            float scW = pdf.measureTextWidth(scFont, 6.7f, setCountStr);
             float countX = Math.max(cardX + 4f, totalsZeroX - hBarW - 3.5f - scW);
             pdf.drawText(
-                    setInfo.snm() ? bold : regular,
+                    scFont,
                     6.7f,
                     setInfo.snm() ? snmCrimson : PdfDocumentBuilder.SLATE_700,
                     countX,
@@ -1155,11 +1283,17 @@ public class ChartGenerator {
                 cs.fill();
             }
 
-            // Count label above bar
+            // Count label above bar (rotated cleanly when any label exceeds slot width or would cross Y-axis)
             String cText = intFmt.format(inter.count());
             PDType0Font cFont = inter.snmPresent() ? bold : regular;
-            float cw = pdf.measureTextWidth(cFont, countFontSize, cText);
-            pdf.drawText(cFont, countFontSize, activeColor, colCenterX - cw / 2f, interBaseY + vBarH + 2.8f, cText);
+            if (layout.rotateBarCounts()) {
+                float tx = colCenterX + countFontSize * 0.35f;
+                float ty = interBaseY + vBarH + 3.0f;
+                pdf.drawRotatedText(cFont, countFontSize, activeColor, tx, ty, layout.barCountAngleRad(), cText);
+            } else {
+                float cw = pdf.measureTextWidth(cFont, countFontSize, cText);
+                pdf.drawText(cFont, countFontSize, activeColor, colCenterX - cw / 2f, interBaseY + vBarH + 2.8f, cText);
+            }
 
             // 2. Inactive matrix dots + locate primary and co-occurring active rows
             int firstSpanRow = -1;
@@ -1251,14 +1385,16 @@ public class ChartGenerator {
                     intFmt.format(data.totalAlarmingOccupancies())
             );
         }
-        float noteW = pdf.measureTextWidth(regular, 6.8f, matrixNote);
+        float maxNoteWidth = Math.max(120f, matrixRightX - (totalsZeroX + 12f));
+        String fittedNote = pdf.truncateToWidth(regular, 6.8f, matrixNote, maxNoteWidth);
+        float noteW = pdf.measureTextWidth(regular, 6.8f, fittedNote);
         pdf.drawText(
                 regular,
                 6.8f,
                 PdfDocumentBuilder.SLATE_600,
-                Math.max(matrixLeftX, matrixRightX - noteW),
+                Math.max(totalsZeroX + 12f, matrixRightX - noteW),
                 matrixBottomY - 20.5f,
-                matrixNote
+                fittedNote
         );
 
         pdf.setCursorY(bottomY - 10f);

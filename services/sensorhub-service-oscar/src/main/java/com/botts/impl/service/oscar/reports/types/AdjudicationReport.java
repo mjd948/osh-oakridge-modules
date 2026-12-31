@@ -22,6 +22,7 @@ import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator;
 import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
 import com.botts.impl.service.oscar.reports.helpers.TableGenerator;
+import com.botts.impl.service.oscar.reports.helpers.Utils;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter.CellValue;
 import com.botts.impl.system.lane.LaneSystem;
@@ -78,6 +79,7 @@ public class AdjudicationReport extends Report {
         String nodeId = (module != null && module.getConfiguration() != null && module.getConfiguration().nodeId != null)
                 ? module.getConfiguration().nodeId
                 : "oscar-node";
+        String siteLabel = Utils.resolveSiteDisplayLabel(module);
 
         List<String> targetLanes = ReportDataAggregator.resolveTargetLaneUIDs(module, laneUIDs);
         Map<String, String> inlineLaneLabels = ReportDataAggregator.resolveLaneDisplayLabels(module, targetLanes, false);
@@ -173,7 +175,7 @@ public class AdjudicationReport extends Report {
                         upSetData
                 );
                 case PDF -> writePdf(
-                        nodeId,
+                        siteLabel,
                         scopeLine,
                         targetLanes,
                         grandTotalRecords,
@@ -238,7 +240,7 @@ public class AdjudicationReport extends Report {
                     new PdfDocumentBuilder.KpiCard(
                             "Innocent & EML Auto",
                             intFmt.format(innocentOrAutoCount),
-                            "Codes 3 - 5 & EML Non-Threat",
+                            "Codes 3 - 5 & EML Auto",
                             ChartGenerator.GROUP_AUTOMATED
                     ),
                     new PdfDocumentBuilder.KpiCard(
@@ -264,7 +266,7 @@ public class AdjudicationReport extends Report {
                     pdf.drawSectionHeader(
                             "Alarm & Source Category Co-Occurrence - " + allLanesLabel,
                             "UpSet intersection breakdown across Gamma, Neutron, NORM, Industrial, Medical, SNM, and Unknown occupancies",
-                            280f
+                            310f
                     );
                     chartGenerator.drawUpSetChart(
                             pdf,
@@ -680,13 +682,12 @@ public class AdjudicationReport extends Report {
             ReportDataAggregator.AdjudicationLaneSummary summary,
             NumberFormat intFmt
     ) throws IOException {
-        pdf.drawSectionHeader(
-                "Disposition - " + friendlyLane,
-                "Percentage and count breakdown by built-in, custom, and automated disposition codes",
-                80f
-        );
-
         if (summary == null || summary.totalRecords() == 0L) {
+            pdf.drawSectionHeader(
+                    "Disposition - " + friendlyLane,
+                    "Percentage and count breakdown by built-in, custom, and automated disposition codes",
+                    50f
+            );
             pdf.drawCalloutBox("No data available for the selected time period and selected lane: " + friendlyLane);
             return;
         }
@@ -719,6 +720,15 @@ public class AdjudicationReport extends Report {
             groupLegend.add(new ChartGenerator.LegendItem(g.getKey(), g.getValue()));
         }
 
+        float chartReserve = ChartGenerator.estimateHorizontalBarChartHeight(pdf, barItems, groupLegend, false) + 8f;
+        float maxUsable = Math.max(80f,
+                pdf.getPageHeight() - PdfDocumentBuilder.MARGIN_TOP - PdfDocumentBuilder.MARGIN_BOTTOM - 36f);
+        pdf.drawSectionHeader(
+                "Disposition - " + friendlyLane,
+                "Percentage and count breakdown by built-in, custom, and automated disposition codes",
+                Math.min(maxUsable, chartReserve)
+        );
+
         chartGenerator.drawHorizontalBarChart(
                 pdf,
                 "Disposition",
@@ -736,12 +746,6 @@ public class AdjudicationReport extends Report {
             ReportDataAggregator.AdjudicationLaneSummary summary,
             NumberFormat intFmt
     ) throws IOException {
-        pdf.drawSectionHeader(
-                "Isotope Results - " + friendlyLane,
-                "Non-zero isotope identification counts recorded in completed adjudications",
-                80f
-        );
-
         Map<String, Long> isoCounts = summary != null ? summary.isotopeCountsBySymbol() : Map.of();
         List<ChartGenerator.HorizontalBarItem> barItems = new ArrayList<>();
 
@@ -765,16 +769,32 @@ public class AdjudicationReport extends Report {
         }
 
         if (barItems.isEmpty()) {
+            pdf.drawSectionHeader(
+                    "Isotope Results - " + friendlyLane,
+                    "Non-zero isotope identification counts recorded in completed adjudications",
+                    50f
+            );
             pdf.drawCalloutBox("No isotopes were identified in the completed adjudications for " + friendlyLane + ".");
             return;
         }
+
+        List<ChartGenerator.LegendItem> isoLegend = List.of(
+                new ChartGenerator.LegendItem("Identified Isotope Count", ChartGenerator.COLOR_NEUTRON));
+        float chartReserve = ChartGenerator.estimateHorizontalBarChartHeight(pdf, barItems, isoLegend, true) + 8f;
+        float maxUsable = Math.max(80f,
+                pdf.getPageHeight() - PdfDocumentBuilder.MARGIN_TOP - PdfDocumentBuilder.MARGIN_BOTTOM - 36f);
+        pdf.drawSectionHeader(
+                "Isotope Results - " + friendlyLane,
+                "Non-zero isotope identification counts recorded in completed adjudications",
+                Math.min(maxUsable, chartReserve)
+        );
 
         chartGenerator.drawHorizontalBarChart(
                 pdf,
                 "Isotope Results",
                 "Count",
                 barItems,
-                List.of(new ChartGenerator.LegendItem("Identified Isotope Count", ChartGenerator.COLOR_NEUTRON)),
+                isoLegend,
                 false,
                 true
         );

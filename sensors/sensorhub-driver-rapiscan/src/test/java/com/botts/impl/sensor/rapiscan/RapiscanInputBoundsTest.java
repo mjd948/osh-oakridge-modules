@@ -116,6 +116,36 @@ public class RapiscanInputBoundsTest {
             assertTrue("Expected OccupancyOutput to publish asynchronously",
                     published.await(5, java.util.concurrent.TimeUnit.SECONDS));
             assertNotNull(sensor.getOccupancyOutput().getLatestRecord());
+            // Valid preceding NB,1,1,1,1 provides real 4.0 cps neutron background regardless of negative GX field 2
+            assertEquals(4.0, sensor.getOccupancyOutput().getLatestRecord().getDoubleValue(4), 1e-9);
+        } finally {
+            try {
+                handler.stop();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @Test
+    public void gxWithNegativeFieldAndNoPriorNbClampsNeutronBackgroundToZero() throws Exception {
+        RapiscanConfig cfg = new RapiscanConfig();
+        cfg.serialNumber = "test-bounds-no-nb";
+        cfg.emlConfig.emlEnabled = false;
+
+        RapiscanSensor sensor = new RapiscanSensor();
+        sensor.setConfiguration(cfg);
+        sensor.createOutputs();
+
+        MessageHandler handler = new MessageHandler(new java.io.ByteArrayInputStream(new byte[0]), sensor);
+        try {
+            Instant t0 = Instant.now();
+            handler.onNewMainChar("GS", new String[]{"GS", "10", "10", "10", "10"}, t0);
+            java.util.concurrent.CountDownLatch published = new java.util.concurrent.CountDownLatch(1);
+            sensor.getOccupancyOutput().registerListener(e -> published.countDown());
+            handler.onNewMainChar("GX", new String[]{"GX", "1", "-500"}, t0.plusSeconds(1));
+            assertTrue("Expected OccupancyOutput to publish asynchronously",
+                    published.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertNotNull(sensor.getOccupancyOutput().getLatestRecord());
             assertEquals(0.0, sensor.getOccupancyOutput().getLatestRecord().getDoubleValue(4), 1e-9);
         } finally {
             try {

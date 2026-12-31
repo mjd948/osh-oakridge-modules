@@ -125,4 +125,63 @@ public class OccupancyExtendedSchemaCompatibilityTest {
         assertFalse(rereadBase instanceof OccupancyExtended);
         assertEquals(99, rereadBase.getOccupancyCount());
     }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public void preservesFractionalMaxGammaAndMaxNeutronPrecisionAcrossAdjudicationWriteback() {
+        DataRecord baseSchema = (DataRecord) new OccupancyOutput(new SensorSystem()).getRecordDescription();
+        DataRecord v1Schema = OccupancyExtended.createLegacyV1ExtendedRecordStructure();
+        DataRecord v2Schema = OccupancyExtended.createExtendedRecordStructure();
+
+        // Seed a base 16-field datablock directly with fractional SWE Quantity values (e.g. 629.5 / 14.25)
+        Occupancy seededBase = new Occupancy.Builder()
+                .samplingTime(1700000400.0)
+                .occupancyCount(11)
+                .startTime(1700000395.0)
+                .endTime(1700000400.0)
+                .neutronBackground(4.5)
+                .gammaAlarm(true)
+                .neutronAlarm(false)
+                .maxGammaValue(629.5)
+                .maxNeutronValue(14.25)
+                .build();
+        assertEquals(629, seededBase.getMaxGammaCount());
+        assertEquals(629.5, seededBase.getMaxGammaValue(), 1e-9);
+        assertEquals(14, seededBase.getMaxNeutronCount());
+        assertEquals(14.25, seededBase.getMaxNeutronValue(), 1e-9);
+
+        DataBlock baseBlock = OccupancyExtended.writeOccupancy(baseSchema, seededBase);
+        assertEquals(629.5, baseBlock.getDoubleValue(7), 1e-9);
+        assertEquals(14.25, baseBlock.getDoubleValue(8), 1e-9);
+
+        // Simulate AdjudicationControl read -> mutate adjudicatedIds -> writeback on base, v1, and v2 schemas
+        Occupancy readBase = OccupancyExtended.readOccupancy(baseSchema, baseBlock);
+        readBase.addAdjudicatedId("adj-cmd-1");
+        readBase.recordAdjudicationCode(4);
+        DataBlock rewrittenBase = OccupancyExtended.writeOccupancy(baseSchema, readBase);
+        assertEquals(629.5, rewrittenBase.getDoubleValue(7), 1e-9);
+        assertEquals(14.25, rewrittenBase.getDoubleValue(8), 1e-9);
+        Occupancy afterBase = OccupancyExtended.readOccupancy(baseSchema, rewrittenBase);
+        assertEquals(629.5, afterBase.getMaxGammaValue(), 1e-9);
+        assertEquals(629, afterBase.getMaxGammaCount());
+        assertEquals(14.25, afterBase.getMaxNeutronValue(), 1e-9);
+        assertEquals(14, afterBase.getMaxNeutronCount());
+
+        // Legacy v1 (17-field) and current v2 (19-field) extended schemas also round-trip losslessly
+        for (DataRecord extSchema : List.of(v1Schema, v2Schema)) {
+            DataBlock wrapped = OccupancyExtended.writeOccupancy(extSchema, seededBase);
+            Occupancy readExt = OccupancyExtended.readOccupancy(extSchema, wrapped);
+            assertTrue(readExt instanceof OccupancyExtended);
+            readExt.addAdjudicatedId("adj-cmd-2");
+            readExt.recordAdjudicationCode(3);
+            DataBlock rewrittenExt = OccupancyExtended.writeOccupancy(extSchema, readExt);
+            assertEquals(629.5, rewrittenExt.getDoubleValue(7), 1e-9);
+            assertEquals(14.25, rewrittenExt.getDoubleValue(8), 1e-9);
+            Occupancy afterExt = OccupancyExtended.readOccupancy(extSchema, rewrittenExt);
+            assertEquals(629.5, afterExt.getMaxGammaValue(), 1e-9);
+            assertEquals(629, afterExt.getMaxGammaCount());
+            assertEquals(14.25, afterExt.getMaxNeutronValue(), 1e-9);
+            assertEquals(14, afterExt.getMaxNeutronCount());
+        }
+    }
 }

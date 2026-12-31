@@ -22,6 +22,7 @@ import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
 import com.botts.impl.service.oscar.reports.helpers.ReportDataAggregator;
 import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
 import com.botts.impl.service.oscar.reports.helpers.TableGenerator;
+import com.botts.impl.service.oscar.reports.helpers.Utils;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter;
 import com.botts.impl.service.oscar.reports.helpers.XlsxWorkbookWriter.CellValue;
 import com.botts.impl.system.lane.LaneSystem;
@@ -131,6 +132,7 @@ public class AdjudicationDetailsReport extends Report {
         String nodeId = (module != null && module.getConfiguration() != null && module.getConfiguration().nodeId != null)
                 ? module.getConfiguration().nodeId
                 : "oscar-node";
+        String siteLabel = Utils.resolveSiteDisplayLabel(module);
 
         List<String> targetLanes = ReportDataAggregator.resolveTargetLaneUIDs(module, laneUIDs);
         String scopeLine = ReportDataAggregator.buildBannerScopeSummary(module, laneUIDs);
@@ -141,7 +143,7 @@ public class AdjudicationDetailsReport extends Report {
                 case JSON -> writeJsonStreaming(nodeId, scopeLine, targetLanes, resolveLaneNamesOnly(module, targetLanes));
                 case XLSX -> writeXlsxStreaming(nodeId, scopeLine, targetLanes, resolveLaneNamesOnly(module, targetLanes));
                 case PDF -> writePdfBounded(
-                        nodeId,
+                        siteLabel,
                         scopeLine,
                         targetLanes,
                         ReportDataAggregator.resolveLaneDisplayLabels(module, targetLanes, true)

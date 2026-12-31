@@ -545,6 +545,72 @@ public class ReportTests {
         }
 
         assertEquals("Each EventReportType subtype must write to a distinct PDF path", 3, new HashSet<>(paths.values()).size());
+
+        // Passing EventReportType.NONE (or blank) on EVENT report normalizes to ALARMS_OCCUPANCIES before buildPath
+        DataBlock noneCmd = commandDesc.createDataBlock();
+        noneCmd.setStringValue(0, ReportCmdType.EVENT.name());
+        noneCmd.setTimeStamp(1, windowStart);
+        noneCmd.setTimeStamp(2, windowEnd);
+        noneCmd.setStringValue(3, "urn:osh:system:lane:lane-50");
+        noneCmd.setStringValue(4, EventReportType.NONE.name());
+
+        var noneStatus = reportControl.submitCommand(new CommandData(cmdId++, noneCmd)).get();
+        assertEquals(ICommandStatus.CommandStatusCode.ACCEPTED, noneStatus.getStatusCode());
+        String normalizedPath = noneStatus.getResult().getInlineRecords().stream().findFirst().orElseThrow().getStringValue();
+        assertTrue("Normalized EVENT+NONE filename must include event-alarms_occupancies token: " + normalizedPath,
+                normalizedPath.contains("event-alarms_occupancies"));
+        assertEquals(paths.get(EventReportType.ALARMS_OCCUPANCIES), normalizedPath);
+        String normalizedText = readBucketPdfText(normalizedPath);
+        assertTrue("Normalized EVENT+NONE PDF must render Event Type: ALARMS_OCCUPANCIES",
+                normalizedText.contains("Event Type: ALARMS_OCCUPANCIES"));
+        assertFalse("Normalized EVENT+NONE PDF must never render Event Type: NONE",
+                normalizedText.contains("Event Type: NONE"));
+    }
+
+    @Test
+    public void pdfReportsDisplayConfiguredNodeNameWhilePreservingRawNodeIdInJsonAndFilenames() throws Exception {
+        String prevNodeName = oscarServiceModule.getConfiguration().nodeName;
+        String rawNodeId = oscarServiceModule.getConfiguration().nodeId;
+        oscarServiceModule.getConfiguration().nodeName = "Port of Oak Ridge Terminal";
+        try {
+            assertEquals("Port of Oak Ridge Terminal",
+                    com.botts.impl.service.oscar.reports.helpers.Utils.resolveSiteDisplayLabel(oscarServiceModule));
+
+            Instant windowStart = Instant.parse("2026-11-10T00:00:00Z");
+            Instant windowEnd = Instant.parse("2026-11-11T00:00:00Z");
+            DataComponent commandDesc = reportControl.getCommandDescription().copy();
+
+            for (ReportCmdType pdfType : List.of(
+                    ReportCmdType.EVENT,
+                    ReportCmdType.LANE,
+                    ReportCmdType.RDS_SITE,
+                    ReportCmdType.ADJUDICATION,
+                    ReportCmdType.ADJUDICATION_DETAILS
+            )) {
+                String path = submitReportCommand(
+                        commandDesc,
+                        750 + pdfType.ordinal(),
+                        pdfType,
+                        windowStart,
+                        windowEnd,
+                        "urn:osh:system:lane:lane-50",
+                        pdfType == ReportCmdType.EVENT ? EventReportType.ALARMS_OCCUPANCIES : EventReportType.NONE
+                );
+                assertTrue("Filename slug must keep raw nodeId: " + path,
+                        path.toLowerCase(java.util.Locale.ROOT).contains(rawNodeId.toLowerCase(java.util.Locale.ROOT) + "_"));
+                String pdfText = readBucketPdfText(path);
+                assertTrue("PDF for " + pdfType + " must display configured nodeName",
+                        pdfText.contains("Port of Oak Ridge Terminal"));
+            }
+
+            // JSON nodeId must stay raw nodeId for backwards compatibility
+            JsonObject laneJson = readBucketJson(submitReportCommand(
+                    commandDesc, 790, ReportCmdType.LANE_JSON, windowStart, windowEnd,
+                    "urn:osh:system:lane:lane-50", EventReportType.NONE));
+            assertEquals(rawNodeId, laneJson.get("nodeId").getAsString());
+        } finally {
+            oscarServiceModule.getConfiguration().nodeName = prevNodeName;
+        }
     }
 
     @Test

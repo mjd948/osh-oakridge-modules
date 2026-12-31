@@ -25,6 +25,8 @@ public class Occupancy {
     private boolean hasNeutronAlarm;
     private int maxGammaCount;
     private int maxNeutronCount;
+    private double maxGammaValue;
+    private double maxNeutronValue;
     private List<String> adjudicatedIds = new ArrayList<>();
     private List<String> videoPaths = new ArrayList<>();
     private List<String> webIdObsIds = new ArrayList<>();
@@ -59,6 +61,22 @@ public class Occupancy {
 
     public int getMaxNeutronCount() {
         return maxNeutronCount;
+    }
+
+    /**
+     * Lossless floating-point maximum gamma value backing the SWE {@code Quantity}
+     * {@code maxGamma} field. Integer callers continue to use {@link #getMaxGammaCount()}.
+     */
+    public double getMaxGammaValue() {
+        return maxGammaValue;
+    }
+
+    /**
+     * Lossless floating-point maximum neutron value backing the SWE {@code Quantity}
+     * {@code maxNeutron} field. Integer callers continue to use {@link #getMaxNeutronCount()}.
+     */
+    public double getMaxNeutronValue() {
+        return maxNeutronValue;
     }
 
     public List<String> getAdjudicatedIds() {
@@ -122,11 +140,27 @@ public class Occupancy {
 
         public Builder maxGammaCount(int maxGammaCount) {
             instance.maxGammaCount = maxGammaCount;
+            instance.maxGammaValue = maxGammaCount;
+            return this;
+        }
+
+        public Builder maxGammaValue(double maxGammaValue) {
+            double safe = Double.isFinite(maxGammaValue) ? maxGammaValue : 0.0;
+            instance.maxGammaValue = safe;
+            instance.maxGammaCount = (int) safe;
             return this;
         }
 
         public Builder maxNeutronCount(int maxNeutronCount) {
             instance.maxNeutronCount = maxNeutronCount;
+            instance.maxNeutronValue = maxNeutronCount;
+            return this;
+        }
+
+        public Builder maxNeutronValue(double maxNeutronValue) {
+            double safe = Double.isFinite(maxNeutronValue) ? maxNeutronValue : 0.0;
+            instance.maxNeutronValue = safe;
+            instance.maxNeutronCount = (int) safe;
             return this;
         }
 
@@ -247,8 +281,8 @@ public class Occupancy {
         dataBlock.setDoubleValue(index++, occupancy.getNeutronBackground());
         dataBlock.setBooleanValue(index++, occupancy.hasGammaAlarm());
         dataBlock.setBooleanValue(index++, occupancy.hasNeutronAlarm());
-        dataBlock.setIntValue(index++, occupancy.getMaxGammaCount());
-        dataBlock.setIntValue(index++, occupancy.getMaxNeutronCount());
+        dataBlock.setDoubleValue(index++, occupancy.getMaxGammaValue());
+        dataBlock.setDoubleValue(index++, occupancy.getMaxNeutronValue());
 
         int cmdIdsCount = occupancy.getAdjudicatedIds().size();
         dataBlock.setDoubleValue(index++, cmdIdsCount);
@@ -305,8 +339,8 @@ public class Occupancy {
         var neutronBackground = dataBlock.getDoubleValue(index++);
         var gammaAlarm = dataBlock.getBooleanValue(index++);
         var neutronAlarm = dataBlock.getBooleanValue(index++);
-        var maxGammaCount = dataBlock.getIntValue(index++);
-        var maxNeutronCount = dataBlock.getIntValue(index++);
+        var maxGammaValue = dataBlock.getDoubleValue(index++);
+        var maxNeutronValue = dataBlock.getDoubleValue(index++);
         var cmdIdsCount = dataBlock.getIntValue(index++);
         if (cmdIdsCount < 0 || cmdIdsCount > MAX_DESERIALIZED_ARRAY_ELEMENTS) {
             throw new IllegalArgumentException("adjudicatedIds count out of bounds: " + cmdIdsCount);
@@ -345,8 +379,8 @@ public class Occupancy {
                 .startTime(startTime)
                 .endTime(endTime)
                 .neutronBackground(neutronBackground)
-                .maxGammaCount(maxGammaCount)
-                .maxNeutronCount(maxNeutronCount)
+                .maxGammaValue(maxGammaValue)
+                .maxNeutronValue(maxNeutronValue)
                 .gammaAlarm(gammaAlarm)
                 .neutronAlarm(neutronAlarm)
                 .adjudicatedIds(cmdIds)

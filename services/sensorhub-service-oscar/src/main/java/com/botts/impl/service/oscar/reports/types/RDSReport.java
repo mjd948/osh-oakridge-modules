@@ -55,6 +55,7 @@ public class RDSReport extends Report {
     private static final double BYTES_PER_GIB = 1024.0 * 1024.0 * 1024.0;
 
     private final String siteId;
+    private final String siteDisplayLabel;
     private final String laneUIDs;
     private final ReportFormat format;
     private final TableGenerator tableGenerator;
@@ -86,6 +87,7 @@ public class RDSReport extends Report {
         this.siteId = (module != null && module.getConfiguration() != null && module.getConfiguration().nodeId != null)
                 ? module.getConfiguration().nodeId
                 : "oscar-node";
+        this.siteDisplayLabel = Utils.resolveSiteDisplayLabel(module);
         this.laneUIDs = laneUIDs;
         this.format = format != null ? format : ReportFormat.PDF;
         this.tableGenerator = new TableGenerator();
@@ -117,10 +119,10 @@ public class RDSReport extends Report {
     ) throws IOException {
         NumberFormat intFmt = NumberFormat.getIntegerInstance(Locale.US);
 
-        try (PdfDocumentBuilder pdf = new PdfDocumentBuilder("RDS Site Report", siteId)) {
+        try (PdfDocumentBuilder pdf = new PdfDocumentBuilder("RDS Site Report", siteDisplayLabel)) {
             pdf.drawReportBanner(new PdfDocumentBuilder.HeaderMetadata(
                     "RDS Site Report",
-                    siteId,
+                    siteDisplayLabel,
                     null,
                     scopeLine,
                     start,

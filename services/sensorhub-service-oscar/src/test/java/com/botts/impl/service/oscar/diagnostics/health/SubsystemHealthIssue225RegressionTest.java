@@ -745,6 +745,49 @@ public class SubsystemHealthIssue225RegressionTest {
         assertEquals("Lane09", analytics.lanes().get(0).laneLabel());
     }
 
+    @Test
+    public void fleetMatrixRowsAreNaturallySortedWithMobilesAndHostGroupedDeterministically() {
+        long h0 = NOW.minusSeconds(3600L).getEpochSecond() / 3600L * 3600L;
+        Map<String, List<LaneHourRollup>> lanes = new java.util.HashMap<>();
+        int laneSeq = 0;
+        for (String label : List.of("Lane 10", "Lane 2", "Lane01", "Lane50", "Lane09", "Lane10", "Lane02")) {
+            String uid = "urn:osh:system:lane:seq-" + (++laneSeq);
+            LaneHourRollup r = new LaneHourRollup();
+            r.bucketHourEpochSec = h0;
+            r.bucketHourUtc = SubsystemHealthModels.hourIso(h0);
+            r.laneUid = uid;
+            r.laneLabel = label;
+            r.equipmentFamily = "RAPISCAN_RPM";
+            lanes.put(uid, List.of(r));
+        }
+        Map<String, List<MobileHourRollup>> mobiles = new java.util.HashMap<>();
+        for (String mobLabel : List.of("Mobile-10", "Mobile-2")) {
+            String uid = "urn:osh:system:mobile:" + mobLabel.toLowerCase(java.util.Locale.ROOT);
+            MobileHourRollup m = new MobileHourRollup();
+            m.bucketHourEpochSec = h0;
+            m.bucketHourUtc = SubsystemHealthModels.hourIso(h0);
+            m.deviceUid = uid;
+            m.label = mobLabel;
+            m.equipmentFamily = "MOBILE_SPECTROSCOPIC";
+            mobiles.put(uid, List.of(m));
+        }
+        HostHourRollup host = new HostHourRollup();
+        host.bucketHourEpochSec = h0;
+        host.bucketHourUtc = SubsystemHealthModels.hourIso(h0);
+
+        EvaluationResult eval = evaluate(
+                lanes, mobiles, List.of(host), List.of(), List.of(), Map.of(),
+                healthyHostSnap(20.0, 5.0, 45.0, 1000, true, 1.0), null, new SubsystemDiagnosticsConfig());
+
+        List<String> orderedLabels = eval.fleetMatrix().rows().stream()
+                .map(FleetMatrixRow::label)
+                .toList();
+        assertEquals(
+                List.of("Lane 2", "Lane 10", "Lane01", "Lane02", "Lane09", "Lane10", "Lane50",
+                        "Mobile-2", "Mobile-10", "OSCAR Host Server"),
+                orderedLabels);
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

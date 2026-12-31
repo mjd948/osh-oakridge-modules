@@ -86,6 +86,26 @@ public class Utils {
         return String.format(Locale.US, "%.2f%%", percentage);
     }
 
+    /**
+     * Resolves the human-readable site label for PDF report headers, banners, and footers:
+     * prefers the configured {@code nodeName} when non-blank, falling back to {@code nodeId}
+     * and finally {@code "oscar-node"}. JSON {@code nodeId} fields and report filename slugs
+     * continue using the raw {@code nodeId} for backwards compatibility.
+     */
+    public static String resolveSiteDisplayLabel(OSCARServiceModule module) {
+        if (module != null && module.getConfiguration() != null) {
+            String nodeName = module.getConfiguration().nodeName;
+            if (nodeName != null && !nodeName.isBlank()) {
+                return nodeName.trim();
+            }
+            String nodeId = module.getConfiguration().nodeId;
+            if (nodeId != null && !nodeId.isBlank()) {
+                return nodeId.trim();
+            }
+        }
+        return "oscar-node";
+    }
+
     public static long countObservations(OSCARServiceModule module, String cqlValue, Instant begin, Instant end, String... observedProperties) {
         return countObservationsForLanes(module, null, cqlValue, begin, end, observedProperties);
     }

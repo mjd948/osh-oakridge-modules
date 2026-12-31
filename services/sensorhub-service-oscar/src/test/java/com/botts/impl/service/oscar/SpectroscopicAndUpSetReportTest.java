@@ -489,4 +489,111 @@ public class SpectroscopicAndUpSetReportTest {
             assertTrue(text.contains("38"));
         }
     }
+
+    @Test
+    public void testEstimateHorizontalBarChartHeightAndLargeCountUpSetRotatedLayout() throws Exception {
+        // 1. Verify horizontal bar chart height estimator scales accurately and keeps section header with chart
+        ByteArrayOutputStream barPdf = new ByteArrayOutputStream();
+        try (PdfDocumentBuilder pdf = new PdfDocumentBuilder("Adjudication Report", "Oak Ridge Portal")) {
+            List<ChartGenerator.HorizontalBarItem> items = new ArrayList<>();
+            for (int i = 1; i <= 13; i++) {
+                items.add(new ChartGenerator.HorizontalBarItem(
+                        "Code " + i + ": Sample Disposition",
+                        i * 5.0,
+                        (i * 100) + " (" + (i * 5.0) + "%)",
+                        ChartGenerator.GROUP_AUTOMATED,
+                        true
+                ));
+            }
+            List<ChartGenerator.LegendItem> legend = List.of(
+                    new ChartGenerator.LegendItem("Real Alarm", ChartGenerator.GROUP_REAL_ALARM),
+                    new ChartGenerator.LegendItem("Innocent Alarm", ChartGenerator.GROUP_INNOCENT),
+                    new ChartGenerator.LegendItem("False Alarm", ChartGenerator.GROUP_FALSE_ALARM),
+                    new ChartGenerator.LegendItem("Automated", ChartGenerator.GROUP_AUTOMATED)
+            );
+
+            float estimated = ChartGenerator.estimateHorizontalBarChartHeight(pdf, items, legend, false);
+            assertTrue("13-row non-compact horizontal chart height should exceed legacy 80pt reserve", estimated > 250f);
+
+            // Position cursor so only ~160pt remains on page 1: header + chart MUST both move together onto page 2
+            pdf.setCursorY(PdfDocumentBuilder.MARGIN_BOTTOM + 160f);
+            int pageBeforeHeader = pdf.getDocument().getNumberOfPages();
+            pdf.drawSectionHeader("Disposition - Lane01", "Breakdown", estimated + 8f);
+            int pageAfterHeader = pdf.getDocument().getNumberOfPages();
+            new ChartGenerator().drawHorizontalBarChart(pdf, "Disposition", "% of Records", items, legend, true, false);
+            int pageAfterChart = pdf.getDocument().getNumberOfPages();
+
+            assertEquals("Section header should start fresh on page 2", pageBeforeHeader + 1, pageAfterHeader);
+            assertEquals("Chart must remain on the exact same page as its section header (zero orphan)",
+                    pageAfterHeader, pageAfterChart);
+            pdf.finishAndSave(barPdf);
+        }
+
+        // 2. Verify large-count Portrait UpSet chart dynamically expands leftCountPad and rotates crowded bar counts
+        int g = ReportDataAggregator.UPSET_BIT_GAMMA;
+        int norm = ReportDataAggregator.UPSET_BIT_NORM;
+        int unk = ReportDataAggregator.UPSET_BIT_UNKNOWN;
+        int ind = ReportDataAggregator.UPSET_BIT_INDUSTRIAL;
+        int med = ReportDataAggregator.UPSET_BIT_MEDICAL;
+        int snm = ReportDataAggregator.UPSET_BIT_SNM;
+        int neut = ReportDataAggregator.UPSET_BIT_NEUTRON;
+
+        long[] largeMasks = new long[128];
+        largeMasks[g | unk] = 180_919L;
+        largeMasks[g] = 1_120_000L; // pushes Gamma set total > 1,300,000 (7 digits!)
+        largeMasks[g | norm] = 13_909L;
+        largeMasks[neut | unk] = 13_434L;
+        largeMasks[unk] = 12_800L;
+        largeMasks[g | ind] = 9_450L;
+        largeMasks[ind | unk] = 7_110L;
+        largeMasks[norm | neut] = 4_200L;
+        largeMasks[g | neut | unk] = 2_150L;
+        largeMasks[g | neut] = 1_890L;
+        largeMasks[med | neut] = 1_450L;
+        largeMasks[g | med] = 980L;
+        largeMasks[g | norm | unk] = 720L;
+        largeMasks[g | ind | norm] = 510L;
+        largeMasks[ind | med | neut] = 320L;
+        largeMasks[g | ind | med | neut] = 210L;
+        largeMasks[g | med | neut] = 150L;
+        largeMasks[snm | neut] = 42L;
+
+        long total = 0L;
+        for (long c : largeMasks) {
+            total += c;
+        }
+        ReportDataAggregator.UpSetCoOccurrenceData largeData =
+                ReportDataAggregator.finalizeUpSetData(largeMasks, total);
+
+        ByteArrayOutputStream upsetPdf = new ByteArrayOutputStream();
+        try (PdfDocumentBuilder pdf = new PdfDocumentBuilder("Adjudication Report", "Oak Ridge Portal")) {
+            List<ReportDataAggregator.UpSetSetTotal> displaySets =
+                    ChartGenerator.orderDisplaySetsPopulatedFirst(largeData.sets());
+            List<ChartGenerator.DisplayedUpSetColumn> cols =
+                    ChartGenerator.buildDisplayedUpSetColumns(largeData.intersections(), 18);
+            ChartGenerator.UpSetLayoutMetrics metrics = ChartGenerator.computeUpSetLayout(pdf, displaySets, cols);
+
+            assertTrue("7-digit set totals must expand leftCountPad beyond legacy 36pt",
+                    metrics.leftCountPad() > 36f);
+            assertTrue("Crowded large-count Portrait UpSet bars must enable rotated bar count labels",
+                    metrics.rotateBarCounts());
+            assertTrue("Rotated bar counts must reserve extra top headroom above bars",
+                    metrics.topLabelPad() > 16f);
+            assertTrue("Rotation angle must be positive (60 deg or 90 deg)",
+                    metrics.barCountAngleRad() >= Math.toRadians(59.0));
+
+            new ChartGenerator().drawUpSetChart(
+                    pdf, "Alarm & Source Category Co-Occurrence (Occupancies)", largeData, 18);
+            pdf.finishAndSave(upsetPdf);
+        }
+
+        try (PDDocument doc = Loader.loadPDF(upsetPdf.toByteArray())) {
+            String rawText = new PDFTextStripper().getText(doc);
+            String compactText = rawText.replaceAll("\\s+", "");
+            assertTrue("Expected 1,120,000 in PDF text:\n" + rawText, compactText.contains("1,120,000"));
+            assertTrue("Expected 180,919 in PDF text:\n" + rawText, compactText.contains("180,919"));
+            assertTrue("Expected 13,909 in PDF text:\n" + rawText, compactText.contains("13,909"));
+            assertTrue("Expected 13,434 in PDF text:\n" + rawText, compactText.contains("13,434"));
+        }
+    }
 }

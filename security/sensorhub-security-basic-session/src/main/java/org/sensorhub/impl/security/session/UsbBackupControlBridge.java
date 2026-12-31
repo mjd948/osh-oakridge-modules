@@ -348,7 +348,7 @@ final class UsbBackupControlBridge {
 
             JsonObject snapshot = new JsonObject();
             snapshot.addProperty("snapshotId", "sandbox-snap-" + sandboxSnapshotSeq);
-            snapshot.addProperty("oscarVersion", "4.6.5");
+            snapshot.addProperty("oscarVersion", "4.6.7");
             snapshot.addProperty("backupMode", sandboxMode);
             snapshot.addProperty("createdAt", sandboxLastSnapshotAt);
             snapshot.addProperty("postgresLsn", "0/1A00000" + (sandboxSnapshotSeq % 10));

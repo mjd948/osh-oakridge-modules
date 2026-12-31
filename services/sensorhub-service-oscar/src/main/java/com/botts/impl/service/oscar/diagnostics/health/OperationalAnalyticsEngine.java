@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -945,9 +946,10 @@ public final class OperationalAnalyticsEngine {
     ) {
         Instant effectiveNow = now != null ? now : Instant.now();
         Instant effectiveEnd = endUtc != null ? endUtc : effectiveNow;
+        boolean explicitStart = (startUtc != null);
         int windowDays;
         Instant effectiveStart;
-        if (startUtc != null) {
+        if (explicitStart) {
             if (startUtc.isAfter(effectiveEnd)) {
                 throw new IllegalArgumentException("start must not be after end");
             }
@@ -969,10 +971,45 @@ public final class OperationalAnalyticsEngine {
 
         if (GRANULARITY_MONTHLY.equals(effectiveGranularity)) {
             return evaluateMonthly(store, effectiveStart, effectiveEnd, windowDays,
-                    normalizedFilter, backfillStatus, effectiveNow);
+                    explicitStart, normalizedFilter, backfillStatus, effectiveNow);
         }
         return evaluateDaily(store, effectiveStart, effectiveEnd, windowDays,
-                normalizedFilter, backfillStatus, effectiveNow);
+                explicitStart, normalizedFilter, backfillStatus, effectiveNow);
+    }
+
+    /**
+     * Computes the inclusive end epoch second for an explicit UTC window, treating an exact
+     * top-of-hour / UTC-midnight boundary (e.g. {@code 2026-01-01T00:00:00Z}) as exclusive
+     * {@code [startUtc, endUtc)} when {@code endUtc > startUtc} so calendar boundaries do not
+     * pull in the following month or hour.
+     */
+    static long resolveExplicitInclusiveEndSec(Instant startUtc, Instant endUtc) {
+        if (endUtc == null) {
+            return 0L;
+        }
+        long endSec = endUtc.getEpochSecond();
+        if (startUtc != null && endUtc.isAfter(startUtc)
+                && endUtc.getNano() == 0
+                && (endSec % 3600L) == 0L) {
+            return Math.max(startUtc.getEpochSecond(), endSec - 1L);
+        }
+        return endSec;
+    }
+
+    /**
+     * Counts the number of UTC calendar months spanned by {@code [startUtc, endUtc)} using the
+     * same exact-midnight exclusive end semantics as {@link #evaluate}.
+     */
+    public static int countRequestedUtcMonths(Instant startUtc, Instant endUtc) {
+        if (startUtc == null || endUtc == null || startUtc.isAfter(endUtc)) {
+            return 0;
+        }
+        long startSec = startUtc.getEpochSecond();
+        long endInclSec = resolveExplicitInclusiveEndSec(startUtc, endUtc);
+        YearMonth startYm = YearMonth.from(Instant.ofEpochSecond(startSec).atZone(ZoneOffset.UTC));
+        YearMonth endYm = YearMonth.from(Instant.ofEpochSecond(endInclSec).atZone(ZoneOffset.UTC));
+        long months = ChronoUnit.MONTHS.between(startYm, endYm) + 1L;
+        return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, months));
     }
 
     public static int clampWindowDays(int windowDaysRaw) {
@@ -1000,16 +1037,76 @@ public final class OperationalAnalyticsEngine {
             Instant startUtc,
             Instant endUtc,
             int windowDays,
+            boolean explicitStart,
             Set<String> laneFilter,
             BackfillStatus backfillStatus,
             Instant generatedAt
     ) {
-        YearMonth startYm = YearMonth.from(startUtc.atZone(ZoneOffset.UTC));
-        YearMonth endYm = YearMonth.from(endUtc.atZone(ZoneOffset.UTC));
+        Map<String, Map<String, LaneMonthOperationalSummary>> byMonth;
+        if (!explicitStart) {
+            // Sliding dashboard window (startUtc == null): stay 100% on the immutable closed-month
+            // summary cache with 0 extra shard disk reads to preserve sub-100ms 10-year SLA.
+            YearMonth startYm = YearMonth.from(startUtc.atZone(ZoneOffset.UTC));
+            YearMonth endYm = YearMonth.from(endUtc.atZone(ZoneOffset.UTC));
+            byMonth = store != null
+                    ? store.queryLaneMonthlyOperationalSummaries(startYm, endYm)
+                    : Map.of();
+        } else {
+            long queryStartSec = startUtc.getEpochSecond();
+            long queryEndInclusiveSec = resolveExplicitInclusiveEndSec(startUtc, endUtc);
+            YearMonth startYm = YearMonth.from(Instant.ofEpochSecond(queryStartSec).atZone(ZoneOffset.UTC));
+            YearMonth endYm = YearMonth.from(Instant.ofEpochSecond(queryEndInclusiveSec).atZone(ZoneOffset.UTC));
 
-        Map<String, Map<String, LaneMonthOperationalSummary>> byMonth = store != null
-                ? store.queryLaneMonthlyOperationalSummaries(startYm, endYm)
-                : Map.of();
+            long startMonthFirstHourSec = startYm.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+            long endMonthLastHourSec = endYm.plusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond() - 3600L;
+            boolean trimStartMonth = queryStartSec > startMonthFirstHourSec;
+            boolean trimEndMonth = queryEndInclusiveSec < endMonthLastHourSec;
+
+            TreeMap<String, Map<String, LaneMonthOperationalSummary>> assembled = new TreeMap<>();
+            if (store != null) {
+                if (startYm.equals(endYm)) {
+                    if (trimStartMonth || trimEndMonth) {
+                        Map<String, List<LaneHourRollup>> edge = store.queryLaneRollups(
+                                queryStartSec, queryEndInclusiveSec, null);
+                        Map<String, LaneMonthOperationalSummary> summarized =
+                                summarizeLaneMonth(startYm.toString(), edge);
+                        if (!summarized.isEmpty()) {
+                            assembled.put(startYm.toString(), summarized);
+                        }
+                    } else {
+                        assembled.putAll(store.queryLaneMonthlyOperationalSummaries(startYm, endYm));
+                    }
+                } else {
+                    YearMonth fullStartYm = trimStartMonth ? startYm.plusMonths(1) : startYm;
+                    YearMonth fullEndYm = trimEndMonth ? endYm.minusMonths(1) : endYm;
+                    if (!fullStartYm.isAfter(fullEndYm)) {
+                        assembled.putAll(store.queryLaneMonthlyOperationalSummaries(fullStartYm, fullEndYm));
+                    }
+                    if (trimStartMonth) {
+                        long startSliceEndSec = startYm.plusMonths(1).atDay(1)
+                                .atStartOfDay(ZoneOffset.UTC).toEpochSecond() - 1L;
+                        Map<String, List<LaneHourRollup>> startEdge = store.queryLaneRollups(
+                                queryStartSec, startSliceEndSec, null);
+                        Map<String, LaneMonthOperationalSummary> summarized =
+                                summarizeLaneMonth(startYm.toString(), startEdge);
+                        if (!summarized.isEmpty()) {
+                            assembled.put(startYm.toString(), summarized);
+                        }
+                    }
+                    if (trimEndMonth) {
+                        long endSliceStartSec = endYm.atDay(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
+                        Map<String, List<LaneHourRollup>> endEdge = store.queryLaneRollups(
+                                endSliceStartSec, queryEndInclusiveSec, null);
+                        Map<String, LaneMonthOperationalSummary> summarized =
+                                summarizeLaneMonth(endYm.toString(), endEdge);
+                        if (!summarized.isEmpty()) {
+                            assembled.put(endYm.toString(), summarized);
+                        }
+                    }
+                }
+            }
+            byMonth = assembled;
+        }
 
         AggregateAcc siteAcc = new AggregateAcc();
         TreeMap<String, AggregateAcc> seriesByMonth = new TreeMap<>();
@@ -1064,12 +1161,15 @@ public final class OperationalAnalyticsEngine {
             Instant startUtc,
             Instant endUtc,
             int windowDays,
+            boolean explicitStart,
             Set<String> laneFilter,
             BackfillStatus backfillStatus,
             Instant generatedAt
     ) {
         long startSec = startUtc.getEpochSecond();
-        long endSec = endUtc.getEpochSecond();
+        long endSec = explicitStart
+                ? resolveExplicitInclusiveEndSec(startUtc, endUtc)
+                : endUtc.getEpochSecond();
         Map<String, List<LaneHourRollup>> allLanes = store != null
                 ? store.queryLaneRollups(startSec, endSec, null)
                 : Map.of();

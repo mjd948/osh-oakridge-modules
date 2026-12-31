@@ -71,7 +71,9 @@ public class EventReport extends Report {
             OSCARServiceModule module
     ) {
         super(outputStream, startTime, endTime, module);
-        this.eventType = eventType != null ? eventType : EventReportType.ALARMS;
+        this.eventType = (eventType != null && eventType != EventReportType.NONE)
+                ? eventType
+                : EventReportType.ALARMS_OCCUPANCIES;
         this.laneUIDs = laneUIDs;
         this.format = format != null ? format : ReportFormat.PDF;
         this.tableGenerator = new TableGenerator();
@@ -83,6 +85,7 @@ public class EventReport extends Report {
         String nodeId = (module != null && module.getConfiguration() != null && module.getConfiguration().nodeId != null)
                 ? module.getConfiguration().nodeId
                 : "oscar-node";
+        String siteLabel = Utils.resolveSiteDisplayLabel(module);
         String scopeLine = ReportDataAggregator.buildBannerScopeSummary(module, laneUIDs);
 
         Map<String, ReportDataAggregator.ObservationMetrics> dailyMetrics =
@@ -111,7 +114,7 @@ public class EventReport extends Report {
                 case CSV -> writeCsv(dailyMetrics);
                 case JSON -> writeJson(nodeId, scopeLine, dailyMetrics, totals, upSetData);
                 case XLSX -> writeXlsx(nodeId, scopeLine, dailyMetrics, totals, upSetData);
-                case PDF -> writePdf(nodeId, scopeLine, dailyMetrics, totals, upSetData);
+                case PDF -> writePdf(siteLabel, scopeLine, dailyMetrics, totals, upSetData);
             }
         } catch (IOException e) {
             throw new DataStoreException("Failed to generate Event Report (" + format + ")", e);

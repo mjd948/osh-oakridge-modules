@@ -98,6 +98,34 @@ public class MessageHandlerTest {
     }
 
     @Test
+    public void occupancyNeutronBackgroundUsesLatestNbCpsInsteadOfGxCumulativeCount() throws Exception {
+        var sensor = new RecordingSensor();
+        sensor.setConfiguration(new RapiscanConfig());
+        var handler = new MessageHandler(new ByteArrayInputStream(new byte[0]), sensor);
+        try {
+            Instant t0 = Instant.parse("2026-10-18T12:00:00Z");
+            handler.onNewMainChar("NB", new String[]{"NB", "1", "2", "1", "1"}, t0);
+            handler.onNewMainChar("GS", new String[]{"GS", "10", "20", "30", "40"}, t0.plusMillis(200));
+            // Per TSA VM-250 protocol, GX field 2 is cumulative midnight neutron counts (e.g. 159340)
+            handler.onNewMainChar("GX", new String[]{"GX", "42", "159340"}, t0.plusSeconds(2));
+
+            Occupancy occ1 = sensor.occupancyOutput.lastOccupancy;
+            assertTrue(occ1 != null);
+            assertEquals(5.0, occ1.getNeutronBackground(), 1e-9);
+
+            // Subsequent malformed NB must NOT overwrite the last valid NB cps
+            handler.onNewMainChar("NB", new String[]{"NB", "-1", "2", "1", "1"}, t0.plusSeconds(3));
+            handler.onNewMainChar("GS", new String[]{"GS", "10", "20", "30", "40"}, t0.plusSeconds(4));
+            handler.onNewMainChar("GX", new String[]{"GX", "43", "160500"}, t0.plusSeconds(5));
+            Occupancy occ2 = sensor.occupancyOutput.lastOccupancy;
+            assertTrue(occ2 != null);
+            assertEquals(5.0, occ2.getNeutronBackground(), 1e-9);
+        } finally {
+            handler.stop();
+        }
+    }
+
+    @Test
     public void splitCsvLineMatchesOpenCsvAcrossRapiscanAspectAndEdgeCases() throws Exception {
         String[] sampleLines = {
                 // Standard Rapiscan RPM frame types (250-500 Hz hot path)
@@ -181,6 +209,7 @@ public class MessageHandlerTest {
         private final RecordingTamperOutput tamperOutput = new RecordingTamperOutput(this);
         private final RecordingDailyFileOutput dailyFileOutput = new RecordingDailyFileOutput(this);
         private final RecordingGammaOutput gammaOutput = new RecordingGammaOutput(this);
+        private final RecordingNeutronOutput neutronOutput = new RecordingNeutronOutput(this);
         private final RecordingOccupancyOutput occupancyOutput = new RecordingOccupancyOutput(this);
 
         @Override
@@ -199,6 +228,11 @@ public class MessageHandlerTest {
         }
 
         @Override
+        public com.botts.impl.sensor.rapiscan.output.NeutronOutput getNeutronOutput() {
+            return neutronOutput;
+        }
+
+        @Override
         public OccupancyOutput<RapiscanSensor> getOccupancyOutput() {
             return occupancyOutput;
         }
@@ -213,6 +247,17 @@ public class MessageHandlerTest {
         public void onNewMessage(String[] csvString, long timeStamp, String alarmState,
                                  int[] foregroundCountsPerSecond) {
             // Timestamp correlation is under test, not gamma publication.
+        }
+    }
+
+    private static class RecordingNeutronOutput extends com.botts.impl.sensor.rapiscan.output.NeutronOutput {
+        private RecordingNeutronOutput(RapiscanSensor parentSensor) {
+            super(parentSensor);
+        }
+
+        @Override
+        public void onNewMessage(String[] csvString, long timeStamp, String alarmState) {
+            // Background cps capture is under test, not neutron datablock publication.
         }
     }
 

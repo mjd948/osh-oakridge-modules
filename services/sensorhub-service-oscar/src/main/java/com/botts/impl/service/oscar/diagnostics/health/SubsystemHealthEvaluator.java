@@ -1350,7 +1350,7 @@ public final class SubsystemHealthEvaluator {
             }
         }
 
-        List<FleetMatrixRow> rows = new ArrayList<>();
+        List<FleetMatrixRow> laneRows = new ArrayList<>();
         for (Map.Entry<String, List<LaneHourRollup>> entry : lanes.entrySet()) {
             String uid = entry.getKey();
             List<LaneHourRollup> series = entry.getValue();
@@ -1376,7 +1376,7 @@ public final class SubsystemHealthEvaluator {
                 }
                 states.add(s.name());
             }
-            rows.add(new FleetMatrixRow(
+            laneRows.add(new FleetMatrixRow(
                     uid,
                     BuiltInRuleHelpers.resolveLaneLabel(series, uid),
                     DiagnosticDomain.SENSORS.name(),
@@ -1385,7 +1385,9 @@ public final class SubsystemHealthEvaluator {
                     states
             ));
         }
+        laneRows.sort(FLEET_ROW_NATURAL_COMPARATOR);
 
+        List<FleetMatrixRow> mobileRows = new ArrayList<>();
         for (Map.Entry<String, List<MobileHourRollup>> entry : mobiles.entrySet()) {
             String uid = entry.getKey();
             List<MobileHourRollup> series = entry.getValue();
@@ -1396,7 +1398,7 @@ public final class SubsystemHealthEvaluator {
             for (int i = 0; i < days.size(); i++) {
                 states.add(i == days.size() - 1 ? activeSev.name() : Severity.OK.name());
             }
-            rows.add(new FleetMatrixRow(
+            mobileRows.add(new FleetMatrixRow(
                     uid,
                     BuiltInRuleHelpers.resolveMobileLabel(series, uid),
                     DiagnosticDomain.SENSORS.name(),
@@ -1405,6 +1407,11 @@ public final class SubsystemHealthEvaluator {
                     states
             ));
         }
+        mobileRows.sort(FLEET_ROW_NATURAL_COMPARATOR);
+
+        List<FleetMatrixRow> rows = new ArrayList<>(laneRows.size() + mobileRows.size() + 1);
+        rows.addAll(laneRows);
+        rows.addAll(mobileRows);
 
         if (!hostRollups.isEmpty()
                 || activeWorstByTarget.containsKey("host:server")
@@ -1422,6 +1429,18 @@ public final class SubsystemHealthEvaluator {
 
         return new FleetMatrix(days, rows);
     }
+
+    private static final java.util.Comparator<FleetMatrixRow> FLEET_ROW_NATURAL_COMPARATOR = (a, b) -> {
+        int labelCmp = MaintenanceHandoffService.compareNaturalIgnoreCase(
+                BuiltInRuleHelpers.safeStr(a.label()),
+                BuiltInRuleHelpers.safeStr(b.label()));
+        if (labelCmp != 0) {
+            return labelCmp;
+        }
+        return MaintenanceHandoffService.compareNaturalIgnoreCase(
+                BuiltInRuleHelpers.safeStr(a.targetUid()),
+                BuiltInRuleHelpers.safeStr(b.targetUid()));
+    };
 
     private static AdvisorGuidance resolveAdvisorGuidance(
             EquipmentDiagnosticAdvisorRegistry registry,

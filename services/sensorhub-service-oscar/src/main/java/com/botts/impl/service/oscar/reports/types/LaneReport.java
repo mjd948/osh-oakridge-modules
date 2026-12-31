@@ -74,6 +74,7 @@ public class LaneReport extends Report {
         String nodeId = (module != null && module.getConfiguration() != null && module.getConfiguration().nodeId != null)
                 ? module.getConfiguration().nodeId
                 : "oscar-node";
+        String siteLabel = Utils.resolveSiteDisplayLabel(module);
 
         List<String> targetLanes = ReportDataAggregator.resolveTargetLaneUIDs(module, laneUIDs);
         Map<String, String> multilineLaneLabels = ReportDataAggregator.resolveLaneDisplayLabels(module, targetLanes, true);
@@ -93,7 +94,7 @@ public class LaneReport extends Report {
                 case CSV -> writeCsv(perLane, totals, laneFriendlyNames);
                 case JSON -> writeJson(nodeId, scopeLine, targetLanes, perLane, totals, laneFriendlyNames);
                 case XLSX -> writeXlsx(nodeId, scopeLine, targetLanes, perLane, totals, laneFriendlyNames);
-                case PDF -> writePdf(nodeId, scopeLine, targetLanes, perLane, totals, multilineLaneLabels);
+                case PDF -> writePdf(siteLabel, scopeLine, targetLanes, perLane, totals, multilineLaneLabels);
             }
         } catch (IOException e) {
             throw new DataStoreException("Failed to generate Lane Report (" + format + ")", e);

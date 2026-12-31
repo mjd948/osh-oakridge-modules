@@ -197,6 +197,9 @@ public class RequestReportControl extends AbstractControlInterface<OSCARSystem> 
         Instant end = paramData.getTimeStamp(2);
         String laneUIDs = paramData.getStringValue(3);
         EventReportType eventType = parseEventType(paramData.getStringValue(4));
+        if (type == ReportCmdType.EVENT && (eventType == null || eventType == EventReportType.NONE)) {
+            eventType = EventReportType.ALARMS_OCCUPANCIES;
+        }
         ReportFormat format = requestedType.defaultFormat().effectiveFor(type);
 
         String resourceURI = null;

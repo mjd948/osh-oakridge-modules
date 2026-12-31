@@ -2020,4 +2020,77 @@ public class BasicSessionAuthenticatorTest
             return out.toString(StandardCharsets.UTF_8);
         }
     }
+
+    @Test
+    public void allFourServerRenderedAuthPagesSupportDarkModeAndStrictCspWithoutInlineScripts() throws Exception
+    {
+        Path storePath = tempFolder.newFile("auth-dark-mode-users.json").toPath();
+        Files.deleteIfExists(storePath);
+        BasicSessionConfig cfg = new BasicSessionConfig();
+        cfg.allowKeepSignedIn = true;
+        org.slf4j.Logger log = LoggerFactory.getLogger(BasicSessionAuthenticatorTest.class);
+        OscarIdentityStore store = new OscarIdentityStore(null, null, storePath, true, log);
+        SessionLifecycleHelper sessionHelper = new SessionLifecycleHelper(cfg, null, store, log);
+        SessionLoginHtmlRenderer renderer = new SessionLoginHtmlRenderer(cfg, store, sessionHelper);
+
+        HttpServletRequest getReq = (HttpServletRequest) Proxy.newProxyInstance(
+            HttpServletRequest.class.getClassLoader(),
+            new Class<?>[] {HttpServletRequest.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "getMethod" -> "GET";
+                case "getHeader" -> null;
+                case "getCookies" -> null;
+                default -> null;
+            });
+
+        // 1. Login page
+        ResponseCapture loginResp = new ResponseCapture();
+        renderer.renderLoginWithStatus(loginResp.proxy(), 200, null, "/", "en");
+
+        // 2. Password change page
+        ResponseCapture pwResp = new ResponseCapture();
+        renderer.renderPasswordChange(pwResp.proxy(), 200, null, "/",
+            SessionLoginHtmlRenderer.LoginCopy.forLanguage("en"), true);
+
+        // 3. Enrollment page (valid + invalid invite)
+        OscarIdentityStore.UserProfileRecord profile = new OscarIdentityStore.UserProfileRecord();
+        profile.userId = "op1";
+        profile.displayName = "Operator One";
+        profile.allowedViews = List.of("gate-a");
+        ResponseCapture enrollValidResp = new ResponseCapture();
+        renderer.renderEnrollPage(getReq, enrollValidResp.proxy(), "ValidInviteToken1234", profile, "/", "en", false, null, true);
+
+        ResponseCapture enrollInvalidResp = new ResponseCapture();
+        renderer.renderEnrollPage(getReq, enrollInvalidResp.proxy(), "bad", null, "/", "en", false, null, false);
+
+        // 4. No web access page
+        ResponseCapture noWebResp = new ResponseCapture();
+        renderer.renderNoWebAccess(getReq, noWebResp.proxy(), "mobile-ingest-bot");
+
+        for (ResponseCapture cap : List.of(loginResp, pwResp, enrollValidResp, enrollInvalidResp, noWebResp))
+        {
+            String html = cap.bodyUtf8();
+            assertEquals(SessionLoginHtmlRenderer.LOGIN_CSP, cap.headers.get("Content-Security-Policy"));
+            assertTrue("Must declare color-scheme meta tag", html.contains("name=\"color-scheme\""));
+            assertTrue("Must include prefers-color-scheme: dark media query",
+                html.contains("@media (prefers-color-scheme: dark)"));
+            assertTrue("Must support explicit [data-color-scheme=\"dark\"] override",
+                html.contains(":root[data-color-scheme=\"dark\"]"));
+            assertTrue("Must define CSS custom properties for dark theming",
+                html.contains("--bg:#0b1120") && html.contains("--card:#111827"));
+            assertTrue("Must load external /login.js script",
+                html.contains("<script src=\"/login.js\" defer></script>"));
+            // Guard LOGIN_CSP: zero inline <script> tags allowed
+            String stripped = html.replace("<script src=\"/login.js\" defer></script>", "");
+            assertFalse("Must never emit inline <script> tags under LOGIN_CSP",
+                stripped.toLowerCase(java.util.Locale.ROOT).contains("<script"));
+        }
+
+        // Verify external /login.js syncs localStorage('oscar-theme-mode') cleanly
+        ResponseCapture jsResp = new ResponseCapture();
+        renderer.serveLoginScript(getReq, jsResp.proxy());
+        String js = jsResp.bodyUtf8();
+        assertTrue("login.js must read oscar-theme-mode from localStorage",
+            js.contains("oscar-theme-mode") && js.contains("dataset.colorScheme"));
+    }
 }

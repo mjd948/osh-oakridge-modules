@@ -32,6 +32,26 @@ final class SessionLoginHtmlRenderer {
     static final String LOGIN_CSP =
             "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+    private static final String AUTH_THEME_CSS =
+            ":root{color-scheme:light dark;--bg:#f4f6f8;--card:#fff;--fg:#0f172a;--sub:#475569;--body:#334155;"
+            + "--muted:#64748b;--border:#cbd5e1;--divider:#e2e8f0;--surface:#f8fafc;--input-bg:#fff;"
+            + "--primary:#0f4c81;--primary-hover:#0c3b66;--secondary-bg:#fff;--secondary-border:#94a3b8;"
+            + "--secondary-hover:#f8fafc;--link:#0f4c81;--focus:#0f4c81;--shadow:0 6px 24px #0f172a18;"
+            + "--err-fg:#b91c1c;--err-bg:#fef2f2;--err-border:#fecaca}"
+            + "@media (prefers-color-scheme: dark){:root:not([data-color-scheme=\"light\"]){"
+            + "color-scheme:dark;--bg:#0b1120;--card:#111827;--fg:#f1f5f9;--sub:#94a3b8;--body:#cbd5e1;"
+            + "--muted:#94a3b8;--border:#334155;--divider:#1f2937;--surface:#1e293b;--input-bg:#0f172a;"
+            + "--primary:#2563eb;--primary-hover:#1d4ed8;--secondary-bg:#1e293b;--secondary-border:#475569;"
+            + "--secondary-hover:#334155;--link:#60a5fa;--focus:#60a5fa;--shadow:0 8px 28px rgba(0,0,0,.55);"
+            + "--err-fg:#fca5a5;--err-bg:#450a0a;--err-border:#991b1b}}"
+            + ":root[data-color-scheme=\"dark\"]{"
+            + "color-scheme:dark;--bg:#0b1120;--card:#111827;--fg:#f1f5f9;--sub:#94a3b8;--body:#cbd5e1;"
+            + "--muted:#94a3b8;--border:#334155;--divider:#1f2937;--surface:#1e293b;--input-bg:#0f172a;"
+            + "--primary:#2563eb;--primary-hover:#1d4ed8;--secondary-bg:#1e293b;--secondary-border:#475569;"
+            + "--secondary-hover:#334155;--link:#60a5fa;--focus:#60a5fa;--shadow:0 8px 28px rgba(0,0,0,.55);"
+            + "--err-fg:#fca5a5;--err-bg:#450a0a;--err-border:#991b1b}"
+            + ":root[data-color-scheme=\"light\"]{color-scheme:light}";
+
     private static final byte[] LOGIN_JS_BYTES = loadLoginJsResource();
 
     /** title, body (with %s for the user), sign-out button; per login language. */
@@ -170,33 +190,35 @@ final class SessionLoginHtmlRenderer {
         String page = "<!doctype html><html lang=\"" + htmlEscape(copy.lang)
                 + "\" dir=\"" + directionForLanguage(copy.lang) + "\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<meta name=\"color-scheme\" content=\"light dark\">"
                 + "<title>" + htmlEscape(copy.title) + "</title><style>"
-                + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;"
+                + AUTH_THEME_CSS
+                + "body{font:16px system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);"
                 + "display:grid;place-items:center;min-height:100vh;margin:0}"
-                + "main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;"
-                + "width:min(26rem,calc(100% - 2.5rem))}"
-                + "h1{margin:0 0 .25rem;font-size:1.6rem;letter-spacing:.02em}p.sub{margin:0 0 1rem;color:#475569}"
+                + "main{background:var(--card);padding:2rem;border-radius:.65rem;box-shadow:var(--shadow);"
+                + "border:1px solid var(--divider);width:min(26rem,calc(100% - 2.5rem))}"
+                + "h1{margin:0 0 .25rem;font-size:1.6rem;letter-spacing:.02em}p.sub{margin:0 0 1rem;color:var(--sub)}"
                 + "label{display:block;margin-top:1rem;font-weight:500;font-size:.95rem}"
                 + "input[type=text],input[type=password],button,.sso-link{display:block;width:100%;box-sizing:border-box;font:inherit}"
-                + "input[type=text],input[type=password]{padding:.65rem .75rem;margin-top:.35rem;border:1px solid #cbd5e1;border-radius:.4rem}"
-                + "input:focus{outline:2px solid #0f4c81;outline-offset:1px}"
+                + "input[type=text],input[type=password]{padding:.65rem .75rem;margin-top:.35rem;background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:.4rem}"
+                + "input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
                 + ".pw-wrap{position:relative;display:flex;align-items:center;gap:.4rem;margin-top:.35rem}"
                 + ".pw-wrap input{margin-top:0;flex:1}"
-                + ".pw-toggle{width:auto;padding:.65rem .75rem;margin:0;background:#f8fafc;border:1px solid #cbd5e1;"
-                + "border-radius:.4rem;color:#334155;font-size:.875rem;cursor:pointer}"
-                + ".checkbox-row{display:flex;align-items:center;gap:.55rem;margin-top:1rem;font-weight:400;font-size:.9rem;color:#334155;cursor:pointer}"
+                + ".pw-toggle{width:auto;padding:.65rem .75rem;margin:0;background:var(--surface);border:1px solid var(--border);"
+                + "border-radius:.4rem;color:var(--body);font-size:.875rem;cursor:pointer}"
+                + ".checkbox-row{display:flex;align-items:center;gap:.55rem;margin-top:1rem;font-weight:400;font-size:.9rem;color:var(--body);cursor:pointer}"
                 + ".checkbox-row input{width:1.05rem;height:1.05rem;margin:0}"
-                + "button[type=submit]{margin-top:1.25rem;padding:.7rem;background:#0f4c81;color:#fff;border:none;border-radius:.4rem;font-weight:600;cursor:pointer}"
-                + "button[type=submit]:hover{background:#0c3b66}"
-                + ".alt-auth{margin-top:.9rem}.divider{display:flex;align-items:center;gap:.65rem;color:#64748b;font-size:.82rem;margin:.85rem 0}"
-                + ".divider::before,.divider::after{content:\"\";flex:1;border-top:1px solid #e2e8f0}"
-                + ".secondary-btn,.sso-link{padding:.65rem;background:#fff;color:#0f172a;border:1px solid #94a3b8;"
+                + "button[type=submit]{margin-top:1.25rem;padding:.7rem;background:var(--primary);color:#fff;border:none;border-radius:.4rem;font-weight:600;cursor:pointer}"
+                + "button[type=submit]:hover{background:var(--primary-hover)}"
+                + ".alt-auth{margin-top:.9rem}.divider{display:flex;align-items:center;gap:.65rem;color:var(--muted);font-size:.82rem;margin:.85rem 0}"
+                + ".divider::before,.divider::after{content:\"\";flex:1;border-top:1px solid var(--divider)}"
+                + ".secondary-btn,.sso-link{padding:.65rem;background:var(--secondary-bg);color:var(--fg);border:1px solid var(--secondary-border);"
                 + "border-radius:.4rem;font-weight:500;text-align:center;text-decoration:none;cursor:pointer}"
-                + ".secondary-btn:hover,.sso-link:hover{background:#f8fafc}"
-                + ".error{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:.6rem .75rem;border-radius:.4rem;font-size:.9rem;margin:.75rem 0 0}"
-                + ".langs{margin-top:1.35rem;padding-top:.85rem;border-top:1px solid #e2e8f0;"
-                + "display:flex;flex-wrap:wrap;justify-content:center;gap:.45rem;font-size:.875rem;color:#475569}"
-                + ".langs a{color:#0f4c81;text-decoration:none}.langs a[aria-current=\"true\"]{font-weight:700;color:#0f172a;text-decoration:underline}"
+                + ".secondary-btn:hover,.sso-link:hover{background:var(--secondary-hover)}"
+                + ".error{color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border);padding:.6rem .75rem;border-radius:.4rem;font-size:.9rem;margin:.75rem 0 0}"
+                + ".langs{margin-top:1.35rem;padding-top:.85rem;border-top:1px solid var(--divider);"
+                + "display:flex;flex-wrap:wrap;justify-content:center;gap:.45rem;font-size:.875rem;color:var(--sub)}"
+                + ".langs a{color:var(--link);text-decoration:none}.langs a[aria-current=\"true\"]{font-weight:700;color:var(--fg);text-decoration:underline}"
                 + "</style></head><body><main><h1>OSCAR</h1><p class=\"sub\">" + htmlEscape(copy.subtitle) + "</p>"
                 + error + "<form method=\"post\" action=\"" + LOGIN_PATH + "\">"
                 + continueInput + langInput
@@ -246,16 +268,21 @@ final class SessionLoginHtmlRenderer {
         String page = "<!doctype html><html lang=\"" + htmlEscape(copy.lang)
                 + "\" dir=\"" + directionForLanguage(copy.lang) + "\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<meta name=\"color-scheme\" content=\"light dark\">"
                 + "<title>" + htmlEscape(copy.changePasswordTitle) + "</title><style>"
-                + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}"
-                + "main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;width:min(25rem,calc(100% - 2.5rem))}"
-                + "h1{margin:0 0 .35rem;font-size:1.35rem}p{margin:0 0 1rem;color:#475569;font-size:.92rem}"
+                + AUTH_THEME_CSS
+                + "body{font:16px system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh;margin:0}"
+                + "main{background:var(--card);padding:2rem;border-radius:.65rem;box-shadow:var(--shadow);border:1px solid var(--divider);width:min(25rem,calc(100% - 2.5rem))}"
+                + "h1{margin:0 0 .35rem;font-size:1.35rem}p{margin:0 0 1rem;color:var(--sub);font-size:.92rem}"
                 + "label{display:block;margin-top:1rem;font-weight:500}"
                 + "input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.65rem .75rem;margin-top:.35rem;border-radius:.4rem}"
-                + "input{border:1px solid #cbd5e1}.pw-wrap{display:flex;gap:.4rem;margin-top:.35rem}.pw-wrap input{margin-top:0;flex:1}"
-                + ".pw-toggle{width:auto;margin:0;background:#f8fafc;border:1px solid #cbd5e1;cursor:pointer;font-size:.875rem}"
-                + "button[type=submit]{margin-top:1.35rem;background:#0f4c81;color:#fff;border:none;font-weight:600;cursor:pointer}"
-                + ".error{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:.6rem .75rem;border-radius:.4rem}"
+                + "input{background:var(--input-bg);color:var(--fg);border:1px solid var(--border)}"
+                + "input:focus,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+                + ".pw-wrap{display:flex;gap:.4rem;margin-top:.35rem}.pw-wrap input{margin-top:0;flex:1}"
+                + ".pw-toggle{width:auto;margin:0;background:var(--surface);color:var(--body);border:1px solid var(--border);cursor:pointer;font-size:.875rem}"
+                + "button[type=submit]{margin-top:1.35rem;background:var(--primary);color:#fff;border:none;font-weight:600;cursor:pointer}"
+                + "button[type=submit]:hover{background:var(--primary-hover)}"
+                + ".error{color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border);padding:.6rem .75rem;border-radius:.4rem}"
                 + "</style></head><body><main><h1>" + htmlEscape(copy.changePasswordTitle) + "</h1>"
                 + "<p>" + htmlEscape(copy.changePasswordSubtitle) + "</p>"
                 + error
@@ -385,32 +412,36 @@ final class SessionLoginHtmlRenderer {
         bodyHtml.append("<!doctype html><html lang=\"").append(htmlEscape(copy.lang))
                 .append("\" dir=\"").append(directionForLanguage(copy.lang)).append("\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                .append("<meta name=\"color-scheme\" content=\"light dark\">")
                 .append("<title>").append(htmlEscape(welcomeTitle)).append("</title><style>")
-                .append("body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}")
-                .append("main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;width:min(27rem,calc(100% - 2.5rem))}")
-                .append("h1{margin:0 0 .3rem;font-size:1.45rem}p.sub{margin:0 0 1rem;color:#475569;font-size:.93rem}")
-                .append(".badge-box{background:#f8fafc;border:1px solid #e2e8f0;border-radius:.45rem;padding:.75rem .9rem;margin-bottom:1rem;font-size:.9rem}")
-                .append(".badge-box strong{color:#0f172a}")
+                .append(AUTH_THEME_CSS)
+                .append("body{font:16px system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh;margin:0}")
+                .append("main{background:var(--card);padding:2rem;border-radius:.65rem;box-shadow:var(--shadow);border:1px solid var(--divider);width:min(27rem,calc(100% - 2.5rem))}")
+                .append("h1{margin:0 0 .3rem;font-size:1.45rem}p.sub{margin:0 0 1rem;color:var(--sub);font-size:.93rem}")
+                .append(".badge-box{background:var(--surface);border:1px solid var(--divider);border-radius:.45rem;padding:.75rem .9rem;margin-bottom:1rem;font-size:.9rem}")
+                .append(".badge-box strong{color:var(--fg)}.badge-meta{margin-top:.25rem;color:var(--sub)}")
                 .append("label{display:block;margin-top:.95rem;font-weight:500;font-size:.92rem}")
                 .append("input[type=text],input[type=password],button,a.btn-link{display:block;width:100%;box-sizing:border-box;font:inherit}")
-                .append("input[type=text],input[type=password]{padding:.65rem .75rem;margin-top:.35rem;border:1px solid #cbd5e1;border-radius:.4rem}")
+                .append("input[type=text],input[type=password]{padding:.65rem .75rem;margin-top:.35rem;background:var(--input-bg);color:var(--fg);border:1px solid var(--border);border-radius:.4rem}")
+                .append("input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}")
                 .append(".pw-wrap{display:flex;gap:.4rem;margin-top:.35rem}.pw-wrap input{margin-top:0;flex:1}")
-                .append(".pw-toggle{width:auto;padding:.65rem .75rem;margin:0;background:#f8fafc;border:1px solid #cbd5e1;border-radius:.4rem;cursor:pointer;font-size:.875rem}")
-                .append(".checkbox-row{display:flex;align-items:center;gap:.55rem;margin-top:.95rem;font-weight:400;font-size:.9rem;color:#334155;cursor:pointer}")
+                .append(".pw-toggle{width:auto;padding:.65rem .75rem;margin:0;background:var(--surface);color:var(--body);border:1px solid var(--border);border-radius:.4rem;cursor:pointer;font-size:.875rem}")
+                .append(".checkbox-row{display:flex;align-items:center;gap:.55rem;margin-top:.95rem;font-weight:400;font-size:.9rem;color:var(--body);cursor:pointer}")
                 .append(".checkbox-row input{width:1.05rem;height:1.05rem;margin:0}")
-                .append(".primary-btn{margin-top:.75rem;padding:.75rem;background:#0f4c81;color:#fff;border:none;border-radius:.4rem;font-weight:600;cursor:pointer;text-align:center;text-decoration:none}")
-                .append(".primary-btn:hover{background:#0c3b66}")
-                .append(".secondary-btn{margin-top:1.1rem;padding:.68rem;background:#fff;color:#0f172a;border:1px solid #94a3b8;border-radius:.4rem;font-weight:600;cursor:pointer}")
-                .append(".secondary-btn:hover{background:#f8fafc}")
-                .append(".divider{display:flex;align-items:center;gap:.65rem;color:#64748b;font-size:.82rem;margin:1.1rem 0}")
-                .append(".divider::before,.divider::after{content:\"\";flex:1;border-top:1px solid #e2e8f0}")
-                .append(".error{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:.6rem .75rem;border-radius:.4rem;font-size:.9rem;margin:.75rem 0}")
+                .append(".primary-btn{margin-top:.75rem;padding:.75rem;background:var(--primary);color:#fff;border:none;border-radius:.4rem;font-weight:600;cursor:pointer;text-align:center;text-decoration:none}")
+                .append(".primary-btn:hover{background:var(--primary-hover)}")
+                .append(".secondary-btn{margin-top:1.1rem;padding:.68rem;background:var(--secondary-bg);color:var(--fg);border:1px solid var(--secondary-border);border-radius:.4rem;font-weight:600;cursor:pointer}")
+                .append(".secondary-btn:hover{background:var(--secondary-hover)}")
+                .append(".divider{display:flex;align-items:center;gap:.65rem;color:var(--muted);font-size:.82rem;margin:1.1rem 0}")
+                .append(".divider::before,.divider::after{content:\"\";flex:1;border-top:1px solid var(--divider)}")
+                .append(".error{color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border);padding:.6rem .75rem;border-radius:.4rem;font-size:.9rem;margin:.75rem 0}")
                 .append("</style></head><body><main><h1>").append(htmlEscape(welcomeTitle)).append("</h1>");
 
         if (rawToken == null || profile == null || !rawToken.matches("^[A-Za-z0-9._-]{8,256}$")) {
             bodyHtml.append("<p class=\"error\" role=\"alert\">").append(htmlEscape(invalidInviteMsg)).append("</p>")
                     .append("<a class=\"btn-link primary-btn\" href=\"").append(LOGIN_PATH).append("\">")
-                    .append(htmlEscape(copy.submit)).append("</a></main></body></html>");
+                    .append(htmlEscape(copy.submit)).append("</a>")
+                    .append("<script src=\"").append(LOGIN_JS_PATH).append("\" defer></script></main></body></html>");
             byte[] errBytes = bodyHtml.toString().getBytes(StandardCharsets.UTF_8);
             response.setStatus(HttpServletResponse.SC_GONE);
             response.setContentType("text/html; charset=UTF-8");
@@ -432,7 +463,7 @@ final class SessionLoginHtmlRenderer {
                 .append("<div class=\"badge-box\"><div><strong>")
                 .append(htmlEscape(profile.displayName != null ? profile.displayName : profile.userId))
                 .append("</strong> (@").append(htmlEscape(profile.userId)).append(")</div>")
-                .append("<div style=\"margin-top:.25rem;color:#475569\">Role: <strong>")
+                .append("<div class=\"badge-meta\">Role: <strong>")
                 .append(htmlEscape(primaryRole.toUpperCase(Locale.ROOT)))
                 .append("</strong> &middot; Gates: <strong>").append(htmlEscape(scopeSummary)).append("</strong></div></div>");
 
@@ -500,18 +531,21 @@ final class SessionLoginHtmlRenderer {
         String dirAttr = isRtlLanguage(lang) ? " dir=\"rtl\"" : "";
         String page = "<!doctype html><html lang=\"" + htmlEscape(lang) + "\"" + dirAttr + "><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<meta name=\"color-scheme\" content=\"light dark\">"
                 + "<title>" + htmlEscape(copy[0]) + "</title><style>"
-                + "body{font:16px system-ui,-apple-system,sans-serif;background:#f4f6f8;color:#0f172a;"
+                + AUTH_THEME_CSS
+                + "body{font:16px system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);"
                 + "display:grid;place-items:center;min-height:100vh;margin:0}"
-                + "main{background:#fff;padding:2rem;border-radius:.65rem;box-shadow:0 6px 24px #0f172a18;"
-                + "width:min(25rem,calc(100% - 2.5rem))}"
-                + "h1{margin:0 0 .75rem;font-size:1.4rem}p{margin:0 0 1.25rem;color:#334155;line-height:1.45}"
-                + "a.btn{display:block;padding:.7rem;background:#0f4c81;color:#fff;border-radius:.4rem;"
-                + "font-weight:600;text-align:center;text-decoration:none}a.btn:hover{background:#0c3b66}"
+                + "main{background:var(--card);padding:2rem;border-radius:.65rem;box-shadow:var(--shadow);"
+                + "border:1px solid var(--divider);width:min(25rem,calc(100% - 2.5rem))}"
+                + "h1{margin:0 0 .75rem;font-size:1.4rem}p{margin:0 0 1.25rem;color:var(--body);line-height:1.45}"
+                + "a.btn{display:block;padding:.7rem;background:var(--primary);color:#fff;border-radius:.4rem;"
+                + "font-weight:600;text-align:center;text-decoration:none}a.btn:hover{background:var(--primary-hover)}"
+                + "a.btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
                 + "</style></head><body><main><h1>" + htmlEscape(copy[0]) + "</h1>"
                 + "<p>" + body + "</p>"
                 + "<a class=\"btn\" href=\"" + LOGOUT_PATH + "\">" + htmlEscape(copy[2]) + "</a>"
-                + "</main></body></html>";
+                + "<script src=\"" + LOGIN_JS_PATH + "\" defer></script></main></body></html>";
         byte[] bodyBytes = page.getBytes(StandardCharsets.UTF_8);
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setHeader("Cache-Control", "no-store");

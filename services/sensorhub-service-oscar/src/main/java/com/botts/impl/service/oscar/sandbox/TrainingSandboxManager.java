@@ -109,7 +109,7 @@ public final class TrainingSandboxManager implements Closeable {
     public static final String TRACK_SPECIALTY = "specialty";
     public static final int MAX_PRESENCE_ENTRIES = 128;
     public static final int MAX_PRESENCE_PARTICIPANTS = 8;
-    static final String FALLBACK_OSCAR_VERSION = "4.6.5";
+    static final String FALLBACK_OSCAR_VERSION = "4.6.7";
 
     private static final Map<String, String> CANONICAL_LAB_TITLES = Map.ofEntries(
             Map.entry("op-0", "OSCAR Fundamentals, Roles, Sign-In & Shift Ergonomics"),

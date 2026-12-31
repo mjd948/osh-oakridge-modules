@@ -24,6 +24,7 @@ import com.botts.impl.service.oscar.diagnostics.health.OperationalAnalyticsEngin
 import com.botts.impl.service.oscar.diagnostics.health.OperationalAnalyticsEngine.SiteSummary;
 import com.botts.impl.service.oscar.diagnostics.health.OperationalAnalyticsEngine.SpeedBin;
 import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthManager;
+import com.botts.impl.service.oscar.diagnostics.health.SubsystemHealthModels.BackfillStatus;
 import com.botts.impl.service.oscar.reports.helpers.PdfDocumentBuilder;
 import com.botts.impl.service.oscar.reports.helpers.ReportCmdType;
 import com.botts.impl.service.oscar.reports.helpers.ReportFormat;
@@ -130,10 +131,29 @@ public class OperationalAnalyticsReport extends Report {
     }
 
     private void writePdf(OperationalAnalyticsSnapshot snap) throws IOException {
-        NumberFormat intFmt = NumberFormat.getIntegerInstance(Locale.US);
-        SiteSummary s = snap.siteSummary();
         String nodeName = healthManager.getSiteNodeName();
         String siteLabel = !nodeName.isBlank() ? nodeName : healthManager.getSiteNodeId();
+        writePdfSnapshot(out, snap, siteLabel, laneUIDs, tableGenerator);
+    }
+
+    public static void writePdfSnapshot(
+            OutputStream out,
+            OperationalAnalyticsSnapshot snap,
+            String siteLabel,
+            String laneUIDs
+    ) throws IOException {
+        writePdfSnapshot(out, snap, siteLabel, laneUIDs, new TableGenerator());
+    }
+
+    private static void writePdfSnapshot(
+            OutputStream out,
+            OperationalAnalyticsSnapshot snap,
+            String siteLabel,
+            String laneUIDs,
+            TableGenerator tableGenerator
+    ) throws IOException {
+        NumberFormat intFmt = NumberFormat.getIntegerInstance(Locale.US);
+        SiteSummary s = snap.siteSummary();
 
         try (PdfDocumentBuilder pdf = new PdfDocumentBuilder(
                 "Operational Analytics Report",
@@ -141,7 +161,7 @@ public class OperationalAnalyticsReport extends Report {
                 PdfDocumentBuilder.Orientation.LANDSCAPE
         )) {
             String scopeLine = (laneUIDs == null || laneUIDs.isBlank() || "NONE".equalsIgnoreCase(laneUIDs))
-                    ? "All Monitored Lanes (" + snap.granularity() + " rollup analytics; zero DuckDB scans)"
+                    ? "All Monitored Lanes (" + capitalizeGranularity(snap.granularity()) + " operational summary)"
                     : "Filtered Lanes: " + laneUIDs;
             pdf.drawReportBanner(new PdfDocumentBuilder.HeaderMetadata(
                     "Operational Analytics Report",
@@ -151,6 +171,19 @@ public class OperationalAnalyticsReport extends Report {
                     snap.windowStartUtc(),
                     snap.windowEndUtc()
             ));
+
+            maybeDrawCoverageWarning(pdf, snap);
+
+            String speedMethodLabel = formatSpeedComplianceMethodLabel(s.speedComplianceMethod());
+            String speedSublabel = buildSpeedKpiSublabel(pdf, s, speedMethodLabel);
+            String alarmSublabel = String.format(
+                    Locale.US,
+                    "%.2f%% · G:%s N:%s GN:%s",
+                    s.alarmRatePct(),
+                    formatCompactCount(s.gammaAlarms()),
+                    formatCompactCount(s.neutronAlarms()),
+                    formatCompactCount(s.gammaNeutronAlarms())
+            );
 
             pdf.drawKpiCards(List.of(
                     new PdfDocumentBuilder.KpiCard(
@@ -162,8 +195,7 @@ public class OperationalAnalyticsReport extends Report {
                     new PdfDocumentBuilder.KpiCard(
                             "Total Alarms",
                             intFmt.format(s.totalAlarms()),
-                            String.format(Locale.US, "%.3f%% rate (G:%d / N:%d / G+N:%d)",
-                                    s.alarmRatePct(), s.gammaAlarms(), s.neutronAlarms(), s.gammaNeutronAlarms()),
+                            alarmSublabel,
                             s.totalAlarms() > 0 ? PdfDocumentBuilder.ACCENT_AMBER : PdfDocumentBuilder.ACCENT_GREEN
                     ),
                     new PdfDocumentBuilder.KpiCard(
@@ -181,8 +213,7 @@ public class OperationalAnalyticsReport extends Report {
                     new PdfDocumentBuilder.KpiCard(
                             "Speed > 8 kph",
                             String.format(Locale.US, "%.2f%%", s.speedAbove8KphPct()),
-                            "Modal: " + (s.modalSpeedKph() != null ? s.modalSpeedKph() + " kph" : "N/A")
-                                    + " (" + s.speedComplianceMethod() + ")",
+                            speedSublabel,
                             s.speedAbove8KphPct() <= 15.0 ? PdfDocumentBuilder.ACCENT_GREEN : PdfDocumentBuilder.ACCENT_AMBER
                     )
             ));
@@ -190,7 +221,7 @@ public class OperationalAnalyticsReport extends Report {
             // Section 1: Trend Series
             pdf.drawSectionHeader(
                     "Operational Trend Series (" + snap.granularity().toUpperCase(Locale.ROOT) + ")",
-                    "Aggregated from O(1) bounded hourly rollups and immutable monthly summary cache",
+                    "Aggregated from hourly lane operational rollups (UTC)",
                     85f
             );
             List<ColumnSpec> seriesCols = List.of(
@@ -228,7 +259,9 @@ public class OperationalAnalyticsReport extends Report {
             // Section 2: Per-Lane SLA & Speed Compliance
             pdf.drawSectionHeader(
                     "Per-Lane SLA & Speed Compliance",
-                    "Speed compliance excludes >100 kph photo-beam artifacts (" + intFmt.format(s.speedArtifactsExcludedGt100()) + " excluded)",
+                    "Speed compliance excludes >100 kph photo-beam artifacts ("
+                            + intFmt.format(s.speedArtifactsExcludedGt100())
+                            + " excluded) · Method: " + speedMethodLabel,
                     85f
             );
             List<ColumnSpec> laneCols = List.of(
@@ -301,6 +334,145 @@ public class OperationalAnalyticsReport extends Report {
 
             pdf.finishAndSave(out);
         }
+    }
+
+    private static void maybeDrawCoverageWarning(PdfDocumentBuilder pdf, OperationalAnalyticsSnapshot snap)
+            throws IOException {
+        BackfillStatus bf = snap.backfill();
+        String bfState = (bf != null && bf.state != null)
+                ? bf.state.trim().toUpperCase(Locale.ROOT)
+                : "IDLE";
+        boolean backfillIncomplete = "RUNNING".equals(bfState)
+                || "PAUSED".equals(bfState)
+                || "FAILED".equals(bfState);
+        int requestedMonths = OperationalAnalyticsEngine.countRequestedUtcMonths(
+                snap.windowStartUtc(), snap.windowEndUtc());
+        boolean partialCoverage = requestedMonths > 0 && snap.monthsCovered() < requestedMonths;
+
+        if (!backfillIncomplete && !partialCoverage) {
+            return;
+        }
+
+        List<SeriesBucket> series = snap.series();
+        String coveredSpan = (!series.isEmpty())
+                ? series.get(0).bucketKey() + " to " + series.get(series.size() - 1).bucketKey()
+                : null;
+
+        if (backfillIncomplete) {
+            String titleSuffix = partialCoverage ? " — Partial Window Coverage" : "";
+            String title;
+            StringBuilder body = new StringBuilder();
+            if ("RUNNING".equals(bfState)) {
+                title = "Historical Archive Backfill In Progress" + titleSuffix;
+                body.append("Historical archive backfill is currently in progress");
+            } else if ("PAUSED".equals(bfState)) {
+                title = "Historical Archive Backfill Paused" + titleSuffix;
+                body.append("Historical archive backfill is currently paused");
+            } else {
+                title = "Historical Archive Backfill Incomplete" + titleSuffix;
+                body.append("Historical archive backfill stopped with an error");
+            }
+            if (bf.monthsTotal > 0) {
+                body.append(" (").append(Math.max(0, bf.monthsCompleted))
+                        .append(" of ").append(bf.monthsTotal).append(" archive months indexed");
+                if (bf.currentMonth != null && !bf.currentMonth.isBlank()) {
+                    body.append("; currently processing ").append(bf.currentMonth.trim());
+                }
+                body.append(")");
+            }
+            body.append(". ");
+            if (coveredSpan != null) {
+                body.append("Data shown covers ").append(snap.monthsCovered())
+                        .append(" of ").append(requestedMonths)
+                        .append(" requested UTC calendar months (").append(coveredSpan).append("). ");
+            } else {
+                body.append("No operational rollup data is indexed yet for the requested window (0 of ")
+                        .append(requestedMonths).append(" requested UTC calendar months). ");
+            }
+            body.append("Re-run this report after historical backfill completes for full multi-year coverage.");
+            pdf.drawWarningCalloutBox(title, body.toString());
+            return;
+        }
+
+        StringBuilder body = new StringBuilder();
+        body.append("Operational rollup data covers ").append(snap.monthsCovered())
+                .append(" of ").append(requestedMonths).append(" requested UTC calendar months");
+        if (coveredSpan != null) {
+            body.append(" (").append(coveredSpan).append(")");
+        }
+        body.append(". Earlier or unpopulated periods with no recorded lane activity are omitted.");
+        pdf.drawWarningCalloutBox("Partial Window Coverage Notice", body.toString());
+    }
+
+    static String capitalizeGranularity(String granularity) {
+        if (granularity == null || granularity.isBlank()) {
+            return "Operational";
+        }
+        String lower = granularity.trim().toLowerCase(Locale.ROOT);
+        return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+    }
+
+    static String formatCompactCount(long value) {
+        long abs = Math.abs(value);
+        String sign = value < 0 ? "-" : "";
+        if (abs < 1_000L) {
+            return Long.toString(value);
+        }
+        if (abs < 1_000_000L) {
+            double k = abs / 1_000.0;
+            return sign + (k >= 100.0
+                    ? String.format(Locale.US, "%.0fk", k)
+                    : stripTrailingZeroDecimal(String.format(Locale.US, "%.1f", k)) + "k");
+        }
+        double m = abs / 1_000_000.0;
+        return sign + (m >= 100.0
+                ? String.format(Locale.US, "%.0fM", m)
+                : stripTrailingZeroDecimal(String.format(Locale.US, "%.1f", m)) + "M");
+    }
+
+    private static String stripTrailingZeroDecimal(String formatted) {
+        return formatted.endsWith(".0") ? formatted.substring(0, formatted.length() - 2) : formatted;
+    }
+
+    static String formatSpeedComplianceMethodLabel(String method) {
+        if (method == null || method.isBlank()) {
+            return "Exact sample count";
+        }
+        return switch (method.trim().toUpperCase(Locale.ROOT)) {
+            case OperationalAnalyticsEngine.SPEED_METHOD_EXACT -> "Exact sample count";
+            case OperationalAnalyticsEngine.SPEED_METHOD_MODAL -> "Hourly modal estimate";
+            case OperationalAnalyticsEngine.SPEED_METHOD_MIXED -> "Mixed exact & modal";
+            case "DERIVED_FROM_DURATION" -> "Derived from duration";
+            default -> {
+                String words = method.trim().toLowerCase(Locale.ROOT).replace('_', ' ');
+                yield Character.toUpperCase(words.charAt(0)) + words.substring(1);
+            }
+        };
+    }
+
+    private static String formatShortSpeedMethod(String method) {
+        if (method == null || method.isBlank()) {
+            return "Exact";
+        }
+        return switch (method.trim().toUpperCase(Locale.ROOT)) {
+            case OperationalAnalyticsEngine.SPEED_METHOD_EXACT -> "Exact";
+            case OperationalAnalyticsEngine.SPEED_METHOD_MODAL -> "Modal est.";
+            case OperationalAnalyticsEngine.SPEED_METHOD_MIXED -> "Mixed";
+            case "DERIVED_FROM_DURATION" -> "Duration";
+            default -> formatSpeedComplianceMethodLabel(method);
+        };
+    }
+
+    private static String buildSpeedKpiSublabel(PdfDocumentBuilder pdf, SiteSummary s, String fullMethodLabel) {
+        if (s.speedSamplesValid() <= 0L) {
+            return "Modal: N/A · No speed data";
+        }
+        String modalPart = s.modalSpeedKph() != null ? s.modalSpeedKph() + " kph" : "N/A";
+        String candidate = "Mode " + modalPart + " · " + fullMethodLabel;
+        if (pdf.measureTextWidth(pdf.getRegularFont(), 7.2f, candidate) <= 122f) {
+            return candidate;
+        }
+        return "Modal: " + modalPart + " · " + formatShortSpeedMethod(s.speedComplianceMethod());
     }
 
     private void writeCsv(OperationalAnalyticsSnapshot snap) throws IOException {

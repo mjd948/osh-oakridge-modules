@@ -1,6 +1,24 @@
 (function () {
   'use strict';
 
+  // Sync saved OSCAR Viewer theme preference ('light' | 'dark' | 'system') immediately
+  // under strict LOGIN_CSP (script-src 'self', zero inline scripts).
+  (function applySavedThemePreference() {
+    try {
+      var pref = window.localStorage ? window.localStorage.getItem('oscar-theme-mode') : null;
+      var root = document.documentElement;
+      if (pref === 'dark' || pref === 'light') {
+        root.dataset.colorScheme = pref;
+        root.style.colorScheme = pref;
+      } else {
+        delete root.dataset.colorScheme;
+        root.style.colorScheme = 'light dark';
+      }
+    } catch (_) {
+      // Ignore storage errors in restricted or private browsing contexts
+    }
+  })();
+
   function base64UrlToBytes(b64url) {
     var base64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
     while (base64.length % 4 !== 0) {
