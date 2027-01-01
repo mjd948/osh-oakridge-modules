@@ -365,8 +365,28 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
 
             // 4. HTTP Basic Authentication (API clients / legacy scripts)
             Authentication basicAuthentication = credentialAuth.authenticateBasic(request, response);
-            if (basicAuthentication != null)
+            if (basicAuthentication != null) {
+                if (basicAuthentication instanceof Authentication.User userAuth) {
+                    String sessionSubpath = sessionHelper.extractSessionApiSubpath(path);
+                    if (sessionSubpath != null) {
+                        if ("".equals(sessionSubpath)) {
+                            if (!"GET".equalsIgnoreCase(request.getMethod())) {
+                                response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+                                return Authentication.SEND_CONTINUE;
+                            }
+                            PersistedSession ephemeral = new PersistedSession();
+                            ephemeral.username = userAuth.getUserIdentity().getUserPrincipal().getName();
+                            ephemeral.keepSignedIn = false;
+                            renderCurrentSession(request, response, ephemeral);
+                            return Authentication.SEND_CONTINUE;
+                        }
+                        SessionLifecycleHelper.sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                                "An interactive browser session is required for account and user-management endpoints.");
+                        return Authentication.SEND_CONTINUE;
+                    }
+                }
                 return basicAuthentication;
+            }
 
             if (!mandatory)
                 return Authentication.NOT_CHECKED;

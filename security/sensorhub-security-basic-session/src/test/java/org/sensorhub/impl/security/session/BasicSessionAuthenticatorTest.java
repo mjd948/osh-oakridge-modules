@@ -1215,7 +1215,8 @@ public class BasicSessionAuthenticatorTest
         String badHeader = "Basic " + java.util.Base64.getEncoder()
             .encodeToString("siem-bot:WrongPassword!00".getBytes(StandardCharsets.UTF_8));
 
-        // 1. First cookieless Basic Auth request runs full PBKDF2 verification and creates 1 session cookie.
+        // 1. First cookieless Basic Auth request runs full PBKDF2 verification and stays stateless
+        //    (must NOT mint a persisted OSCAR_SESSION cookie that could evict browser sessions).
         ResponseCapture firstResp = new ResponseCapture();
         Authentication firstAuth = auth.validateRequest(
             createRequest("GET", "/sensorhub/api/systems", Map.of(), null, Map.of("Authorization", goodHeader)),
@@ -1223,7 +1224,8 @@ public class BasicSessionAuthenticatorTest
         assertTrue(firstAuth instanceof Authentication.User);
         assertEquals(1L, auth.getBasicAuthFullVerificationsForTesting());
         assertEquals(0L, auth.getBasicAuthCacheHitsForTesting());
-        assertEquals(1, firstResp.setCookies.size());
+        assertTrue("Stateless Basic Auth must not mint OSCAR_SESSION cookies", firstResp.setCookies.isEmpty());
+        assertEquals(0, auth.getIdentityStore().countActiveSessionsForUser("siem-bot", 0L, 0L));
 
         // 2. Five repeated cookieless Basic Auth requests within 30s hit cache with ZERO PBKDF2 & ZERO orphan sessions.
         for (int i = 0; i < 5; i++)
@@ -1289,6 +1291,97 @@ public class BasicSessionAuthenticatorTest
         }
         assertEquals(OscarIdentityStore.MAX_SESSIONS_PER_USER,
             store.countActiveSessionsForUser("siem-bot", 0L, 0L));
+    }
+
+
+    @Test
+    public void basicAuthNeverEvictsBrowserSessionsAndHandlesSessionEndpointsWithout404() throws Exception
+    {
+        Path storePath = tempFolder.newFile("basic-stateless-session.json").toPath();
+        Files.deleteIfExists(storePath);
+
+        InMemoryUserRegistry registry = new InMemoryUserRegistry();
+        registry.addAdmin("admin", "StrongAdminPassword!23");
+
+        BasicSessionConfig cfg = new BasicSessionConfig();
+        cfg.persistSessions = true;
+        BasicSessionAuthenticator auth = createAuthenticator(cfg, storePath, registry);
+
+        java.util.concurrent.atomic.AtomicLong fakeNow = new java.util.concurrent.atomic.AtomicLong(2_000_000L);
+        auth.setBasicAuthCacheConfigForTesting(fakeNow::get, 30_000L);
+
+        // 1. Interactive browser operator signs in via /login and obtains an OSCAR_SESSION cookie.
+        ResponseCapture loginResp = new ResponseCapture();
+        auth.validateRequest(createRequest(
+            "POST", "/login",
+            Map.of("username", "admin", "password", "StrongAdminPassword!23", "keepSignedIn", "true"),
+            null, Map.of("Host", "portal.example.test")), loginResp.proxy(), true);
+        assertEquals(302, loginResp.status);
+        String browserToken = extractCookieValue(loginResp.setCookies.get(0), "OSCAR_SESSION");
+        assertNotNull(browserToken);
+        Cookie browserCookie = new Cookie("OSCAR_SESSION", browserToken);
+        assertEquals(1, auth.getIdentityStore().countActiveSessionsForUser("admin", 0L, 0L));
+
+        // 2. Repeated cookieless HTTP Basic Auth calls beyond MAX_SESSIONS_PER_USER (with TTL expiry each time)
+        //    must NEVER mint persisted sessions or evict the active browser cookie session.
+        String basicHdr = "Basic " + java.util.Base64.getEncoder()
+            .encodeToString("admin:StrongAdminPassword!23".getBytes(StandardCharsets.UTF_8));
+        for (int i = 0; i < OscarIdentityStore.MAX_SESSIONS_PER_USER + 10; i++)
+        {
+            fakeNow.addAndGet(31_000L);
+            ResponseCapture apiResp = new ResponseCapture();
+            Authentication apiAuth = auth.validateRequest(
+                createRequest("GET", "/sensorhub/api/systems", Map.of(), null,
+                    Map.of("Host", "portal.example.test", "Authorization", basicHdr)),
+                apiResp.proxy(), true);
+            assertTrue(apiAuth instanceof Authentication.User);
+            assertTrue("Stateless Basic Auth must not emit Set-Cookie", apiResp.setCookies.isEmpty());
+        }
+        assertEquals("Active browser session count must stay at 1",
+            1, auth.getIdentityStore().countActiveSessionsForUser("admin", 0L, 0L));
+
+        // Original browser OSCAR_SESSION cookie is still completely valid.
+        ResponseCapture browserCheck = new ResponseCapture();
+        auth.validateRequest(createRequest(
+            "GET", "/sensorhub/session", Map.of(), new Cookie[] {browserCookie},
+            Map.of("Host", "portal.example.test")), browserCheck.proxy(), true);
+        assertEquals(200, browserCheck.status);
+        assertEquals("admin", JsonParser.parseString(browserCheck.bodyUtf8()).getAsJsonObject().get("username").getAsString());
+
+        // 3. GET /sensorhub/session with Basic Auth only returns 200 JSON (never falls through to Jetty 404).
+        ResponseCapture basicSessionGet = new ResponseCapture();
+        Authentication basicSessionAuth = auth.validateRequest(createRequest(
+            "GET", "/sensorhub/session", Map.of(), null,
+            Map.of("Host", "portal.example.test", "Authorization", basicHdr)), basicSessionGet.proxy(), true);
+        assertEquals(Authentication.SEND_CONTINUE, basicSessionAuth);
+        assertEquals(200, basicSessionGet.status);
+        assertTrue(basicSessionGet.setCookies.isEmpty());
+        JsonObject basicJson = JsonParser.parseString(basicSessionGet.bodyUtf8()).getAsJsonObject();
+        assertEquals("admin", basicJson.get("username").getAsString());
+        assertTrue(basicJson.get("isAdmin").getAsBoolean());
+        assertFalse(basicJson.get("keepSignedIn").getAsBoolean());
+
+        // 4. POST /sensorhub/session with Basic Auth returns 405 Method Not Allowed.
+        ResponseCapture basicSessionPost = new ResponseCapture();
+        Authentication basicPostAuth = auth.validateRequest(createRequest(
+            "POST", "/sensorhub/session", Map.of(), null,
+            Map.of("Host", "portal.example.test", "Authorization", basicHdr)), basicSessionPost.proxy(), true);
+        assertEquals(Authentication.SEND_CONTINUE, basicPostAuth);
+        assertEquals(405, basicSessionPost.status);
+
+        // 5. Account/admin /sensorhub/session/* subpaths under Basic Auth only return 401 JSON (never 404).
+        for (String[] reqSpec : List.of(
+            new String[] {"GET", "/sensorhub/session/admin/overview"},
+            new String[] {"POST", "/sensorhub/session/account/password"}))
+        {
+            ResponseCapture subResp = new ResponseCapture();
+            Authentication subAuth = auth.validateRequest(createRequest(
+                reqSpec[0], reqSpec[1], Map.of(), null,
+                Map.of("Host", "portal.example.test", "Authorization", basicHdr)), subResp.proxy(), true);
+            assertEquals(Authentication.SEND_CONTINUE, subAuth);
+            assertEquals("Expected 401 for Basic-only " + reqSpec[0] + " " + reqSpec[1], 401, subResp.status);
+            assertTrue(subResp.bodyUtf8().contains("error"));
+        }
     }
 
 

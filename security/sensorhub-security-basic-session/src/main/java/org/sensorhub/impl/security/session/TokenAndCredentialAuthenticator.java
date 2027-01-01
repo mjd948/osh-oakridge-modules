@@ -324,9 +324,10 @@ final class TokenAndCredentialAuthenticator {
 
         UserIdentity identity = sessionHelper.withoutCredentials(username);
         if (outcome == LocalVerifyOutcome.VERIFIED_FRESH) {
-            sessionHelper.recordAuthSuccessAndCreateSession(
-                    request, response, remoteIp, username, sessionHelper.isAllowKeepSignedIn());
-            log.debug("Created authentication session for user '{}'", username);
+            // HTTP Basic Auth is stateless (like Bearer service tokens): clear any rate-limit
+            // failures without minting a persisted OSCAR_SESSION cookie that would churn disk
+            // writes and evict active interactive browser sessions under MAX_SESSIONS_PER_USER.
+            identityStore.recordStatelessAuthSuccess(remoteIp, username);
         }
         return new UserAuthentication(AUTH_METHOD, identity);
     }

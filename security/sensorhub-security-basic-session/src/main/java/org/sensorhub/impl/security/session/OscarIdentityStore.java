@@ -698,11 +698,31 @@ public final class OscarIdentityStore {
         }
     }
 
+    private static final long STATELESS_LAST_LOGIN_SAVE_INTERVAL_MILLIS = 300_000L;
+
     public synchronized void recordAuthSuccess(String remoteAddr, String username) {
         if (username != null) {
             rateBuckets.remove("user:" + safeKey(username.toLowerCase(Locale.ROOT)));
             UserProfileRecord profile = ensureProfileNoSaveLocked(username);
             profile.lastLoginAt = System.currentTimeMillis();
+            saveToDisk();
+        }
+    }
+
+    /**
+     * Records a successful stateless authentication (e.g. HTTP Basic API polling) by clearing
+     * per-user rate-limit failures without creating a persisted browser session. Throttles
+     * {@code lastLoginAt} persistence to avoid rewriting {@code oscar-identity.json} on every
+     * short-TTL credential verification.
+     */
+    public synchronized void recordStatelessAuthSuccess(String remoteAddr, String username) {
+        if (username == null)
+            return;
+        rateBuckets.remove("user:" + safeKey(username.toLowerCase(Locale.ROOT)));
+        long now = System.currentTimeMillis();
+        UserProfileRecord profile = ensureProfileNoSaveLocked(username);
+        if (now - profile.lastLoginAt >= STATELESS_LAST_LOGIN_SAVE_INTERVAL_MILLIS) {
+            profile.lastLoginAt = now;
             saveToDisk();
         }
     }
