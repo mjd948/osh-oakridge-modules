@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -93,31 +94,31 @@ public final class OscarIdentityStore {
 
     public static final class PasskeyRecord {
         public String id;
-        public String name;
+        public volatile String name;
         public String rpId;
         public String publicKeyCose;
         public int algorithm;
         public String aaguid;
         public List<String> transports = new ArrayList<>();
-        public long signCount;
+        public volatile long signCount;
         public boolean backupEligible;
-        public boolean backupState;
+        public volatile boolean backupState;
         public long createdAt;
-        public long lastUsedAt;
+        public volatile long lastUsedAt;
     }
 
     public static final class UserProfileRecord {
         public String userId;
-        public String displayName;
-        public boolean enabled = true;
-        public boolean mustChangePassword;
-        public String passkeyUserId;
-        public List<String> allowedViews = new ArrayList<>();
-        public String authSource = "local";
-        public String disabledRealmPassword;
+        public volatile String displayName;
+        public volatile boolean enabled = true;
+        public volatile boolean mustChangePassword;
+        public volatile String passkeyUserId;
+        public volatile List<String> allowedViews = new ArrayList<>();
+        public volatile String authSource = "local";
+        public volatile String disabledRealmPassword;
         public long createdAt;
-        public long lastLoginAt;
-        public List<PasskeyRecord> passkeys = new ArrayList<>();
+        public volatile long lastLoginAt;
+        public volatile List<PasskeyRecord> passkeys = new ArrayList<>();
     }
 
     public static final class PersistedSession {
@@ -154,7 +155,7 @@ public final class OscarIdentityStore {
         public String role = ROLE_VIEWER;
         public String tokenSha256;
         public String tokenPrefix;
-        public boolean enabled = true;
+        public volatile boolean enabled = true;
         public long createdAt;
         public String createdBy;
         public long expiresAt;
@@ -168,7 +169,7 @@ public final class OscarIdentityStore {
         public String laneKey;
         public String tokenSha256;
         public String tokenPrefix;
-        public boolean enabled = true;
+        public volatile boolean enabled = true;
         public long createdAt;
         public String createdBy;
         public long expiresAt;
@@ -717,6 +718,11 @@ public final class OscarIdentityStore {
      */
     public synchronized void recordStatelessAuthSuccess(String remoteAddr, String username) {
         if (username == null)
+            return;
+        if (securityManager != null && securityManager.getUserInfo(username) == null)
+            return;
+        UserProfileRecord existing = profiles.get(username);
+        if (existing != null && !existing.enabled)
             return;
         rateBuckets.remove("user:" + safeKey(username.toLowerCase(Locale.ROOT)));
         long now = System.currentTimeMillis();
@@ -1303,7 +1309,7 @@ public final class OscarIdentityStore {
         if (isPhoneUploadRole(newRole)) {
             profile.mustChangePassword = false;
             if (profile.passkeys != null && !profile.passkeys.isEmpty()) {
-                profile.passkeys.clear();
+                profile.passkeys = new ArrayList<>();
             }
             revokeEnrollmentInvitesForUser(targetUsername);
             if (!isPhoneUploadRole(previousRole)) {
@@ -1358,19 +1364,19 @@ public final class OscarIdentityStore {
         return new CreatedOrResetUserResult(profile, currentRole, generatedPassword);
     }
 
-    public void consumePendingBreakGlassReset() {
+    public boolean consumePendingBreakGlassReset() {
         if (storeFile == null)
-            return;
+            return false;
         Path moduleData = storeFile.getParent();
         if (moduleData == null)
-            return;
+            return false;
         Path reqFile = moduleData.resolve(BreakGlassAdminResetTool.REQUEST_FILENAME);
         if (!Files.isRegularFile(reqFile))
-            return;
+            return false;
 
         synchronized (this) {
             if (!Files.isRegularFile(reqFile))
-                return;
+                return false;
             String reqId = "";
             try {
                 String raw = Files.readString(reqFile, StandardCharsets.UTF_8);
@@ -1428,6 +1434,7 @@ public final class OscarIdentityStore {
                 BreakGlassAdminResetTool.writeAtomic0600(
                         moduleData.resolve(BreakGlassAdminResetTool.ACK_FILENAME),
                         GSON.toJson(ack));
+                return true;
             } catch (Exception e) {
                 if (log != null) {
                     log.error("Failed processing break-glass password reset request", e);
@@ -1443,6 +1450,7 @@ public final class OscarIdentityStore {
                     } catch (IOException ignored) {
                     }
                 }
+                return false;
             }
         }
     }
@@ -1523,22 +1531,46 @@ public final class OscarIdentityStore {
      * active sessions or requiring user intervention.
      */
     public synchronized boolean upgradePasswordHashIfNeeded(String username, String verifiedPlainPassword) {
+        return upgradePasswordHashIfNeeded(username, verifiedPlainPassword, null) != null;
+    }
+
+    /**
+     * Compare-and-swap variant of {@link #upgradePasswordHashIfNeeded(String, String)} that refuses
+     * to overwrite empty/disabled realm passwords, disabled or SSO profiles, or hashes rotated
+     * concurrently while verification was in flight.
+     *
+     * @return the newly persisted PBKDF2-HMAC-SHA256 hash if upgraded, or {@code null} otherwise
+     */
+    public synchronized String upgradePasswordHashIfNeeded(
+            String username, String verifiedPlainPassword, String expectedStoredHash) {
         if (username == null || verifiedPlainPassword == null || verifiedPlainPassword.isEmpty()
                 || isInternalServiceUser(username)) {
-            return false;
+            return null;
         }
         IUserInfo existing = securityManager != null ? securityManager.getUserInfo(username) : null;
-        if (existing == null || existing.getPassword() == null || !PasswordHasher.needsRehash(existing.getPassword())) {
-            return false;
+        String currentHash = existing != null ? existing.getPassword() : null;
+        if (currentHash == null || currentHash.isEmpty() || !PasswordHasher.needsRehash(currentHash)) {
+            return null;
         }
-        UserProfileRecord profile = ensureProfile(username);
-        if (isExternalSsoAuthSource(profile.authSource)) {
-            return false;
+        if (expectedStoredHash != null && !MessageDigest.isEqual(
+                expectedStoredHash.getBytes(StandardCharsets.UTF_8),
+                currentHash.getBytes(StandardCharsets.UTF_8))) {
+            return null;
+        }
+        UserProfileRecord profile = profiles.get(username);
+        if (profile != null && (!profile.enabled || isExternalSsoAuthSource(profile.authSource))) {
+            return null;
+        }
+        if (profile == null) {
+            profile = ensureProfile(username);
+            if (!profile.enabled || isExternalSsoAuthSource(profile.authSource)) {
+                return null;
+            }
         }
         String upgraded = PasswordHasher.hashPassword(verifiedPlainPassword);
         upsertRealmUser(username, profile.displayName, upgraded, getPrimaryRole(username));
         saveHubConfigurationQuietly();
-        return true;
+        return upgraded;
     }
 
     public synchronized void deleteUser(String actorUsername, String targetUsername) {
@@ -1710,9 +1742,12 @@ public final class OscarIdentityStore {
         if (!PasswordHasher.isValidUnpaddedBase64Url(credentialId))
             return null;
         for (UserProfileRecord user : profiles.values()) {
-            if (user == null || user.passkeys == null)
+            if (user == null)
                 continue;
-            for (PasskeyRecord pk : user.passkeys) {
+            List<PasskeyRecord> passkeys = user.passkeys;
+            if (passkeys == null)
+                continue;
+            for (PasskeyRecord pk : passkeys) {
                 if (credentialId.equals(pk.id))
                     return new PasskeyMatch(user, pk);
             }
@@ -1755,7 +1790,9 @@ public final class OscarIdentityStore {
         rec.createdAt = now;
         rec.lastUsedAt = now;
 
-        user.passkeys.add(rec);
+        List<PasskeyRecord> updatedPasskeys = user.passkeys != null ? new ArrayList<>(user.passkeys) : new ArrayList<>();
+        updatedPasskeys.add(rec);
+        user.passkeys = updatedPasskeys;
         saveToDisk();
         return rec;
     }
@@ -1783,11 +1820,14 @@ public final class OscarIdentityStore {
         if (newName == null || newName.trim().isEmpty() || newName.trim().length() > 64)
             throw new IllegalArgumentException("Passkey name must be between 1 and 64 characters");
         UserProfileRecord user = ensureProfile(username);
-        for (PasskeyRecord pk : user.passkeys) {
-            if (credentialId.equals(pk.id)) {
-                pk.name = newName.trim();
-                saveToDisk();
-                return pk;
+        List<PasskeyRecord> passkeys = user.passkeys;
+        if (passkeys != null) {
+            for (PasskeyRecord pk : passkeys) {
+                if (credentialId.equals(pk.id)) {
+                    pk.name = newName.trim();
+                    saveToDisk();
+                    return pk;
+                }
             }
         }
         throw new IllegalArgumentException("Passkey not found");
@@ -1795,9 +1835,16 @@ public final class OscarIdentityStore {
 
     public synchronized boolean deletePasskey(String username, String credentialId) {
         UserProfileRecord user = ensureProfile(username);
-        boolean removed = user.passkeys.removeIf(pk -> credentialId.equals(pk.id));
-        if (removed)
+        List<PasskeyRecord> existing = user.passkeys;
+        if (existing == null || existing.isEmpty()) {
+            return false;
+        }
+        List<PasskeyRecord> updated = new ArrayList<>(existing);
+        boolean removed = updated.removeIf(pk -> credentialId.equals(pk.id));
+        if (removed) {
+            user.passkeys = updated;
             saveToDisk();
+        }
         return removed;
     }
 
@@ -2229,7 +2276,9 @@ public final class OscarIdentityStore {
         pk.createdAt = now;
         pk.lastUsedAt = now;
 
-        profile.passkeys.add(pk);
+        List<PasskeyRecord> updatedPasskeys = profile.passkeys != null ? new ArrayList<>(profile.passkeys) : new ArrayList<>();
+        updatedPasskeys.add(pk);
+        profile.passkeys = updatedPasskeys;
         profile.mustChangePassword = false;
         profile.lastLoginAt = now;
         revokeEnrollmentInvitesForUser(username);

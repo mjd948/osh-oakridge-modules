@@ -8,6 +8,7 @@ import org.sensorhub.api.datastore.DataStoreException;
 import java.io.*;
 import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitOption;
@@ -637,7 +638,7 @@ public class FileSystemBucketStore implements IBucketStore {
 
     @Override
     public void putObject(String bucketName, String key, InputStream data, Map<String, String> metadata) throws DataStoreException {
-        Path resolved = null;
+        Path tmp = null;
         try {
             storageHeadroomGuard.checkUploadHeadroom(bucketName, 0L);
             UploadPolicy.validateUpload(key, metadata);
@@ -647,26 +648,45 @@ public class FileSystemBucketStore implements IBucketStore {
             Path bucketPath = requireConfinedBucketDirectory(bucketName);
             String normalizedKey = key.replace('\\', '/');
             String effectiveKey = resolveShardedWriteKey(bucketName, normalizedKey);
-            resolved = resolveObjectPathInBucket(bucketPath, effectiveKey);
+            Path resolved = resolveObjectPathInBucket(bucketPath, effectiveKey);
             // Create parent directories if they don't exist (for nested keys like "subdir/file.txt" or "YYYY/MM/file.csv")
             Path parent = resolved.getParent();
             if (parent != null)
                 createObjectParentDirectories(bucketPath, parent);
-            Files.copy(new LimitedInputStream(data), resolved, StandardCopyOption.REPLACE_EXISTING);
-            setFilePermissions(resolved);
+            // Write into an exclusive sibling .partial-put- temp file (hidden by isPartialObjectKey)
+            // and atomically move into place so concurrent uploads of identical filenames never race
+            // on Files.copy(..., REPLACE_EXISTING) unlink+CREATE_NEW or delete a concurrent winner.
+            Path tempParent = parent != null ? parent : bucketPath;
+            tmp = Files.createTempFile(tempParent, ".partial-put-", ".tmp");
+            try (InputStream limited = new LimitedInputStream(data);
+                 OutputStream out = Files.newOutputStream(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                limited.transferTo(out);
+            }
+            setFilePermissions(tmp);
+            try {
+                Files.move(tmp, resolved, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp, resolved, StandardCopyOption.REPLACE_EXISTING);
+            }
+            tmp = null;
             if (!effectiveKey.equals(normalizedKey)) {
                 Path legacyFlat = resolveObjectPathInBucket(bucketPath, normalizedKey);
-                if (isRegularNonSymlinkFile(legacyFlat)) {
-                    Files.deleteIfExists(legacyFlat);
+                try {
+                    if (isRegularNonSymlinkFile(legacyFlat)) {
+                        Files.deleteIfExists(legacyFlat);
+                    }
+                } catch (IOException ignored) {
+                    // Concurrent writer may have already cleaned up the legacy flat file.
                 }
             }
         } catch (IOException e) {
-            if (resolved != null) {
+            throw new DataStoreException(FAILED_PUT_OBJECT + bucketName, e);
+        } finally {
+            if (tmp != null) {
                 try {
-                    Files.deleteIfExists(resolved);
+                    Files.deleteIfExists(tmp);
                 } catch (IOException ignored) {}
             }
-            throw new DataStoreException(FAILED_PUT_OBJECT + bucketName, e);
         }
     }
 

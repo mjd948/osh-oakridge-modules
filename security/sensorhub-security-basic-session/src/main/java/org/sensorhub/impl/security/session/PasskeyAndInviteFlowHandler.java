@@ -38,6 +38,7 @@ final class PasskeyAndInviteFlowHandler {
     private final OscarIdentityStore identityStore;
     private final SessionLifecycleHelper sessionHelper;
     private final SessionLoginHtmlRenderer htmlRenderer;
+    private final TokenAndCredentialAuthenticator credentialAuth;
     private final SyslogTlsForwarder syslogForwarder;
     private final Logger log;
 
@@ -45,12 +46,14 @@ final class PasskeyAndInviteFlowHandler {
                                 OscarIdentityStore identityStore,
                                 SessionLifecycleHelper sessionHelper,
                                 SessionLoginHtmlRenderer htmlRenderer,
+                                TokenAndCredentialAuthenticator credentialAuth,
                                 SyslogTlsForwarder syslogForwarder,
                                 Logger log) {
         this.config = config;
         this.identityStore = identityStore;
         this.sessionHelper = sessionHelper;
         this.htmlRenderer = htmlRenderer;
+        this.credentialAuth = credentialAuth;
         this.syslogForwarder = syslogForwarder;
         this.log = log;
     }
@@ -117,6 +120,9 @@ final class PasskeyAndInviteFlowHandler {
 
         try {
             UserProfileRecord completed = identityStore.consumeInviteWithPassword(rawToken.trim(), newPassword);
+            if (credentialAuth != null && completed != null && completed.userId != null) {
+                credentialAuth.invalidateBasicAuthCache(completed.userId);
+            }
             sessionHelper.createSession(request, response, completed.userId, keepSignedIn);
             response.sendRedirect(response.encodeRedirectURL(redirectTarget));
         } catch (IllegalArgumentException | SecurityException e) {
@@ -237,6 +243,9 @@ final class PasskeyAndInviteFlowHandler {
 
             UserProfileRecord completed = identityStore.consumeInviteWithPasskey(
                     rawToken.trim(), verified, customName, transports, null);
+            if (credentialAuth != null && completed != null && completed.userId != null) {
+                credentialAuth.invalidateBasicAuthCache(completed.userId);
+            }
             sessionHelper.createSession(request, response, completed.userId, pending.keepSignedIn());
             SessionLifecycleHelper.sendJson(response, HttpServletResponse.SC_OK, Map.of(
                     "enrolled", true,

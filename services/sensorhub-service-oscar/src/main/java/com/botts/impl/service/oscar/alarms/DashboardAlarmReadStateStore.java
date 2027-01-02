@@ -24,6 +24,8 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -48,11 +50,14 @@ public final class DashboardAlarmReadStateStore {
     public static final int CURRENT_SCHEMA_VERSION = 1;
     public static final int MAX_STORED_LANES = 256;
     public static final int MAX_LANES_PER_REQUEST = 256;
-    public static final int MAX_READ_KEYS_PER_LANE = 500;
+    public static final int MAX_READ_KEYS_PER_LANE = 100;
     public static final int MAX_LANE_ID_LENGTH = 128;
     public static final int MAX_READ_KEY_LENGTH = 256;
     public static final long MAX_FUTURE_CLOCK_SKEW_MS = 300_000L;
+    public static final long MAX_READ_KEY_RETENTION_MS = 16L * 24L * 60L * 60L * 1000L;
     public static final long MAX_PERSISTED_FILE_BYTES = 512L * 1024L;
+    public static final int TARGET_MAX_SERIALIZED_BYTES = 256 * 1024;
+    static final long MAX_LEGACY_LOAD_BYTES = 2L * 1024L * 1024L;
     static final String STATE_FILE_NAME = ".dashboard-read-state.v1.json";
 
     private static final Set<PosixFilePermission> OWNER_RW_PERMISSIONS = Set.of(
@@ -83,7 +88,16 @@ public final class DashboardAlarmReadStateStore {
 
     public record CachedSnapshot(long revision, String etag, byte[] jsonBytes, StatePayload payload) {}
 
-    public record LaneUpdate(Boolean acknowledgeAll, Long acknowledgedThroughMs, List<String> readKeys) {}
+    public record LaneUpdate(
+            Boolean acknowledgeAll,
+            Long acknowledgedThroughMs,
+            List<String> readKeys,
+            List<String> removeReadKeys
+    ) {
+        public LaneUpdate(Boolean acknowledgeAll, Long acknowledgedThroughMs, List<String> readKeys) {
+            this(acknowledgeAll, acknowledgedThroughMs, readKeys, null);
+        }
+    }
 
     private static final class MutableLaneState {
         long acknowledgedThroughMs;
@@ -108,11 +122,79 @@ public final class DashboardAlarmReadStateStore {
                 var iterator = readKeys.iterator();
                 if (!iterator.hasNext())
                     break;
-                iterator.next();
+                String oldest = iterator.next();
                 iterator.remove();
                 evicted = true;
+                // Keep t:/o: pairs atomic during FIFO eviction so an immediately-following paired
+                // o: key is never orphaned at the head of the lane list.
+                if (oldest != null && oldest.startsWith("t:") && iterator.hasNext()) {
+                    String next = iterator.next();
+                    if (next != null && next.startsWith("o:")) {
+                        iterator.remove();
+                    }
+                }
             }
             return !existed || evicted;
+        }
+
+        boolean pruneCoveredAndStaleKeys(long nowMs) {
+            if (readKeys.isEmpty()) {
+                return false;
+            }
+            long retentionFloorMs = nowMs > MAX_READ_KEY_RETENTION_MS ? nowMs - MAX_READ_KEY_RETENTION_MS : 0L;
+            long cutoffMs = Math.max(acknowledgedThroughMs, retentionFloorMs);
+            if (cutoffMs <= 0L) {
+                return false;
+            }
+            List<String> kept = new ArrayList<>(readKeys.size());
+            boolean changed = false;
+            boolean previousTemporalPruned = false;
+            for (String key : readKeys) {
+                if (key.startsWith("t:")) {
+                    Long tsMs = parseTemporalReadKeyTimestampMs(key);
+                    if (tsMs != null && tsMs <= cutoffMs) {
+                        changed = true;
+                        previousTemporalPruned = true;
+                        continue;
+                    }
+                    kept.add(key);
+                    previousTemporalPruned = false;
+                } else if (key.startsWith("o:") && previousTemporalPruned) {
+                    // Paired observation key immediately following a pruned temporal key must be
+                    // removed together so clients never see orphaned o: keys and fall back to
+                    // expensive reconciliation scans.
+                    changed = true;
+                    previousTemporalPruned = false;
+                } else {
+                    kept.add(key);
+                    previousTemporalPruned = false;
+                }
+            }
+            if (changed) {
+                readKeys.clear();
+                readKeys.addAll(kept);
+            }
+            return changed;
+        }
+
+        int evictOldestKeys(int targetEvictions) {
+            int removed = 0;
+            while (removed < targetEvictions && !readKeys.isEmpty()) {
+                var iterator = readKeys.iterator();
+                String first = iterator.next();
+                iterator.remove();
+                removed++;
+                // If we evicted a temporal key and its immediately following paired o: key sits next,
+                // evict the pair together so no orphaned o: key remains.
+                if (first.startsWith("t:") && iterator.hasNext()) {
+                    String next = iterator.next();
+                    if (next.startsWith("o:")) {
+                        iterator.remove();
+                        removed++;
+                    }
+                }
+            }
+            return removed;
         }
 
         LaneStateView toImmutableView() {
@@ -180,7 +262,17 @@ public final class DashboardAlarmReadStateStore {
                     keys.add(validateReadKey(key));
                 }
             }
-            validated.put(laneId, new ValidatedLaneUpdate(ackAll, ackThrough, keys));
+            List<String> removeKeys = new ArrayList<>();
+            if (raw.removeReadKeys() != null) {
+                if (raw.removeReadKeys().size() > MAX_READ_KEYS_PER_LANE) {
+                    throw ServiceErrors.badRequest(
+                            "removeReadKeys per lane must not exceed " + MAX_READ_KEYS_PER_LANE);
+                }
+                for (String key : raw.removeReadKeys()) {
+                    removeKeys.add(validateReadKey(key));
+                }
+            }
+            validated.put(laneId, new ValidatedLaneUpdate(ackAll, ackThrough, keys, removeKeys));
         }
 
         if (validated.isEmpty()) {
@@ -203,6 +295,9 @@ public final class DashboardAlarmReadStateStore {
                     state = new MutableLaneState(0L, List.of());
                 }
 
+                long beforeAckMs = state.acknowledgedThroughMs;
+                List<String> beforeKeys = new ArrayList<>(state.readKeys);
+
                 long targetAckMs = state.acknowledgedThroughMs;
                 if (update.acknowledgeAll) {
                     long candidate = nowMs;
@@ -218,7 +313,6 @@ public final class DashboardAlarmReadStateStore {
 
                 if (targetAckMs > state.acknowledgedThroughMs) {
                     state.acknowledgedThroughMs = targetAckMs;
-                    mutated = true;
                 }
 
                 if (update.acknowledgeAll && !state.readKeys.isEmpty()) {
@@ -226,13 +320,25 @@ public final class DashboardAlarmReadStateStore {
                     // lane; prune older per-event keys while retaining any keys explicitly supplied
                     // in this request so payload size stays bounded across multi-week uptime.
                     state.readKeys.clear();
-                    mutated = true;
+                }
+
+                if (!update.removeReadKeys.isEmpty() && !state.readKeys.isEmpty()) {
+                    for (String key : update.removeReadKeys) {
+                        state.readKeys.remove(key);
+                    }
                 }
 
                 for (String key : update.readKeys) {
-                    if (state.addBoundedKey(key)) {
-                        mutated = true;
-                    }
+                    state.addBoundedKey(key);
+                }
+
+                // Prune any temporal keys (and immediately paired o: keys) already covered by
+                // acknowledgedThroughMs or older than the 16-day retention horizon.
+                state.pruneCoveredAndStaleKeys(nowMs);
+
+                if (state.acknowledgedThroughMs != beforeAckMs
+                        || !beforeKeys.equals(new ArrayList<>(state.readKeys))) {
+                    mutated = true;
                 }
 
                 if (!isNewLane || state.acknowledgedThroughMs > 0L || !state.readKeys.isEmpty()) {
@@ -249,13 +355,23 @@ public final class DashboardAlarmReadStateStore {
                 }
             }
 
+            // Periodically sweep stale keys across untouched lanes if the cached payload is growing.
+            CachedSnapshot existingSnapshot = this.currentSnapshot;
+            if (existingSnapshot != null && existingSnapshot.jsonBytes().length > TARGET_MAX_SERIALIZED_BYTES / 2) {
+                for (MutableLaneState laneState : lanes.values()) {
+                    if (laneState.pruneCoveredAndStaleKeys(nowMs)) {
+                        mutated = true;
+                    }
+                }
+            }
+
             if (!mutated) {
                 return currentSnapshot;
             }
 
             long nextRevision = revision + 1L;
             String nextUpdatedAt = Instant.ofEpochMilli(nowMs).toString();
-            CachedSnapshot nextSnapshot = buildSnapshot(nextRevision, nextUpdatedAt, lanes);
+            CachedSnapshot nextSnapshot = buildCompactedSnapshot(nextRevision, nextUpdatedAt, lanes, nowMs);
             persistAtomically(nextSnapshot.jsonBytes());
             this.revision = nextRevision;
             this.updatedAt = nextUpdatedAt;
@@ -269,7 +385,8 @@ public final class DashboardAlarmReadStateStore {
     private record ValidatedLaneUpdate(
             boolean acknowledgeAll,
             Long acknowledgedThroughMs,
-            List<String> readKeys
+            List<String> readKeys,
+            List<String> removeReadKeys
     ) {}
 
     private static Map<String, LaneUpdate> parseAndValidateRequest(String rawJson) throws InvalidRequestException {
@@ -319,29 +436,71 @@ public final class DashboardAlarmReadStateStore {
                 ackThrough = parseEpochMillisField(laneObj.get("acknowledgedThroughMs"), "acknowledgedThroughMs");
             }
 
-            List<String> readKeys = null;
-            if (laneObj.has("readKeys") && !laneObj.get("readKeys").isJsonNull()) {
-                JsonElement el = laneObj.get("readKeys");
-                if (!el.isJsonArray()) {
-                    throw ServiceErrors.badRequest("readKeys must be an array of strings");
-                }
-                var arr = el.getAsJsonArray();
-                if (arr.size() > MAX_READ_KEYS_PER_LANE) {
-                    throw ServiceErrors.badRequest(
-                            "readKeys per lane must not exceed " + MAX_READ_KEYS_PER_LANE);
-                }
-                readKeys = new ArrayList<>(arr.size());
-                for (JsonElement item : arr) {
-                    if (item == null || !item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
-                        throw ServiceErrors.badRequest("Each readKeys entry must be a string");
-                    }
-                    readKeys.add(item.getAsString());
-                }
-            }
+            List<String> readKeys = parseKeyListField(laneObj, "readKeys");
+            List<String> removeReadKeys = parseKeyListField(laneObj, "removeReadKeys");
 
-            result.put(laneId, new LaneUpdate(ackAll, ackThrough, readKeys));
+            result.put(laneId, new LaneUpdate(ackAll, ackThrough, readKeys, removeReadKeys));
         }
         return result;
+    }
+
+    private static List<String> parseKeyListField(JsonObject laneObj, String fieldName) throws InvalidRequestException {
+        if (!laneObj.has(fieldName) || laneObj.get(fieldName).isJsonNull()) {
+            return null;
+        }
+        JsonElement el = laneObj.get(fieldName);
+        if (!el.isJsonArray()) {
+            throw ServiceErrors.badRequest(fieldName + " must be an array of strings");
+        }
+        var arr = el.getAsJsonArray();
+        if (arr.size() > MAX_READ_KEYS_PER_LANE) {
+            throw ServiceErrors.badRequest(
+                    fieldName + " per lane must not exceed " + MAX_READ_KEYS_PER_LANE);
+        }
+        List<String> keys = new ArrayList<>(arr.size());
+        for (JsonElement item : arr) {
+            if (item == null || !item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
+                throw ServiceErrors.badRequest("Each " + fieldName + " entry must be a string");
+            }
+            keys.add(item.getAsString());
+        }
+        return keys;
+    }
+
+    static Long parseTemporalReadKeyTimestampMs(String key) {
+        if (key == null || !key.startsWith("t:")) {
+            return null;
+        }
+        int lastPipe = key.lastIndexOf('|');
+        if (lastPipe < 0) {
+            return null;
+        }
+        int secondLastPipe = key.lastIndexOf('|', lastPipe - 1);
+        String endPart = key.substring(lastPipe + 1).trim();
+        Long endMs = tryParseIsoMillis(endPart);
+        if (endMs != null) {
+            return endMs;
+        }
+        if (secondLastPipe >= 0) {
+            String startPart = key.substring(secondLastPipe + 1, lastPipe).trim();
+            return tryParseIsoMillis(startPart);
+        }
+        return null;
+    }
+
+    private static Long tryParseIsoMillis(String value) {
+        if (value == null || value.isEmpty() || value.indexOf('T') < 0) {
+            return null;
+        }
+        try {
+            return Instant.parse(value).toEpochMilli();
+        } catch (DateTimeParseException ignored) {
+            try {
+                return OffsetDateTime.parse(value).toInstant().toEpochMilli();
+            } catch (DateTimeParseException ignoredOffset) {
+                return null;
+            }
+        }
     }
 
     private static long parseEpochMillisField(JsonElement element, String fieldName) throws InvalidRequestException {
@@ -412,18 +571,24 @@ public final class DashboardAlarmReadStateStore {
         this.updatedAt = Instant.EPOCH.toString();
         this.lanes.clear();
 
+        long nowMs = Math.max(0L, clock.millis());
+        boolean loadedFromDisk = false;
+        long originalFileBytes = 0L;
+        boolean compactedOnLoad = false;
+
         if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             try {
                 if (Files.isSymbolicLink(stateFile)
                         || !Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
                     logger.warn("Ignoring non-regular dashboard alarm read-state file {}", stateFile);
                 } else {
-                    long size = Files.size(stateFile);
-                    if (size > MAX_PERSISTED_FILE_BYTES) {
-                        logger.warn("Ignoring oversized dashboard alarm read-state file ({} bytes)", size);
+                    originalFileBytes = Files.size(stateFile);
+                    if (originalFileBytes > MAX_LEGACY_LOAD_BYTES) {
+                        logger.warn("Ignoring oversized dashboard alarm read-state file ({} bytes)", originalFileBytes);
                     } else {
                         String raw = Files.readString(stateFile, StandardCharsets.UTF_8);
-                        restoreFromPersistedJson(raw);
+                        compactedOnLoad = restoreFromPersistedJson(raw, nowMs);
+                        loadedFromDisk = true;
                     }
                 }
             } catch (Exception e) {
@@ -435,10 +600,24 @@ public final class DashboardAlarmReadStateStore {
             }
         }
 
-        this.currentSnapshot = buildSnapshot(this.revision, this.updatedAt, this.lanes);
+        CachedSnapshot snapshot = buildCompactedSnapshot(this.revision, this.updatedAt, this.lanes, nowMs);
+        if (loadedFromDisk && (compactedOnLoad || originalFileBytes > TARGET_MAX_SERIALIZED_BYTES
+                || snapshot.jsonBytes().length < originalFileBytes / 2)) {
+            this.revision = Math.max(1L, this.revision + 1L);
+            this.updatedAt = Instant.ofEpochMilli(nowMs).toString();
+            snapshot = buildCompactedSnapshot(this.revision, this.updatedAt, this.lanes, nowMs);
+            try {
+                persistAtomically(snapshot.jsonBytes());
+                logger.info("Compacted persisted dashboard alarm read-state on startup ({} -> {} bytes, rev={})",
+                        originalFileBytes, snapshot.jsonBytes().length, this.revision);
+            } catch (IOException e) {
+                logger.warn("Could not persist compacted dashboard alarm read-state on startup: {}", e.getMessage());
+            }
+        }
+        this.currentSnapshot = snapshot;
     }
 
-    private void restoreFromPersistedJson(String raw) throws InvalidRequestException {
+    private boolean restoreFromPersistedJson(String raw, long nowMs) throws InvalidRequestException {
         JsonElement element = JsonParser.parseString(raw);
         if (element == null || !element.isJsonObject()) {
             throw new IllegalArgumentException("Persisted state is not a JSON object");
@@ -454,12 +633,15 @@ public final class DashboardAlarmReadStateStore {
         String loadedUpdatedAt = root.has("updatedAt") && root.get("updatedAt").isJsonPrimitive()
                 ? root.get("updatedAt").getAsString() : Instant.EPOCH.toString();
 
+        boolean compacted = false;
         LinkedHashMap<String, MutableLaneState> loadedLanes = new LinkedHashMap<>();
         if (root.has("lanes") && root.get("lanes").isJsonObject()) {
             JsonObject lanesObj = root.get("lanes").getAsJsonObject();
             for (Map.Entry<String, JsonElement> entry : lanesObj.entrySet()) {
-                if (loadedLanes.size() >= MAX_STORED_LANES)
+                if (loadedLanes.size() >= MAX_STORED_LANES) {
+                    compacted = true;
                     break;
+                }
                 String laneId = validateLaneId(entry.getKey());
                 if (entry.getValue() == null || !entry.getValue().isJsonObject())
                     continue;
@@ -470,7 +652,11 @@ public final class DashboardAlarmReadStateStore {
                 }
                 List<String> keys = new ArrayList<>();
                 if (laneObj.has("readKeys") && laneObj.get("readKeys").isJsonArray()) {
-                    for (JsonElement item : laneObj.get("readKeys").getAsJsonArray()) {
+                    var rawArr = laneObj.get("readKeys").getAsJsonArray();
+                    if (rawArr.size() > MAX_READ_KEYS_PER_LANE) {
+                        compacted = true;
+                    }
+                    for (JsonElement item : rawArr) {
                         if (item != null && item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) {
                             String candidate = item.getAsString().trim();
                             if (!candidate.isEmpty()
@@ -481,13 +667,60 @@ public final class DashboardAlarmReadStateStore {
                         }
                     }
                 }
-                loadedLanes.put(laneId, new MutableLaneState(ackMs, keys));
+                MutableLaneState laneState = new MutableLaneState(ackMs, keys);
+                if (laneState.pruneCoveredAndStaleKeys(nowMs)) {
+                    compacted = true;
+                }
+                loadedLanes.put(laneId, laneState);
             }
         }
 
         this.revision = loadedRevision;
         this.updatedAt = loadedUpdatedAt;
         this.lanes.putAll(loadedLanes);
+        return compacted;
+    }
+
+    private static CachedSnapshot buildCompactedSnapshot(long revision,
+                                                         String updatedAt,
+                                                         Map<String, MutableLaneState> sourceLanes,
+                                                         long nowMs) {
+        CachedSnapshot snapshot = buildSnapshot(revision, updatedAt, sourceLanes);
+        if (snapshot.jsonBytes().length <= TARGET_MAX_SERIALIZED_BYTES) {
+            return snapshot;
+        }
+        // First sweep any stale/covered keys across all lanes before evicting live keys.
+        for (MutableLaneState laneState : sourceLanes.values()) {
+            laneState.pruneCoveredAndStaleKeys(nowMs);
+        }
+        snapshot = buildSnapshot(revision, updatedAt, sourceLanes);
+        // Enforce a hard total serialized byte cap safely below MAX_PERSISTED_FILE_BYTES (512 KB)
+        // by trimming oldest readKeys from the largest lanes while preserving acknowledgedThroughMs.
+        while (snapshot.jsonBytes().length > TARGET_MAX_SERIALIZED_BYTES) {
+            int maxKeys = 0;
+            for (MutableLaneState laneState : sourceLanes.values()) {
+                if (laneState.readKeys.size() > maxKeys) {
+                    maxKeys = laneState.readKeys.size();
+                }
+            }
+            if (maxKeys == 0) {
+                break;
+            }
+            int threshold = Math.max(1, maxKeys / 2);
+            int evictedTotal = 0;
+            for (MutableLaneState laneState : sourceLanes.values()) {
+                int count = laneState.readKeys.size();
+                if (count >= threshold) {
+                    int drop = Math.max(2, count / 4);
+                    evictedTotal += laneState.evictOldestKeys(drop);
+                }
+            }
+            if (evictedTotal == 0) {
+                break;
+            }
+            snapshot = buildSnapshot(revision, updatedAt, sourceLanes);
+        }
+        return snapshot;
     }
 
     private static CachedSnapshot buildSnapshot(long revision,

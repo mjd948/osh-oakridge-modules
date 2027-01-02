@@ -229,12 +229,15 @@ public class DashboardAlarmReadStateHandlerTest {
                 duplicate.body(), DashboardAlarmReadStateStore.StatePayload.class);
         assertEquals(1L, dupState.revision());
 
-        // Add 500 more keys across two batches and verify bounded FIFO/MRU eviction at 500 keys.
+        // Add keys across two batches exceeding MAX_READ_KEYS_PER_LANE and verify bounded FIFO/MRU eviction.
+        int cap = DashboardAlarmReadStateStore.MAX_READ_KEYS_PER_LANE;
+        int firstBatch = cap / 2;
+        int totalKeys = cap + 10;
         List<String> batch1 = new ArrayList<>();
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < firstBatch; i++)
             batch1.add("\"k-" + i + "\"");
         List<String> batch2 = new ArrayList<>();
-        for (int i = 300; i < 510; i++)
+        for (int i = firstBatch; i < totalKeys; i++)
             batch2.add("\"k-" + i + "\"");
 
         assertEquals(200, sendAuth(client, "POST", READ_STATE_PATH,
@@ -245,11 +248,11 @@ public class DashboardAlarmReadStateHandlerTest {
         DashboardAlarmReadStateStore.StatePayload capped = GSON.fromJson(
                 cappedResp.body(), DashboardAlarmReadStateStore.StatePayload.class);
         List<String> laneKeys = capped.lanes().get("Lane31").readKeys();
-        assertEquals(DashboardAlarmReadStateStore.MAX_READ_KEYS_PER_LANE, laneKeys.size());
+        assertEquals(cap, laneKeys.size());
         assertFalse(laneKeys.contains("o:obs-alpha-1"));
         assertFalse(laneKeys.contains("k-9"));
         assertTrue(laneKeys.contains("k-10"));
-        assertTrue(laneKeys.contains("k-509"));
+        assertTrue(laneKeys.contains("k-" + (totalKeys - 1)));
 
         // Verify abandoned .partial-* temp files are cleaned up and state reloads identically on restart.
         Path abandonedPartial = adjudicationDir.resolve(
@@ -297,6 +300,119 @@ public class DashboardAlarmReadStateHandlerTest {
                 + "x".repeat(DashboardAlarmReadStateHandler.MAX_REQUEST_BYTES + 1024)
                 + "\"]}}}";
         assertEquals(400, sendAuth(client, "POST", READ_STATE_PATH, oversized, null).statusCode());
+    }
+
+    @Test
+    public void prunesPairedCoveredAndStaleKeysSupportsRemoveReadKeysAndSelfHealsOversizedStartupFile() throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+        long nowMs = testClock.millis(); // 2026-11-13T20:00:00Z
+
+        // 1. Store pipe-containing lane name with old (>16d), covered (<= watermark), and recent keys,
+        //    plus a standalone legacy obs-only lane.
+        String initialPayload = """
+                {
+                  "lanes": {
+                    "North|Gate|21": {
+                      "readKeys": [
+                        "t:North|Gate|21|1|2026-10-20T00:00:00Z|2026-10-20T00:00:05Z",
+                        "o:obs-stale-1",
+                        "t:North|Gate|21|2|2026-11-13T19:00:00Z|2026-11-13T19:00:05Z",
+                        "o:obs-mid-2",
+                        "t:North|Gate|21|3|2026-11-13T19:55:00Z|2026-11-13T19:55:05Z",
+                        "o:obs-recent-3"
+                      ]
+                    },
+                    "ObsOnlyLane": {
+                      "readKeys": ["o:legacy-standalone-1"]
+                    }
+                  }
+                }
+                """;
+        HttpResponse<String> r1 = sendAuth(client, "POST", READ_STATE_PATH, initialPayload, null);
+        assertEquals(200, r1.statusCode());
+        DashboardAlarmReadStateStore.StatePayload s1 = GSON.fromJson(
+                r1.body(), DashboardAlarmReadStateStore.StatePayload.class);
+        List<String> northKeys = s1.lanes().get("North|Gate|21").readKeys();
+        // >16d stale temporal key AND its paired o: key must be pruned immediately
+        assertFalse(northKeys.contains("t:North|Gate|21|1|2026-10-20T00:00:00Z|2026-10-20T00:00:05Z"));
+        assertFalse(northKeys.contains("o:obs-stale-1"));
+        assertEquals(4, northKeys.size());
+        // Standalone legacy o: key without a preceding pruned t: key must be preserved
+        assertEquals(List.of("o:legacy-standalone-1"), s1.lanes().get("ObsOnlyLane").readKeys());
+
+        // 2. Advancing acknowledgedThroughMs WITHOUT acknowledgeAll prunes covered t:+o: pairs.
+        long watermarkMs = Instant.parse("2026-11-13T19:10:00Z").toEpochMilli();
+        HttpResponse<String> r2 = sendAuth(client, "POST", READ_STATE_PATH,
+                "{\"lanes\":{\"North|Gate|21\":{\"acknowledgedThroughMs\":" + watermarkMs + "}}}", null);
+        assertEquals(200, r2.statusCode());
+        DashboardAlarmReadStateStore.StatePayload s2 = GSON.fromJson(
+                r2.body(), DashboardAlarmReadStateStore.StatePayload.class);
+        assertEquals(List.of(
+                "t:North|Gate|21|3|2026-11-13T19:55:00Z|2026-11-13T19:55:05Z",
+                "o:obs-recent-3"), s2.lanes().get("North|Gate|21").readKeys());
+
+        // 3. removeReadKeys prunes adjudicated alarm keys, and repeating it is a no-op (no rev bump).
+        String removeBody = """
+                {
+                  "lanes": {
+                    "North|Gate|21": {
+                      "removeReadKeys": [
+                        "t:North|Gate|21|3|2026-11-13T19:55:00Z|2026-11-13T19:55:05Z",
+                        "o:obs-recent-3"
+                      ]
+                    }
+                  }
+                }
+                """;
+        HttpResponse<String> r3 = sendAuth(client, "POST", READ_STATE_PATH, removeBody, null);
+        assertEquals(200, r3.statusCode());
+        DashboardAlarmReadStateStore.StatePayload s3 = GSON.fromJson(
+                r3.body(), DashboardAlarmReadStateStore.StatePayload.class);
+        assertTrue(s3.lanes().get("North|Gate|21").readKeys().isEmpty());
+        long revAfterRemove = s3.revision();
+
+        HttpResponse<String> r3Noop = sendAuth(client, "POST", READ_STATE_PATH, removeBody, null);
+        assertEquals(200, r3Noop.statusCode());
+        DashboardAlarmReadStateStore.StatePayload s3Noop = GSON.fromJson(
+                r3Noop.body(), DashboardAlarmReadStateStore.StatePayload.class);
+        assertEquals("Repeating removeReadKeys on absent keys must not bump revision",
+                revAfterRemove, s3Noop.revision());
+
+        // 4. Startup self-healing: an upgraded portal with a >512 KB legacy persisted file must
+        //    compact cleanly under TARGET_MAX_SERIALIZED_BYTES while preserving watermarks.
+        StringBuilder legacyJson = new StringBuilder("{\"schemaVersion\":1,\"revision\":42,\"updatedAt\":\"")
+                .append(Instant.ofEpochMilli(nowMs)).append("\",\"lanes\":{");
+        for (int lane = 1; lane <= 60; lane++) {
+            if (lane > 1) legacyJson.append(',');
+            legacyJson.append("\"Lane").append(lane).append("\":{\"acknowledgedThroughMs\":")
+                    .append(watermarkMs).append(",\"readKeys\":[");
+            for (int k = 0; k < 150; k++) {
+                if (k > 0) legacyJson.append(',');
+                String iso = Instant.ofEpochMilli(nowMs - (k * 1000L)).toString();
+                legacyJson.append("\"t:Lane").append(lane).append('|').append(k)
+                        .append('|').append(iso).append('|').append(iso).append("\",\"o:obs-")
+                        .append(lane).append('-').append(k).append("\"");
+            }
+            legacyJson.append("]}");
+        }
+        legacyJson.append("}}");
+        byte[] bloatedBytes = legacyJson.toString().getBytes(StandardCharsets.UTF_8);
+        assertTrue("Legacy fixture must exceed 512 KB to verify self-healing",
+                bloatedBytes.length > DashboardAlarmReadStateStore.MAX_PERSISTED_FILE_BYTES);
+
+        Path stateFile = adjudicationDir.resolve(DashboardAlarmReadStateStore.STATE_FILE_NAME);
+        Files.write(stateFile, bloatedBytes);
+
+        DashboardAlarmReadStateStore healed = new DashboardAlarmReadStateStore(
+                adjudicationDir, testClock, LoggerFactory.getLogger(DashboardAlarmReadStateHandlerTest.class));
+        assertEquals("Startup compaction must bump revision so open browser ETags invalidate",
+                43L, healed.getSnapshot().revision());
+        assertEquals(60, healed.getSnapshot().payload().lanes().size());
+        assertEquals(watermarkMs, healed.getSnapshot().payload().lanes().get("Lane1").acknowledgedThroughMs());
+        assertTrue("Compacted snapshot must stay <= TARGET_MAX_SERIALIZED_BYTES",
+                healed.getSnapshot().jsonBytes().length <= DashboardAlarmReadStateStore.TARGET_MAX_SERIALIZED_BYTES);
+        assertTrue("Disk state file must be rewritten compactly",
+                Files.size(stateFile) <= DashboardAlarmReadStateStore.TARGET_MAX_SERIALIZED_BYTES);
     }
 
     private HttpResponse<String> sendAuth(HttpClient client,

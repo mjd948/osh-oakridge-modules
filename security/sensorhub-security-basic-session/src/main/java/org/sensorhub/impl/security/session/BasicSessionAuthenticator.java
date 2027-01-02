@@ -168,7 +168,7 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
         this.credentialAuth = new TokenAndCredentialAuthenticator(
                 config, securityManager, identityStore, sessionHelper, syslogForwarder, log);
         this.passkeyHandler = new PasskeyAndInviteFlowHandler(
-                config, identityStore, sessionHelper, htmlRenderer, syslogForwarder, log);
+                config, identityStore, sessionHelper, htmlRenderer, credentialAuth, syslogForwarder, log);
     }
 
     public OscarIdentityStore getIdentityStore() {
@@ -278,7 +278,9 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             }
 
             if (LOGIN_PATH.equals(path)) {
-                identityStore.consumePendingBreakGlassReset();
+                if (identityStore.consumePendingBreakGlassReset()) {
+                    credentialAuth.invalidateAllBasicAuthCache();
+                }
                 handleLogin(request, response);
                 return Authentication.SEND_CONTINUE;
             }
@@ -789,6 +791,11 @@ public class BasicSessionAuthenticator extends LoginAuthenticator {
             }
             BulkEnrollmentOutcome outcome = identityStore.bulkEnrollUsers(
                     specs, reissueExisting, inviteHours, adminUsername);
+            for (BulkEnrolledUser e : outcome.enrolled()) {
+                if (e != null && e.profile() != null && e.profile().userId != null) {
+                    credentialAuth.invalidateBasicAuthCache(e.profile().userId);
+                }
+            }
 
             List<Map<String, Object>> enrolledItems = new ArrayList<>();
             for (BulkEnrolledUser e : outcome.enrolled()) {
